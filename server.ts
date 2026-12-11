@@ -5,6 +5,18 @@ import path from 'path';
 import crypto from 'crypto';
 import dotenv from 'dotenv';
 import {
+  creditUserWalletIdempotently,
+  isAdminFirestoreConfigured,
+  verifyAdminIdToken,
+} from './server/firebaseAdmin';
+import {
+  getFlutterwaveConfigStatus,
+  initiateFlutterwavePayment,
+  isTweleTxRef,
+  verifyFlutterwaveTransaction,
+  verifyFlutterwaveWebhookHash,
+} from './server/flutterwave';
+import {
   cancelLiveOrder,
   checkLiveOrderStatus,
   finishLiveOrder,
@@ -59,67 +71,50 @@ const PORT = Number(process.env.PORT || 3000);
 const DATA_DIR = path.resolve(process.cwd(), '.data');
 const STORE_FILE = path.join(DATA_DIR, 'verify-relay-store.json');
 
-function loadFirebaseWebApiKey(): string {
-  try {
-    const cfgPath = path.resolve(process.cwd(), 'firebase-applet-config.json');
-    if (fs.existsSync(cfgPath)) {
-      const parsed = JSON.parse(fs.readFileSync(cfgPath, 'utf-8')) as { apiKey?: string };
-      if (typeof parsed.apiKey === 'string' && parsed.apiKey.trim()) {
-        return parsed.apiKey.trim();
-      }
-    }
-  } catch {
-    // Ignore config read errors
-  }
-  return '';
-}
-
-const FIREBASE_WEB_API_KEY = loadFirebaseWebApiKey();
-const verifiedTokenCache = new Map<string, { uid: string; email: string; expiresAt: number }>();
+const verifiedTokenCache = new Map<
+  string,
+  { uid: string; email: string; name: string; expiresAt: number }
+>();
 
 async function verifyFirebaseBearerToken(
   req: express.Request
-): Promise<{ uid: string; email: string } | null> {
+): Promise<{ uid: string; email: string; name: string } | null> {
   const header = String(req.headers.authorization || '').trim();
   if (!header.startsWith('Bearer ')) return null;
   const idToken = header.slice('Bearer '.length).trim();
-  if (!idToken || idToken.length > 4096 || !FIREBASE_WEB_API_KEY) return null;
+  if (!idToken || idToken.length > 4096) return null;
 
   const cacheKey = crypto.createHash('sha256').update(idToken).digest('hex');
   const cached = verifiedTokenCache.get(cacheKey);
   if (cached && cached.expiresAt > Date.now()) {
-    return { uid: cached.uid, email: cached.email };
+    return { uid: cached.uid, email: cached.email, name: cached.name };
   }
 
-  try {
-    const res = await fetch(
-      `https://identitytoolkit.googleapis.com/v1/accounts:lookup?key=${encodeURIComponent(FIREBASE_WEB_API_KEY)}`,
-      {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ idToken }),
-        signal: AbortSignal.timeout(8000),
+  const verified = await verifyAdminIdToken(idToken);
+  if (!verified) return null;
+
+  verifiedTokenCache.set(cacheKey, { ...verified, expiresAt: Date.now() + 60_000 });
+  if (verifiedTokenCache.size > 500) {
+    verifiedTokenCache.clear();
+  }
+  return verified;
+}
+
+function resolvePublicAppBaseUrl(req: express.Request): string {
+  const configured = (process.env.APP_URL || '').trim().replace(/\/+$/, '');
+  if (configured) {
+    try {
+      const parsed = new URL(configured);
+      if (parsed.protocol === 'https:' || parsed.protocol === 'http:') {
+        return parsed.origin;
       }
-    );
-    if (!res.ok) return null;
-    const data = (await res.json()) as {
-      users?: Array<{ localId?: string; email?: string }>;
-    };
-    const account = data.users?.[0];
-    if (!account?.localId) return null;
-
-    const result = {
-      uid: String(account.localId),
-      email: String(account.email || ''),
-    };
-    verifiedTokenCache.set(cacheKey, { ...result, expiresAt: Date.now() + 60_000 });
-    if (verifiedTokenCache.size > 500) {
-      verifiedTokenCache.clear();
+    } catch {
+      // Fall back to request host
     }
-    return result;
-  } catch {
-    return null;
   }
+  const proto = req.protocol === 'https' ? 'https' : 'http';
+  const host = req.get('host') || 'sms.twele.co';
+  return `${proto}://${host}`;
 }
 
 function normalizeAddress(value: string): string {
@@ -666,6 +661,157 @@ async function startServer() {
       }
     }
     res.status(404).end();
+  });
+
+  // Flutterwave Live Payment Gateway & Verified Webhook Routes
+  app.get('/api/payments/flutterwave/status', (_req, res) => {
+    const flw = getFlutterwaveConfigStatus();
+    res.json({
+      ...flw,
+      adminReady: isAdminFirestoreConfigured(),
+    });
+  });
+
+  app.post('/api/payments/flutterwave/initiate', async (req, res) => {
+    const authUser = await verifyFirebaseBearerToken(req);
+    if (!authUser) {
+      res.status(401).json({ error: 'Please sign in to fund your wallet.' });
+      return;
+    }
+
+    const amountNaira = Number(req.body?.amountNaira);
+    if (!Number.isFinite(amountNaira) || amountNaira < 100 || amountNaira > 500_000) {
+      res.status(400).json({ error: 'Deposit amount must be between ₦100 and ₦500,000.' });
+      return;
+    }
+
+    const customName =
+      typeof req.body?.name === 'string' && req.body.name.trim()
+        ? req.body.name.trim().slice(0, 80)
+        : authUser.name || authUser.email.split('@')[0] || 'Twele SMS User';
+
+    try {
+      const baseUrl = resolvePublicAppBaseUrl(req);
+      const result = await initiateFlutterwavePayment({
+        uid: authUser.uid,
+        email: authUser.email,
+        name: customName,
+        amountNaira,
+        redirectUrl: `${baseUrl}/?flw_callback=1`,
+      });
+      res.status(201).json(result);
+    } catch (err) {
+      res.status(502).json({
+        error:
+          err instanceof Error
+            ? err.message
+            : 'Unable to initiate Flutterwave deposit right now.',
+      });
+    }
+  });
+
+  app.post('/api/payments/flutterwave/verify', async (req, res) => {
+    const authUser = await verifyFirebaseBearerToken(req);
+    if (!authUser) {
+      res.status(401).json({ error: 'Please sign in to verify your deposit.' });
+      return;
+    }
+
+    const rawTxId = req.body?.transactionId ?? req.body?.transaction_id;
+    const transactionId = String(rawTxId ?? '').trim();
+    if (!/^\d{1,30}$/.test(transactionId)) {
+      res.status(400).json({ error: 'Valid Flutterwave transaction ID is required.' });
+      return;
+    }
+
+    try {
+      const verified = await verifyFlutterwaveTransaction(transactionId);
+      if (!verified) {
+        res.status(400).json({ error: 'Payment reference does not belong to Twele SMS.' });
+        return;
+      }
+
+      if (verified.uid !== authUser.uid) {
+        res.status(403).json({ error: 'This payment belongs to a different account.' });
+        return;
+      }
+
+      const creditResult = await creditUserWalletIdempotently({
+        ...verified,
+        source: 'callback',
+      });
+
+      res.json({
+        ok: true,
+        ...creditResult,
+      });
+    } catch (err) {
+      res.status(502).json({
+        error:
+          err instanceof Error ? err.message : 'Unable to verify Flutterwave payment right now.',
+      });
+    }
+  });
+
+  app.post('/api/webhook/flutterwave', async (req, res) => {
+    const signatureHeader = req.headers['verif-hash'];
+    const receivedHash = Array.isArray(signatureHeader) ? signatureHeader[0] : signatureHeader;
+
+    if (!verifyFlutterwaveWebhookHash(receivedHash)) {
+      res.status(401).json({ error: 'Invalid webhook signature.' });
+      return;
+    }
+
+    const body = (req.body && typeof req.body === 'object' ? req.body : {}) as {
+      event?: string;
+      data?: {
+        id?: number | string;
+        tx_ref?: string;
+        status?: string;
+      };
+    };
+
+    const eventType = String(body.event || '').toLowerCase();
+    const txId = body.data?.id;
+    const txRef = String(body.data?.tx_ref || '').trim();
+    const rawStatus = String(body.data?.status || '').toLowerCase();
+
+    // Ignore events from other services sharing the same Flutterwave account
+    if (txRef && !isTweleTxRef(txRef)) {
+      res.status(200).json({ ok: true, ignored: true, reason: 'non_twelesms_tx_ref' });
+      return;
+    }
+
+    if (!txId || (eventType && eventType !== 'charge.completed' && rawStatus !== 'successful')) {
+      res.status(200).json({ ok: true, ignored: true, reason: 'non_charge_event' });
+      return;
+    }
+
+    try {
+      const verified = await verifyFlutterwaveTransaction(txId);
+      if (!verified) {
+        res.status(200).json({ ok: true, ignored: true, reason: 'non_twelesms_tx_ref' });
+        return;
+      }
+
+      const creditResult = await creditUserWalletIdempotently({
+        ...verified,
+        source: 'webhook',
+      });
+
+      res.status(200).json({
+        ok: true,
+        credited: creditResult.credited,
+        alreadyProcessed: creditResult.alreadyProcessed,
+        transactionId: verified.transactionId,
+        txRef: verified.txRef,
+      });
+    } catch (err) {
+      const message =
+        err instanceof Error ? err.message : 'Failed to process Flutterwave webhook.';
+      console.error('Flutterwave webhook error:', message);
+      res.status(500).json({ error: message });
+    }
   });
 
   // Live SMS/OTP Provider Proxy Routes (server-side API key only, Firebase Auth required)

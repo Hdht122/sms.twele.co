@@ -7,19 +7,24 @@ import {
   initializeFirestore,
   type Firestore,
 } from 'firebase/firestore';
-import firebaseConfig from '../firebase-applet-config.json';
+
+export const firebaseConfig = {
+  apiKey: 'AIzaSyC5bR7W815Kxda6bfGXAeSYlPzdCIT4YT0',
+  authDomain: 'twele-sms.firebaseapp.com',
+  projectId: 'twele-sms',
+  storageBucket: 'twele-sms.firebasestorage.app',
+  messagingSenderId: '719626529115',
+  appId: '1:719626529115:web:e114ea0a70fe929b53d27e',
+  measurementId: 'G-QNE6T6RVBR',
+};
 
 const app = initializeApp(firebaseConfig);
 
 function createFirestoreClient(): Firestore {
   try {
-    return initializeFirestore(
-      app,
-      { experimentalAutoDetectLongPolling: true },
-      firebaseConfig.firestoreDatabaseId
-    );
+    return initializeFirestore(app, { experimentalAutoDetectLongPolling: true });
   } catch {
-    return getFirestore(app, firebaseConfig.firestoreDatabaseId);
+    return getFirestore(app);
   }
 }
 
