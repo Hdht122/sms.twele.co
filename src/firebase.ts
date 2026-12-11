@@ -1,10 +1,5 @@
 import { initializeApp } from 'firebase/app';
-import {
-  GoogleAuthProvider,
-  getAuth,
-  getRedirectResult,
-  type UserCredential,
-} from 'firebase/auth';
+import { getAuth } from 'firebase/auth';
 import {
   doc,
   getDocFromServer,
@@ -30,17 +25,6 @@ function createFirestoreClient(): Firestore {
 
 export const db = createFirestoreClient();
 export const auth = getAuth(app);
-export const googleProvider = new GoogleAuthProvider();
-googleProvider.setCustomParameters({ prompt: 'select_account' });
-
-let initialRedirectPromise: Promise<UserCredential | null> | null = null;
-
-export function getInitialRedirectResult(): Promise<UserCredential | null> {
-  if (!initialRedirectPromise) {
-    initialRedirectPromise = getRedirectResult(auth);
-  }
-  return initialRedirectPromise;
-}
 
 export const OperationType = {
   CREATE: 'create',

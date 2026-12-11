@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 import {
   browserLocalPersistence,
   browserSessionPersistence,
@@ -6,12 +6,10 @@ import {
   sendPasswordResetEmail,
   setPersistence,
   signInWithEmailAndPassword,
-  signInWithPopup,
-  signInWithRedirect,
   updateProfile,
 } from 'firebase/auth';
 import { Eye, EyeOff } from 'lucide-react';
-import { auth, googleProvider } from '../firebase';
+import { auth } from '../firebase';
 import {
   checkUsernameAvailable,
   isValidUsername,
@@ -33,18 +31,6 @@ function loadRememberedIdentifier(): string {
   }
 }
 
-function isMobileBrowser(): boolean {
-  if (typeof window === 'undefined' || typeof navigator === 'undefined') return false;
-  const ua = navigator.userAgent || '';
-  const isMobileUA = /Android|webOS|iPhone|iPad|iPod|BlackBerry|IEMobile|Opera Mini/i.test(ua);
-  const isIPadOS = navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1;
-  const isCoarseTouch =
-    typeof window.matchMedia === 'function' &&
-    window.matchMedia('(pointer: coarse)').matches &&
-    window.innerWidth <= 1024;
-  return isMobileUA || isIPadOS || isCoarseTouch;
-}
-
 function formatAuthError(error: unknown): string {
   const msg =
     typeof error === 'string'
@@ -53,13 +39,13 @@ function formatAuthError(error: unknown): string {
         ? error.message
         : 'Unable to complete authentication.';
   if (msg.includes('auth/operation-not-allowed')) {
-    return 'Email/username sign-in is not enabled on this Firebase project yet. Please use Continue with Google or enable Email/Password in Firebase Auth.';
+    return 'Email/password sign-in is not enabled yet. Please enable Email/Password in Firebase Authentication.';
   }
   if (msg.includes('auth/invalid-credential') || msg.includes('auth/wrong-password')) {
-    return 'Invalid username/Gmail or password. If you signed up with Google, tap Continue with Google or use Forgot password? to set a password.';
+    return 'Invalid username/email or password. Double-check your details or tap Forgot password? to set a new password.';
   }
   if (msg.includes('auth/user-not-found')) {
-    return 'No account found with that username or Gmail. Tap "Create an account" below.';
+    return 'No account found with that username or email. Tap "Create an account" below.';
   }
   if (msg.includes('auth/email-already-in-use')) {
     return 'An account with this email already exists. Please sign in instead.';
@@ -67,23 +53,10 @@ function formatAuthError(error: unknown): string {
   if (msg.includes('auth/weak-password')) {
     return 'Password should be at least 6 characters.';
   }
-  if (msg.includes('auth/unauthorized-domain')) {
-    return 'This domain is not yet authorized in Firebase Authentication. Add it under Firebase Console → Authentication → Settings → Authorized domains.';
-  }
-  if (msg.includes('auth/popup-blocked')) {
-    return 'Your browser blocked the sign-in popup. Please allow popups or try again.';
-  }
-  if (msg.includes('auth/popup-closed-by-user') || msg.includes('auth/cancelled-popup-request')) {
-    return 'Google sign-in was closed before completing. Please try again.';
-  }
   return msg.replace('Firebase: ', '');
 }
 
-interface LoginPortalProps {
-  initialAuthError?: string | null;
-}
-
-export function LoginPortal({ initialAuthError = null }: LoginPortalProps) {
+export function LoginPortal() {
   const [mode, setMode] = useState<'signin' | 'signup' | 'forgot'>('signin');
   const [identifier, setIdentifier] = useState(() => loadRememberedIdentifier());
   const [username, setUsername] = useState('');
@@ -92,17 +65,8 @@ export function LoginPortal({ initialAuthError = null }: LoginPortalProps) {
   const [showPassword, setShowPassword] = useState(false);
   const [rememberMe, setRememberMe] = useState(() => Boolean(loadRememberedIdentifier()));
   const [isSubmitting, setIsSubmitting] = useState(false);
-  const [isGoogleLoading, setIsGoogleLoading] = useState(false);
-  const [authError, setAuthError] = useState<string | null>(() =>
-    initialAuthError ? formatAuthError(initialAuthError) : null
-  );
+  const [authError, setAuthError] = useState<string | null>(null);
   const [infoMessage, setInfoMessage] = useState<string | null>(null);
-
-  useEffect(() => {
-    if (initialAuthError) {
-      setAuthError(formatAuthError(initialAuthError));
-    }
-  }, [initialAuthError]);
 
   const handleEmailAuth = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -191,7 +155,7 @@ export function LoginPortal({ initialAuthError = null }: LoginPortalProps) {
     try {
       const resolvedEmail = await resolveEmailFromIdentifier(identifier);
       if (!resolvedEmail || !resolvedEmail.includes('@')) {
-        setAuthError('No account found with that username. Try your Gmail address or sign in with Google.');
+        setAuthError('No account found with that username. Try your email address or create an account.');
         return;
       }
       await setPersistence(
@@ -208,29 +172,6 @@ export function LoginPortal({ initialAuthError = null }: LoginPortalProps) {
       setAuthError(formatAuthError(error));
     } finally {
       setIsSubmitting(false);
-    }
-  };
-
-  const handleGoogleSignIn = async () => {
-    setIsGoogleLoading(true);
-    setAuthError(null);
-    setInfoMessage(null);
-    try {
-      if (isMobileBrowser()) {
-        await setPersistence(auth, browserLocalPersistence);
-        await signInWithRedirect(auth, googleProvider);
-        return;
-      }
-
-      await setPersistence(
-        auth,
-        rememberMe ? browserLocalPersistence : browserSessionPersistence
-      );
-      await signInWithPopup(auth, googleProvider);
-      setIsGoogleLoading(false);
-    } catch (error) {
-      setAuthError(formatAuthError(error));
-      setIsGoogleLoading(false);
     }
   };
 
@@ -392,7 +333,7 @@ export function LoginPortal({ initialAuthError = null }: LoginPortalProps) {
 
             <button
               type="submit"
-              disabled={isSubmitting || isGoogleLoading}
+              disabled={isSubmitting}
               className="w-full py-3.5 px-4 text-sm font-bold text-white bg-[#E11D74] hover:bg-pink-700 disabled:opacity-60 rounded-xl transition-colors cursor-pointer"
             >
               {isSubmitting
@@ -404,33 +345,6 @@ export function LoginPortal({ initialAuthError = null }: LoginPortalProps) {
                     : 'Sign In'}
             </button>
           </form>
-
-          {mode !== 'forgot' && (
-            <>
-              <div className="relative flex items-center justify-center">
-                <div className="border-t border-slate-200 w-full" />
-                <span className="bg-white px-3 text-[11px] font-bold uppercase tracking-wider text-slate-400">
-                  OR
-                </span>
-                <div className="border-t border-slate-200 w-full" />
-              </div>
-
-              <button
-                type="button"
-                onClick={handleGoogleSignIn}
-                disabled={isGoogleLoading || isSubmitting}
-                className="w-full flex items-center justify-center gap-3 py-3 px-4 text-sm font-bold text-slate-800 bg-slate-50 hover:bg-slate-100 border border-slate-200 disabled:opacity-60 rounded-xl transition-colors cursor-pointer"
-              >
-                <svg className="w-4 h-4 shrink-0" viewBox="0 0 24 24" aria-hidden="true">
-                  <path
-                    fill="currentColor"
-                    d="M21.35 11.1h-9.17v2.73h6.51c-.33 3.81-3.5 5.44-6.5 5.44C8.36 19.27 5 16.25 5 12c0-4.1 3.2-7.27 7.2-7.27c3.09 0 4.9 1.97 4.9 1.97L19 4.72S16.56 2 12.1 2C6.42 2 2.03 6.8 2.03 12c0 5.05 4.13 10 10.22 10c5.35 0 9.25-3.67 9.25-9.09c0-1.15-.15-1.81-.15-1.81Z"
-                  />
-                </svg>
-                <span>{isGoogleLoading ? 'Signing In...' : 'Continue with Google'}</span>
-              </button>
-            </>
-          )}
 
           {infoMessage && (
             <div className="p-3 text-xs text-emerald-700 bg-emerald-50 border border-emerald-200 rounded-xl text-center">
