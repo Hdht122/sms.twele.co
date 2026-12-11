@@ -12,6 +12,8 @@ interface FundWalletModalProps {
   onGoSupport?: () => void;
 }
 
+type PaymentGateway = 'paystack' | 'flutterwave';
+
 const QUICK_DEPOSIT_CHIPS = [1000, 2000, 5000, 10000];
 
 export function FundWalletModal({
@@ -21,6 +23,7 @@ export function FundWalletModal({
   onClose,
   onGoSupport,
 }: FundWalletModalProps) {
+  const [gateway, setGateway] = useState<PaymentGateway>('paystack');
   const [amountNaira, setAmountNaira] = useState<string>('5000');
   const [isInitiating, setIsInitiating] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
@@ -30,7 +33,7 @@ export function FundWalletModal({
   const parsedNaira = Math.round(Number(amountNaira));
   const isValidAmount = Number.isFinite(parsedNaira) && parsedNaira >= 100 && parsedNaira <= 500_000;
 
-  const handlePayWithFlutterwave = async () => {
+  const handleCheckout = async () => {
     if (!isValidAmount || isInitiating) return;
     setErrorMessage(null);
     setIsInitiating(true);
@@ -39,6 +42,36 @@ export function FundWalletModal({
       const idToken = await auth.currentUser?.getIdToken();
       if (!idToken) {
         throw new Error('Your session expired. Please sign in again.');
+      }
+
+      if (gateway === 'paystack') {
+        const res = await fetch('/api/paystack/initialize', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${idToken}`,
+          },
+          body: JSON.stringify({
+            amount: parsedNaira,
+          }),
+        });
+
+        const data = (await res.json().catch(() => null)) as {
+          authorization_url?: string;
+          error?: string;
+        } | null;
+
+        if (!res.ok || !data?.authorization_url) {
+          throw new Error(data?.error || 'Unable to start Paystack checkout right now.');
+        }
+
+        const checkoutUrl = new URL(data.authorization_url);
+        if (checkoutUrl.protocol !== 'https:') {
+          throw new Error('Received an invalid Paystack checkout URL.');
+        }
+
+        window.location.assign(checkoutUrl.toString());
+        return;
       }
 
       const res = await fetch('/api/payments/flutterwave/initiate', {
@@ -70,11 +103,15 @@ export function FundWalletModal({
       window.location.assign(checkoutUrl.toString());
     } catch (err) {
       setErrorMessage(
-        err instanceof Error ? err.message : 'Unable to connect to Flutterwave right now.'
+        err instanceof Error
+          ? err.message
+          : `Unable to connect to ${gateway === 'paystack' ? 'Paystack' : 'Flutterwave'} right now.`
       );
       setIsInitiating(false);
     }
   };
+
+  const gatewayLabel = gateway === 'paystack' ? 'Paystack' : 'Flutterwave';
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/50 backdrop-blur-xs">
@@ -108,6 +145,45 @@ export function FundWalletModal({
         </div>
 
         <div className="p-5 space-y-4">
+          {/* Payment Gateway Selector */}
+          <div>
+            <label className="block text-xs font-medium text-slate-700 mb-2">
+              Payment Gateway
+            </label>
+            <div className="grid grid-cols-2 gap-2">
+              <button
+                type="button"
+                disabled={isInitiating}
+                onClick={() => {
+                  setErrorMessage(null);
+                  setGateway('paystack');
+                }}
+                className={`py-2.5 px-3 text-xs font-bold rounded-xl border transition-colors cursor-pointer ${
+                  gateway === 'paystack'
+                    ? 'bg-[#7C3AED] border-[#7C3AED] text-white'
+                    : 'bg-slate-50 border-slate-200 text-slate-700 hover:border-slate-300'
+                }`}
+              >
+                Paystack
+              </button>
+              <button
+                type="button"
+                disabled={isInitiating}
+                onClick={() => {
+                  setErrorMessage(null);
+                  setGateway('flutterwave');
+                }}
+                className={`py-2.5 px-3 text-xs font-bold rounded-xl border transition-colors cursor-pointer ${
+                  gateway === 'flutterwave'
+                    ? 'bg-[#7C3AED] border-[#7C3AED] text-white'
+                    : 'bg-slate-50 border-slate-200 text-slate-700 hover:border-slate-300'
+                }`}
+              >
+                Flutterwave
+              </button>
+            </div>
+          </div>
+
           {/* Quick Deposit Chips */}
           <div>
             <label className="block text-xs font-medium text-slate-700 mb-2">
@@ -163,12 +239,12 @@ export function FundWalletModal({
           <div className="bg-purple-50/70 border border-purple-200/80 rounded-xl p-4 space-y-2">
             <div className="flex items-center gap-2 text-xs font-bold text-[#7C3AED]">
               <ShieldCheck className="w-4 h-4 shrink-0" />
-              <span>Instant Flutterwave Checkout</span>
+              <span>Verified {gatewayLabel} Checkout</span>
             </div>
             <p className="text-xs text-slate-700 leading-relaxed">
-              Pay securely via Bank Transfer, Card, or USSD through Flutterwave. Your wallet for{' '}
+              Pay securely via Bank Transfer, Card, or USSD through {gatewayLabel}. Your wallet for{' '}
               <span className="font-semibold text-slate-900">{userName}</span> is credited
-              automatically as soon as payment is verified.
+              automatically once the verified server webhook confirms your payment.
             </p>
             <div className="pt-1 flex items-center justify-between text-xs border-t border-purple-200/60">
               <span className="text-slate-500">Deposit amount</span>
@@ -188,18 +264,19 @@ export function FundWalletModal({
             <button
               type="button"
               disabled={!isValidAmount || isInitiating}
-              onClick={() => void handlePayWithFlutterwave()}
+              onClick={() => void handleCheckout()}
               className="w-full py-3.5 px-4 text-sm font-bold text-white bg-gradient-to-r from-[#7C3AED] to-[#E11D74] hover:opacity-95 disabled:opacity-60 rounded-xl shadow-md shadow-purple-500/20 flex items-center justify-center gap-2 cursor-pointer transition-opacity"
             >
               {isInitiating ? (
                 <>
                   <Loader2 className="w-4 h-4 animate-spin" />
-                  <span>Opening Flutterwave...</span>
+                  <span>Opening {gatewayLabel}...</span>
                 </>
               ) : (
                 <>
                   <span>
-                    Pay ₦{isValidAmount ? parsedNaira.toLocaleString('en-NG') : '0'} with Flutterwave
+                    Pay ₦{isValidAmount ? parsedNaira.toLocaleString('en-NG') : '0'} with{' '}
+                    {gatewayLabel}
                   </span>
                   <ExternalLink className="w-4 h-4" />
                 </>

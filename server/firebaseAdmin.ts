@@ -238,3 +238,185 @@ export async function creditUserWalletIdempotently(
     };
   });
 }
+
+export interface PendingPaystackTxInput {
+  userId: string;
+  email: string;
+  amount: number; // Naira
+  reference: string;
+}
+
+export async function createPendingPaystackTransaction(
+  input: PendingPaystackTxInput
+): Promise<void> {
+  if (!isAdminFirestoreConfigured()) {
+    throw new Error(
+      'Firebase Admin credentials (FIREBASE_SERVICE_ACCOUNT) are not configured on the server.'
+    );
+  }
+
+  const db = getAdminDb();
+  const txRef = db.collection('paystackTransactions').doc(input.reference);
+  await txRef.set({
+    userId: input.userId,
+    email: input.email,
+    amount: input.amount,
+    amountKobo: Math.round(input.amount * 100),
+    reference: input.reference,
+    currency: 'NGN',
+    provider: 'paystack',
+    status: 'pending',
+    createdAt: FieldValue.serverTimestamp(),
+    updatedAt: FieldValue.serverTimestamp(),
+  });
+}
+
+export async function markPaystackTransactionFailed(
+  reference: string,
+  reason: string
+): Promise<void> {
+  if (!isAdminFirestoreConfigured()) return;
+  try {
+    const db = getAdminDb();
+    await db.collection('paystackTransactions').doc(reference).update({
+      status: 'failed',
+      failureReason: reason.slice(0, 300),
+      updatedAt: FieldValue.serverTimestamp(),
+    });
+  } catch (err) {
+    console.error('[Paystack] Failed to mark pending transaction as failed:', err);
+  }
+}
+
+export interface SettlePaystackInput {
+  reference: string;
+  paystackTransactionId: string;
+  verifiedAmountKobo: number;
+  verifiedAmountNaira: number;
+  channel: string;
+  paidAt: string | null;
+  customerEmail: string;
+}
+
+export type SettlePaystackResult =
+  | { status: 'not_found'; reference: string }
+  | { status: 'already_credited'; reference: string; userId: string }
+  | {
+      status: 'amount_mismatch';
+      reference: string;
+      expectedNaira: number;
+      paidNaira: number;
+    }
+  | { status: 'invalid_state'; reference: string; currentStatus: string }
+  | {
+      status: 'credited';
+      reference: string;
+      userId: string;
+      amountNaira: number;
+      amountKobo: number;
+      newBalanceKobo: number;
+    };
+
+export async function settlePaystackTransactionAtomically(
+  input: SettlePaystackInput
+): Promise<SettlePaystackResult> {
+  if (!isAdminFirestoreConfigured()) {
+    throw new Error(
+      'Firebase Admin credentials (FIREBASE_SERVICE_ACCOUNT) are not configured on the server.'
+    );
+  }
+
+  const db = getAdminDb();
+  const txDocRef = db.collection('paystackTransactions').doc(input.reference);
+
+  return db.runTransaction(async (tx) => {
+    const txSnap = await tx.get(txDocRef);
+    if (!txSnap.exists) {
+      return { status: 'not_found', reference: input.reference };
+    }
+
+    const txData = txSnap.data() || {};
+    const currentStatus = String(txData.status || '');
+    const userId = String(txData.userId || '').trim();
+    const expectedNaira = Number(txData.amount);
+
+    if (currentStatus === 'success') {
+      return {
+        status: 'already_credited',
+        reference: input.reference,
+        userId,
+      };
+    }
+
+    if (currentStatus !== 'pending') {
+      return {
+        status: 'invalid_state',
+        reference: input.reference,
+        currentStatus,
+      };
+    }
+
+    const expectedKobo = Math.round(expectedNaira * 100);
+    const paidNaira = input.verifiedAmountKobo / 100;
+
+    if (
+      !Number.isFinite(expectedNaira) ||
+      expectedNaira <= 0 ||
+      paidNaira !== expectedNaira ||
+      input.verifiedAmountKobo !== expectedKobo
+    ) {
+      tx.update(txDocRef, {
+        status: 'amount_mismatch',
+        paidAmountNaira: paidNaira,
+        paidAmountKobo: input.verifiedAmountKobo,
+        paystackTransactionId: input.paystackTransactionId,
+        updatedAt: FieldValue.serverTimestamp(),
+      });
+      return {
+        status: 'amount_mismatch',
+        reference: input.reference,
+        expectedNaira,
+        paidNaira,
+      };
+    }
+
+    if (!userId) {
+      throw new Error(`Pending Paystack transaction ${input.reference} has no userId.`);
+    }
+
+    const userRef = db.collection('users').doc(userId);
+    const userSnap = await tx.get(userRef);
+    if (!userSnap.exists) {
+      throw new Error(`User profile ${userId} not found in Firestore for ${input.reference}.`);
+    }
+
+    const previousBalanceKobo = Number(userSnap.data()?.balanceCents ?? 0);
+    const newBalanceKobo = previousBalanceKobo + expectedKobo;
+
+    tx.update(txDocRef, {
+      status: 'success',
+      paystackTransactionId: input.paystackTransactionId,
+      paidAmountNaira: paidNaira,
+      paidAmountKobo: expectedKobo,
+      channel: input.channel,
+      paidAt: input.paidAt,
+      customerEmail: input.customerEmail,
+      creditedAt: FieldValue.serverTimestamp(),
+      updatedAt: FieldValue.serverTimestamp(),
+    });
+
+    tx.update(userRef, {
+      balanceCents: FieldValue.increment(expectedKobo),
+      updatedAt: FieldValue.serverTimestamp(),
+    });
+
+    return {
+      status: 'credited',
+      reference: input.reference,
+      userId,
+      amountNaira: expectedNaira,
+      amountKobo: expectedKobo,
+      newBalanceKobo,
+    };
+  });
+}

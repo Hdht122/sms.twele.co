@@ -242,6 +242,17 @@ export default function App() {
       return;
     }
 
+    if (params.get('paystack_callback') === '1') {
+      try {
+        const cleanUrl = `${window.location.pathname}${window.location.hash || ''}`;
+        window.history.replaceState({}, document.title, cleanUrl);
+      } catch {
+        // Ignore history API errors
+      }
+      showToast('Payment submitted! Your wallet updates automatically once confirmed.');
+      return;
+    }
+
     if (params.get('flw_callback') !== '1') return;
 
     const status = (params.get('status') || '').toLowerCase();

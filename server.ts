@@ -5,8 +5,11 @@ import path from 'path';
 import crypto from 'crypto';
 import dotenv from 'dotenv';
 import {
+  createPendingPaystackTransaction,
   creditUserWalletIdempotently,
   isAdminFirestoreConfigured,
+  markPaystackTransactionFailed,
+  settlePaystackTransactionAtomically,
   verifyAdminIdToken,
 } from './server/firebaseAdmin';
 import {
@@ -16,6 +19,16 @@ import {
   verifyFlutterwaveTransaction,
   verifyFlutterwaveWebhookHash,
 } from './server/flutterwave';
+import {
+  PAYSTACK_MAX_DEPOSIT_NAIRA,
+  PAYSTACK_MIN_DEPOSIT_NAIRA,
+  buildPaystackReference,
+  getPaystackConfigStatus,
+  initializePaystackTransaction,
+  isValidPaystackReference,
+  verifyPaystackSignature,
+  verifyPaystackTransaction,
+} from './server/paystack';
 import {
   cancelLiveOrder,
   checkLiveOrderStatus,
@@ -492,6 +505,116 @@ function findMatchingChannel(toRaw: string | undefined, channelParam?: string): 
 async function startServer() {
   const app = express();
   app.set('trust proxy', true);
+
+  // Paystack Webhook — MUST read RAW request body BEFORE express.json() for HMAC SHA512 verification
+  app.post(
+    '/api/webhook/paystack',
+    express.raw({ type: '*/*', limit: '1mb' }),
+    async (req, res) => {
+      const rawBody = Buffer.isBuffer(req.body) ? req.body : undefined;
+      const sigHeader = req.headers['x-paystack-signature'];
+      const receivedSignature = Array.isArray(sigHeader) ? sigHeader[0] : sigHeader;
+
+      if (!verifyPaystackSignature(rawBody, receivedSignature)) {
+        console.error(
+          '[Paystack Webhook] Rejected request: missing or invalid x-paystack-signature.'
+        );
+        res.status(401).json({ error: 'Invalid Paystack signature.' });
+        return;
+      }
+
+      let payload: {
+        event?: string;
+        data?: {
+          reference?: string;
+          status?: string;
+          amount?: number;
+        };
+      };
+
+      try {
+        payload = JSON.parse(rawBody!.toString('utf8')) as typeof payload;
+      } catch (err) {
+        console.error('[Paystack Webhook] Invalid JSON payload:', err);
+        res.status(400).json({ error: 'Invalid JSON payload.' });
+        return;
+      }
+
+      const eventType = String(payload.event || '').trim();
+      if (eventType !== 'charge.success') {
+        console.log(`[Paystack Webhook] Ignored non-charge.success event: ${eventType || 'unknown'}`);
+        res.status(200).json({ ok: true, ignored: true });
+        return;
+      }
+
+      const reference = String(payload.data?.reference || '').trim();
+      if (!isValidPaystackReference(reference)) {
+        console.error(`[Paystack Webhook] Invalid or missing reference in payload: "${reference}"`);
+        res.status(200).json({ ok: true, ignored: true, reason: 'invalid_reference' });
+        return;
+      }
+
+      try {
+        const verified = await verifyPaystackTransaction(reference);
+
+        const settlement = await settlePaystackTransactionAtomically({
+          reference: verified.reference,
+          paystackTransactionId: verified.id,
+          verifiedAmountKobo: verified.amountKobo,
+          verifiedAmountNaira: verified.amountNaira,
+          channel: verified.channel,
+          paidAt: verified.paidAt,
+          customerEmail: verified.customerEmail,
+        });
+
+        if (settlement.status === 'not_found') {
+          console.warn(
+            `[Paystack Webhook] No pending Firestore transaction found for reference ${reference}. Ignored.`
+          );
+          res.status(200).json({ ok: true, ignored: true, reason: 'reference_not_found' });
+          return;
+        }
+
+        if (settlement.status === 'already_credited') {
+          console.log(
+            `[Paystack Webhook] Reference ${reference} already marked success for user ${settlement.userId}. Skipped duplicate credit.`
+          );
+          res.status(200).json({ ok: true, alreadyProcessed: true, reference });
+          return;
+        }
+
+        if (settlement.status === 'amount_mismatch') {
+          console.error(
+            `[Paystack Webhook] AMOUNT MISMATCH for ${reference}: expected ₦${settlement.expectedNaira}, Paystack charged ₦${settlement.paidNaira}. Wallet NOT credited.`
+          );
+          res.status(200).json({ ok: true, credited: false, reason: 'amount_mismatch' });
+          return;
+        }
+
+        if (settlement.status === 'invalid_state') {
+          console.warn(
+            `[Paystack Webhook] Transaction ${reference} is in state "${settlement.currentStatus}" (expected "pending"). Skipped.`
+          );
+          res.status(200).json({ ok: true, credited: false, reason: settlement.currentStatus });
+          return;
+        }
+
+        console.log(
+          `[Paystack Webhook] Credited ₦${settlement.amountNaira} (${settlement.amountKobo} kobo) to user ${settlement.userId} for reference ${reference}.`
+        );
+        res.status(200).json({
+          ok: true,
+          credited: true,
+          reference: settlement.reference,
+        });
+      } catch (err) {
+        const message = err instanceof Error ? err.message : String(err);
+        console.error(`[Paystack Webhook] Processing error for reference ${reference}:`, message);
+        res.status(500).json({ error: 'Unable to process Paystack webhook.' });
+      }
+    }
+  );
+
   app.use(express.json({ limit: '1mb' }));
   app.use(express.urlencoded({ extended: true, limit: '1mb' }));
   app.use(express.text({ type: 'text/plain', limit: '1mb' }));
@@ -661,6 +784,94 @@ async function startServer() {
       }
     }
     res.status(404).end();
+  });
+
+  // Paystack Live Payment Gateway Routes (wallets are ONLY credited by POST /api/webhook/paystack)
+  app.get('/api/paystack/status', (_req, res) => {
+    const psk = getPaystackConfigStatus();
+    res.json({
+      ...psk,
+      adminReady: isAdminFirestoreConfigured(),
+    });
+  });
+
+  app.post('/api/paystack/initialize', async (req, res) => {
+    const authUser = await verifyFirebaseBearerToken(req);
+    if (!authUser) {
+      res.status(401).json({ error: 'Please sign in to top up your wallet.' });
+      return;
+    }
+
+    const rawAmount = req.body?.amount ?? req.body?.amountNaira;
+    const amountNaira = Math.round(Number(rawAmount));
+    if (
+      !Number.isFinite(amountNaira) ||
+      amountNaira < PAYSTACK_MIN_DEPOSIT_NAIRA ||
+      amountNaira > PAYSTACK_MAX_DEPOSIT_NAIRA
+    ) {
+      res.status(400).json({
+        error: `Deposit amount must be between ₦${PAYSTACK_MIN_DEPOSIT_NAIRA.toLocaleString('en-NG')} and ₦${PAYSTACK_MAX_DEPOSIT_NAIRA.toLocaleString('en-NG')}.`,
+      });
+      return;
+    }
+
+    if (!isAdminFirestoreConfigured()) {
+      console.error(
+        '[Paystack Initialize] FIREBASE_SERVICE_ACCOUNT is not configured on the server.'
+      );
+      res.status(500).json({ error: 'Payment service is not fully configured on the server.' });
+      return;
+    }
+
+    const email = authUser.email || `${authUser.uid}@sms.twele.co`;
+    const reference = buildPaystackReference();
+
+    try {
+      await createPendingPaystackTransaction({
+        userId: authUser.uid,
+        email,
+        amount: amountNaira,
+        reference,
+      });
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
+      console.error(
+        `[Paystack Initialize] Failed to save pending Firestore transaction for user ${authUser.uid}:`,
+        message
+      );
+      res.status(500).json({ error: 'Unable to create deposit record right now.' });
+      return;
+    }
+
+    try {
+      const baseUrl = resolvePublicAppBaseUrl(req);
+      const initialized = await initializePaystackTransaction({
+        email,
+        amountNaira,
+        reference,
+        userId: authUser.uid,
+        callbackUrl: `${baseUrl}/?paystack_callback=1&reference=${encodeURIComponent(reference)}`,
+      });
+
+      console.log(
+        `[Paystack Initialize] Created pending deposit of ₦${amountNaira} for user ${authUser.uid} (ref: ${reference}).`
+      );
+      res.status(201).json({
+        authorization_url: initialized.authorization_url,
+        reference: initialized.reference,
+        amount: initialized.amountNaira,
+      });
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
+      console.error(
+        `[Paystack Initialize] Paystack API error for user ${authUser.uid} (ref: ${reference}):`,
+        message
+      );
+      await markPaystackTransactionFailed(reference, message);
+      res.status(502).json({
+        error: message || 'Unable to initialize Paystack checkout right now.',
+      });
+    }
   });
 
   // Flutterwave Live Payment Gateway & Verified Webhook Routes
