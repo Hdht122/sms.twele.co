@@ -12,14 +12,13 @@
   #root {
     width: 100%;
     max-width: 100%;
-    overflow-x: hidden;
+    overflow-x: clip;
     overscroll-behavior-x: none;
     -webkit-text-size-adjust: 100%;
   }
 
   html {
     font-family: var(--font-sans);
-    scroll-behavior: smooth;
     touch-action: manipulation;
   }
 

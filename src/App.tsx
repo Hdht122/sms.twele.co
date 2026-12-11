@@ -219,6 +219,21 @@ export default function App() {
   const isProfileReady = Boolean(uid && userProfile && userProfile.uid === uid);
 
   useEffect(() => {
+    const resetViewportTop = () => {
+      window.scrollTo(0, 0);
+      document.documentElement.scrollTop = 0;
+      document.body.scrollTop = 0;
+    };
+    resetViewportTop();
+    const rafId = window.requestAnimationFrame(resetViewportTop);
+    const timerId = window.setTimeout(resetViewportTop, 140);
+    return () => {
+      window.cancelAnimationFrame(rafId);
+      window.clearTimeout(timerId);
+    };
+  }, [isProfileReady, activeTab, homeSection]);
+
+  useEffect(() => {
     if (!authReady || !uid || !isProfileReady) return;
 
     const userUnsub = onSnapshot(
@@ -819,7 +834,11 @@ export default function App() {
 
   const activeChannelsList = channels.filter((c) => c.status === 'active');
   const activeNumbersCount = activeChannelsList.length;
-  const firstName = userProfile.displayName.split(' ')[0] || 'User';
+  const rawDisplayName = (userProfile.displayName || '').trim();
+  const firstName =
+    rawDisplayName && !rawDisplayName.includes('@')
+      ? rawDisplayName.split(/\s+/)[0]
+      : userProfile.username || rawDisplayName.split('@')[0] || 'User';
 
   const notifications = [
     ...messages.slice(0, 10).map((msg) => ({
@@ -876,10 +895,10 @@ export default function App() {
   };
 
   return (
-    <div className="relative min-h-screen w-full max-w-full overflow-x-hidden flex flex-col text-slate-900">
+    <div className="relative min-h-screen w-full max-w-full overflow-x-clip flex flex-col text-slate-900">
       <AppBackground />
       {/* Top Header */}
-      <header className="sticky top-0 z-30 bg-white/75 backdrop-blur-md border-b border-purple-100/70">
+      <header className="sticky top-0 z-30 pt-[env(safe-area-inset-top)] bg-white/85 backdrop-blur-md border-b border-purple-100/70">
         <div className="max-w-xl mx-auto px-4 py-3 relative">
           <div className="flex items-center justify-between gap-2">
             <button
