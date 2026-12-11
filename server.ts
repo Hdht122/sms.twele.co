@@ -5,25 +5,47 @@ import path from 'path';
 import crypto from 'crypto';
 import dotenv from 'dotenv';
 import {
+  createPendingCryptoTransaction,
   createPendingPaystackTransaction,
-  creditUserWalletIdempotently,
+  getStoredMoniepointAccount,
   isAdminFirestoreConfigured,
+  markCryptoTransactionFailed,
   markPaystackTransactionFailed,
+  saveMoniepointVirtualAccount,
+  settleCryptoTransactionAtomically,
+  settleMonnifyDepositAtomically,
   settlePaystackTransactionAtomically,
   verifyAdminIdToken,
 } from './server/firebaseAdmin';
 import {
-  getFlutterwaveConfigStatus,
-  initiateFlutterwavePayment,
-  isTweleTxRef,
-  verifyFlutterwaveTransaction,
-  verifyFlutterwaveWebhookHash,
-} from './server/flutterwave';
+  CRYPTO_MAX_DEPOSIT_USD,
+  CRYPTO_MIN_DEPOSIT_USD,
+  buildCryptoOrderId,
+  createNowPaymentsInvoice,
+  getCryptoConfigStatus,
+  getUsdToNgnRate,
+  isValidCryptoOrderId,
+  verifyNowPaymentsPayment,
+  verifyNowPaymentsSignature,
+} from './server/cryptoPayments';
 import {
+  createMoniepointReservedAccount,
+  getMonnifyConfigStatus,
+  isTweleMoniepointAccountRef,
+  isValidMonnifyTransactionRef,
+  verifyMonnifyTransaction,
+  verifyMonnifyWebhookSignature,
+} from './server/monnify';
+import {
+  PAYSTACK_GH_MAX_GHS,
+  PAYSTACK_GH_MIN_GHS,
   PAYSTACK_MAX_DEPOSIT_NAIRA,
   PAYSTACK_MIN_DEPOSIT_NAIRA,
+  buildPaystackMomoReference,
   buildPaystackReference,
+  getGhsToNgnRate,
   getPaystackConfigStatus,
+  initializePaystackGhanaMomo,
   initializePaystackTransaction,
   isValidPaystackReference,
   verifyPaystackSignature,
@@ -560,8 +582,9 @@ async function startServer() {
         const settlement = await settlePaystackTransactionAtomically({
           reference: verified.reference,
           paystackTransactionId: verified.id,
-          verifiedAmountKobo: verified.amountKobo,
-          verifiedAmountNaira: verified.amountNaira,
+          verifiedCurrency: verified.currency,
+          verifiedAmountSubunit: verified.amountSubunit,
+          verifiedAmountMajor: verified.amountMajor,
           channel: verified.channel,
           paidAt: verified.paidAt,
           customerEmail: verified.customerEmail,
@@ -585,7 +608,7 @@ async function startServer() {
 
         if (settlement.status === 'amount_mismatch') {
           console.error(
-            `[Paystack Webhook] AMOUNT MISMATCH for ${reference}: expected ₦${settlement.expectedNaira}, Paystack charged ₦${settlement.paidNaira}. Wallet NOT credited.`
+            `[Paystack Webhook] AMOUNT MISMATCH for ${reference}: expected ${settlement.currency} ${settlement.expectedAmount}, Paystack charged ${settlement.paidAmount}. Wallet NOT credited.`
           );
           res.status(200).json({ ok: true, credited: false, reason: 'amount_mismatch' });
           return;
@@ -611,6 +634,210 @@ async function startServer() {
         const message = err instanceof Error ? err.message : String(err);
         console.error(`[Paystack Webhook] Processing error for reference ${reference}:`, message);
         res.status(500).json({ error: 'Unable to process Paystack webhook.' });
+      }
+    }
+  );
+
+  // Monnify Webhook (Moniepoint Automated Funding) — MUST read RAW body BEFORE express.json()
+  app.post(
+    '/api/webhook/monnify',
+    express.raw({ type: '*/*', limit: '1mb' }),
+    async (req, res) => {
+      const rawBody = Buffer.isBuffer(req.body) ? req.body : undefined;
+      const sigHeader = req.headers['monnify-signature'];
+      const receivedSignature = Array.isArray(sigHeader) ? sigHeader[0] : sigHeader;
+
+      if (!verifyMonnifyWebhookSignature(rawBody, receivedSignature)) {
+        console.error(
+          '[Monnify Webhook] Rejected request: missing or invalid monnify-signature.'
+        );
+        res.status(401).json({ error: 'Invalid Monnify signature.' });
+        return;
+      }
+
+      let payload: {
+        eventType?: string;
+        eventData?: {
+          transactionReference?: string;
+          paymentReference?: string;
+          product?: { type?: string; reference?: string };
+        };
+      };
+
+      try {
+        payload = JSON.parse(rawBody!.toString('utf8')) as typeof payload;
+      } catch (err) {
+        console.error('[Monnify Webhook] Invalid JSON payload:', err);
+        res.status(400).json({ error: 'Invalid JSON payload.' });
+        return;
+      }
+
+      const eventType = String(payload.eventType || '').trim().toUpperCase();
+      if (eventType !== 'SUCCESSFUL_TRANSACTION') {
+        console.log(`[Monnify Webhook] Ignored event: ${eventType || 'unknown'}`);
+        res.status(200).json({ ok: true, ignored: true });
+        return;
+      }
+
+      const txRef = String(payload.eventData?.transactionReference || '').trim();
+      const rawAccountRef = String(payload.eventData?.product?.reference || '').trim();
+
+      if (rawAccountRef && !isTweleMoniepointAccountRef(rawAccountRef)) {
+        res.status(200).json({ ok: true, ignored: true, reason: 'non_twelesms_account' });
+        return;
+      }
+
+      if (!isValidMonnifyTransactionRef(txRef)) {
+        console.error(`[Monnify Webhook] Invalid or missing transactionReference: "${txRef}"`);
+        res.status(200).json({ ok: true, ignored: true, reason: 'invalid_reference' });
+        return;
+      }
+
+      try {
+        const verified = await verifyMonnifyTransaction(txRef);
+        if (!isTweleMoniepointAccountRef(verified.accountReference)) {
+          console.log(
+            `[Monnify Webhook] Ignored non-Twele SMS account reference: ${verified.accountReference}`
+          );
+          res.status(200).json({ ok: true, ignored: true, reason: 'non_twelesms_account' });
+          return;
+        }
+
+        const settlement = await settleMonnifyDepositAtomically({
+          transactionReference: verified.transactionReference,
+          paymentReference: verified.paymentReference,
+          accountReference: verified.accountReference,
+          amountPaidNaira: verified.amountPaidNaira,
+          amountPaidKobo: verified.amountPaidKobo,
+          paidOn: verified.paidOn,
+          customerEmail: verified.customerEmail,
+        });
+
+        if (settlement.status === 'account_not_found') {
+          console.warn(
+            `[Monnify Webhook] No virtual account found for ${verified.accountReference}. Ignored.`
+          );
+          res.status(200).json({ ok: true, ignored: true, reason: 'account_not_found' });
+          return;
+        }
+
+        if (settlement.status === 'already_credited') {
+          console.log(
+            `[Monnify Webhook] Duplicate transaction ${verified.transactionReference} skipped for user ${settlement.userId}.`
+          );
+          res.status(200).json({ ok: true, alreadyProcessed: true });
+          return;
+        }
+
+        console.log(
+          `[Monnify Webhook] Credited ₦${settlement.amountNaira} (${settlement.amountKobo} kobo) to user ${settlement.userId} (tx: ${settlement.transactionReference}).`
+        );
+        res.status(200).json({
+          ok: true,
+          credited: true,
+          transactionReference: settlement.transactionReference,
+        });
+      } catch (err) {
+        const message = err instanceof Error ? err.message : String(err);
+        console.error(`[Monnify Webhook] Error processing ${txRef}:`, message);
+        res.status(500).json({ error: 'Unable to process Monnify webhook.' });
+      }
+    }
+  );
+
+  // NOWPayments Crypto IPN Webhook (Global 24/7 Instant) — verified via HMAC SHA512
+  app.post(
+    '/api/webhook/nowpayments',
+    express.json({ limit: '1mb' }),
+    async (req, res) => {
+      const sigHeader = req.headers['x-nowpayments-sig'];
+      const receivedSignature = Array.isArray(sigHeader) ? sigHeader[0] : sigHeader;
+
+      if (!verifyNowPaymentsSignature(req.body, receivedSignature)) {
+        console.error(
+          '[Crypto Webhook] Rejected request: missing or invalid x-nowpayments-sig.'
+        );
+        res.status(401).json({ error: 'Invalid NOWPayments signature.' });
+        return;
+      }
+
+      const body = (req.body && typeof req.body === 'object' ? req.body : {}) as {
+        payment_id?: string | number;
+        order_id?: string;
+        payment_status?: string;
+      };
+
+      const paymentStatus = String(body.payment_status || '').toLowerCase();
+      if (paymentStatus !== 'finished') {
+        console.log(`[Crypto Webhook] Ignored status "${paymentStatus || 'unknown'}".`);
+        res.status(200).json({ ok: true, ignored: true });
+        return;
+      }
+
+      const paymentId = String(body.payment_id ?? '').trim();
+      const orderId = String(body.order_id || '').trim();
+      if (!paymentId || !isValidCryptoOrderId(orderId)) {
+        console.warn(`[Crypto Webhook] Ignored non-Twele SMS crypto order: "${orderId}"`);
+        res.status(200).json({ ok: true, ignored: true });
+        return;
+      }
+
+      try {
+        const verified = await verifyNowPaymentsPayment(paymentId);
+        if (verified.orderId !== orderId) {
+          console.error(
+            `[Crypto Webhook] Order ID mismatch: webhook "${orderId}" vs API "${verified.orderId}".`
+          );
+          res.status(200).json({ ok: true, credited: false, reason: 'order_mismatch' });
+          return;
+        }
+
+        const settlement = await settleCryptoTransactionAtomically({
+          orderId: verified.orderId,
+          paymentId: verified.paymentId,
+          priceAmountUsd: verified.priceAmountUsd,
+          payCurrency: verified.payCurrency,
+          actuallyPaid: verified.actuallyPaid,
+        });
+
+        if (settlement.status === 'not_found') {
+          console.warn(`[Crypto Webhook] Pending order ${orderId} not found. Ignored.`);
+          res.status(200).json({ ok: true, ignored: true });
+          return;
+        }
+
+        if (settlement.status === 'already_credited') {
+          console.log(
+            `[Crypto Webhook] Duplicate finished IPN skipped for ${orderId} (user ${settlement.userId}).`
+          );
+          res.status(200).json({ ok: true, alreadyProcessed: true });
+          return;
+        }
+
+        if (settlement.status === 'amount_mismatch') {
+          console.error(
+            `[Crypto Webhook] AMOUNT MISMATCH for ${orderId}: expected $${settlement.expectedUsd}, got $${settlement.paidUsd}. Wallet NOT credited.`
+          );
+          res.status(200).json({ ok: true, credited: false, reason: 'amount_mismatch' });
+          return;
+        }
+
+        if (settlement.status === 'invalid_state') {
+          console.warn(
+            `[Crypto Webhook] Order ${orderId} in state "${settlement.currentStatus}". Skipped.`
+          );
+          res.status(200).json({ ok: true, credited: false });
+          return;
+        }
+
+        console.log(
+          `[Crypto Webhook] Credited ₦${settlement.amountNaira} to user ${settlement.userId} (order: ${orderId}, ${verified.payCurrency}).`
+        );
+        res.status(200).json({ ok: true, credited: true, orderId });
+      } catch (err) {
+        const message = err instanceof Error ? err.message : String(err);
+        console.error(`[Crypto Webhook] Error processing ${orderId}:`, message);
+        res.status(500).json({ error: 'Unable to process crypto webhook.' });
       }
     }
   );
@@ -786,6 +1013,90 @@ async function startServer() {
     res.status(404).end();
   });
 
+  // Monnify Dedicated Virtual Account Routes (Moniepoint Automated Funding)
+  app.get('/api/monnify/virtual-account', async (req, res) => {
+    const authUser = await verifyFirebaseBearerToken(req);
+    if (!authUser) {
+      res.status(401).json({ error: 'Please sign in to view your Moniepoint account.' });
+      return;
+    }
+
+    const config = getMonnifyConfigStatus();
+    try {
+      const account = await getStoredMoniepointAccount(authUser.uid);
+      res.json({
+        configured: config.configured,
+        account,
+      });
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
+      console.error(`[Monnify] Failed loading virtual account for ${authUser.uid}:`, message);
+      res.json({
+        configured: config.configured,
+        account: null,
+      });
+    }
+  });
+
+  app.post('/api/monnify/virtual-account', async (req, res) => {
+    const authUser = await verifyFirebaseBearerToken(req);
+    if (!authUser) {
+      res.status(401).json({ error: 'Please sign in to generate a Moniepoint account.' });
+      return;
+    }
+
+    if (!isAdminFirestoreConfigured()) {
+      console.error('[Monnify] FIREBASE_SERVICE_ACCOUNT is not configured on the server.');
+      res.status(500).json({ error: 'Server database credentials are not configured yet.' });
+      return;
+    }
+
+    try {
+      const existing = await getStoredMoniepointAccount(authUser.uid);
+      if (existing) {
+        res.json({ account: existing });
+        return;
+      }
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
+      console.error(`[Monnify] Error checking existing account for ${authUser.uid}:`, message);
+    }
+
+    const customerName =
+      typeof req.body?.fullName === 'string' && req.body.fullName.trim()
+        ? req.body.fullName.trim().slice(0, 80)
+        : authUser.name || authUser.email.split('@')[0] || 'Twele SMS User';
+    const idType = req.body?.idType === 'bvn' ? 'bvn' : 'nin';
+    const idNumber = typeof req.body?.idNumber === 'string' ? req.body.idNumber.trim() : '';
+
+    if (!/^\d{11}$/.test(idNumber.replace(/\s+/g, ''))) {
+      res.status(400).json({ error: 'Please enter a valid 11-digit NIN or BVN.' });
+      return;
+    }
+
+    try {
+      const account = await createMoniepointReservedAccount({
+        userId: authUser.uid,
+        customerName,
+        customerEmail: authUser.email || `${authUser.uid}@sms.twele.co`,
+        idType,
+        idNumber,
+      });
+
+      await saveMoniepointVirtualAccount(account);
+      console.log(
+        `[Monnify] Generated Moniepoint account ${account.accountNumber} for user ${authUser.uid}.`
+      );
+      res.status(201).json({ account });
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
+      console.error(`[Monnify] Account generation failed for ${authUser.uid}:`, message);
+      res.status(502).json({
+        error: message || 'Unable to generate your Moniepoint virtual account right now.',
+      });
+    }
+  });
+
   // Paystack Live Payment Gateway Routes (wallets are ONLY credited by POST /api/webhook/paystack)
   app.get('/api/paystack/status', (_req, res) => {
     const psk = getPaystackConfigStatus();
@@ -874,154 +1185,177 @@ async function startServer() {
     }
   });
 
-  // Flutterwave Live Payment Gateway & Verified Webhook Routes
-  app.get('/api/payments/flutterwave/status', (_req, res) => {
-    const flw = getFlutterwaveConfigStatus();
+  // Ghana Mobile Money via Paystack (GHS -> Wallet NGN, credited ONLY by POST /api/webhook/paystack)
+  app.post('/api/paystack/momo/initialize', async (req, res) => {
+    const authUser = await verifyFirebaseBearerToken(req);
+    if (!authUser) {
+      res.status(401).json({ error: 'Please sign in to top up via Mobile Money.' });
+      return;
+    }
+
+    const rawGhs = req.body?.amountGhs ?? req.body?.amount;
+    const amountGhs = Math.round(Number(rawGhs) * 100) / 100;
+    if (
+      !Number.isFinite(amountGhs) ||
+      amountGhs < PAYSTACK_GH_MIN_GHS ||
+      amountGhs > PAYSTACK_GH_MAX_GHS
+    ) {
+      res.status(400).json({
+        error: `Mobile Money deposit must be between GH₵${PAYSTACK_GH_MIN_GHS} and GH₵${PAYSTACK_GH_MAX_GHS.toLocaleString('en-GH')}.`,
+      });
+      return;
+    }
+
+    if (!isAdminFirestoreConfigured()) {
+      console.error('[Paystack MoMo] FIREBASE_SERVICE_ACCOUNT is not configured on the server.');
+      res.status(500).json({ error: 'Payment service is not fully configured on the server.' });
+      return;
+    }
+
+    const ghsRate = getGhsToNgnRate();
+    const creditAmountNaira = Math.round(amountGhs * ghsRate);
+    const email = authUser.email || `${authUser.uid}@sms.twele.co`;
+    const reference = buildPaystackMomoReference();
+
+    try {
+      await createPendingPaystackTransaction({
+        userId: authUser.uid,
+        email,
+        amount: amountGhs,
+        currency: 'GHS',
+        creditAmountNaira,
+        reference,
+      });
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
+      console.error(
+        `[Paystack MoMo] Failed to save pending Firestore transaction for ${authUser.uid}:`,
+        message
+      );
+      res.status(500).json({ error: 'Unable to create Mobile Money deposit record right now.' });
+      return;
+    }
+
+    try {
+      const baseUrl = resolvePublicAppBaseUrl(req);
+      const initialized = await initializePaystackGhanaMomo({
+        email,
+        amountGhs,
+        reference,
+        userId: authUser.uid,
+        callbackUrl: `${baseUrl}/?paystack_callback=1&reference=${encodeURIComponent(reference)}`,
+      });
+
+      console.log(
+        `[Paystack MoMo] Created pending GH₵${amountGhs} (₦${creditAmountNaira}) deposit for user ${authUser.uid} (ref: ${reference}).`
+      );
+      res.status(201).json({
+        authorization_url: initialized.authorization_url,
+        reference: initialized.reference,
+        amountGhs: initialized.amountGhs,
+        creditAmountNaira,
+      });
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
+      console.error(
+        `[Paystack MoMo] Paystack API error for user ${authUser.uid} (ref: ${reference}):`,
+        message
+      );
+      await markPaystackTransactionFailed(reference, message);
+      res.status(502).json({
+        error: message || 'Unable to start Ghana Mobile Money checkout right now.',
+      });
+    }
+  });
+
+  // Global Crypto Transfer via NOWPayments (USD -> Wallet NGN, credited ONLY by POST /api/webhook/nowpayments)
+  app.get('/api/crypto/status', (_req, res) => {
+    const cryptoCfg = getCryptoConfigStatus();
     res.json({
-      ...flw,
+      ...cryptoCfg,
       adminReady: isAdminFirestoreConfigured(),
     });
   });
 
-  app.post('/api/payments/flutterwave/initiate', async (req, res) => {
+  app.post('/api/crypto/initialize', async (req, res) => {
     const authUser = await verifyFirebaseBearerToken(req);
     if (!authUser) {
-      res.status(401).json({ error: 'Please sign in to fund your wallet.' });
+      res.status(401).json({ error: 'Please sign in to top up via Crypto Transfer.' });
       return;
     }
 
-    const amountNaira = Number(req.body?.amountNaira);
-    if (!Number.isFinite(amountNaira) || amountNaira < 100 || amountNaira > 500_000) {
-      res.status(400).json({ error: 'Deposit amount must be between ₦100 and ₦500,000.' });
+    const rawUsd = req.body?.amountUsd ?? req.body?.amount;
+    const amountUsd = Math.round(Number(rawUsd) * 100) / 100;
+    if (
+      !Number.isFinite(amountUsd) ||
+      amountUsd < CRYPTO_MIN_DEPOSIT_USD ||
+      amountUsd > CRYPTO_MAX_DEPOSIT_USD
+    ) {
+      res.status(400).json({
+        error: `Crypto deposit must be between $${CRYPTO_MIN_DEPOSIT_USD} and $${CRYPTO_MAX_DEPOSIT_USD}.`,
+      });
       return;
     }
 
-    const customName =
-      typeof req.body?.name === 'string' && req.body.name.trim()
-        ? req.body.name.trim().slice(0, 80)
-        : authUser.name || authUser.email.split('@')[0] || 'Twele SMS User';
+    if (!isAdminFirestoreConfigured()) {
+      console.error('[Crypto Initialize] FIREBASE_SERVICE_ACCOUNT is not configured on the server.');
+      res.status(500).json({ error: 'Payment service is not fully configured on the server.' });
+      return;
+    }
+
+    const usdRate = getUsdToNgnRate();
+    const creditAmountNaira = Math.round(amountUsd * usdRate);
+    const email = authUser.email || `${authUser.uid}@sms.twele.co`;
+    const orderId = buildCryptoOrderId();
+
+    try {
+      await createPendingCryptoTransaction({
+        orderId,
+        userId: authUser.uid,
+        email,
+        amountUsd,
+        creditAmountNaira,
+      });
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
+      console.error(
+        `[Crypto Initialize] Failed to save pending crypto order for ${authUser.uid}:`,
+        message
+      );
+      res.status(500).json({ error: 'Unable to create crypto deposit record right now.' });
+      return;
+    }
 
     try {
       const baseUrl = resolvePublicAppBaseUrl(req);
-      const result = await initiateFlutterwavePayment({
-        uid: authUser.uid,
-        email: authUser.email,
-        name: customName,
-        amountNaira,
-        redirectUrl: `${baseUrl}/?flw_callback=1`,
+      const invoice = await createNowPaymentsInvoice({
+        orderId,
+        amountUsd,
+        description: `Twele SMS Wallet Top-Up ($${amountUsd})`,
+        ipnCallbackUrl: `${baseUrl}/api/webhook/nowpayments`,
+        successUrl: `${baseUrl}/?crypto_callback=1&order=${encodeURIComponent(orderId)}`,
+        cancelUrl: `${baseUrl}/?crypto_callback=cancelled`,
       });
-      res.status(201).json(result);
+
+      console.log(
+        `[Crypto Initialize] Created pending $${amountUsd} (₦${creditAmountNaira}) invoice for user ${authUser.uid} (order: ${orderId}).`
+      );
+      res.status(201).json({
+        invoice_url: invoice.invoice_url,
+        orderId: invoice.orderId,
+        amountUsd: invoice.amountUsd,
+        creditAmountNaira,
+      });
     } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
+      console.error(
+        `[Crypto Initialize] NOWPayments error for user ${authUser.uid} (order: ${orderId}):`,
+        message
+      );
+      await markCryptoTransactionFailed(orderId, message);
       res.status(502).json({
-        error:
-          err instanceof Error
-            ? err.message
-            : 'Unable to initiate Flutterwave deposit right now.',
+        error: message || 'Unable to start crypto transfer checkout right now.',
       });
-    }
-  });
-
-  app.post('/api/payments/flutterwave/verify', async (req, res) => {
-    const authUser = await verifyFirebaseBearerToken(req);
-    if (!authUser) {
-      res.status(401).json({ error: 'Please sign in to verify your deposit.' });
-      return;
-    }
-
-    const rawTxId = req.body?.transactionId ?? req.body?.transaction_id;
-    const transactionId = String(rawTxId ?? '').trim();
-    if (!/^\d{1,30}$/.test(transactionId)) {
-      res.status(400).json({ error: 'Valid Flutterwave transaction ID is required.' });
-      return;
-    }
-
-    try {
-      const verified = await verifyFlutterwaveTransaction(transactionId);
-      if (!verified) {
-        res.status(400).json({ error: 'Payment reference does not belong to Twele SMS.' });
-        return;
-      }
-
-      if (verified.uid !== authUser.uid) {
-        res.status(403).json({ error: 'This payment belongs to a different account.' });
-        return;
-      }
-
-      const creditResult = await creditUserWalletIdempotently({
-        ...verified,
-        source: 'callback',
-      });
-
-      res.json({
-        ok: true,
-        ...creditResult,
-      });
-    } catch (err) {
-      res.status(502).json({
-        error:
-          err instanceof Error ? err.message : 'Unable to verify Flutterwave payment right now.',
-      });
-    }
-  });
-
-  app.post('/api/webhook/flutterwave', async (req, res) => {
-    const signatureHeader = req.headers['verif-hash'];
-    const receivedHash = Array.isArray(signatureHeader) ? signatureHeader[0] : signatureHeader;
-
-    if (!verifyFlutterwaveWebhookHash(receivedHash)) {
-      res.status(401).json({ error: 'Invalid webhook signature.' });
-      return;
-    }
-
-    const body = (req.body && typeof req.body === 'object' ? req.body : {}) as {
-      event?: string;
-      data?: {
-        id?: number | string;
-        tx_ref?: string;
-        status?: string;
-      };
-    };
-
-    const eventType = String(body.event || '').toLowerCase();
-    const txId = body.data?.id;
-    const txRef = String(body.data?.tx_ref || '').trim();
-    const rawStatus = String(body.data?.status || '').toLowerCase();
-
-    // Ignore events from other services sharing the same Flutterwave account
-    if (txRef && !isTweleTxRef(txRef)) {
-      res.status(200).json({ ok: true, ignored: true, reason: 'non_twelesms_tx_ref' });
-      return;
-    }
-
-    if (!txId || (eventType && eventType !== 'charge.completed' && rawStatus !== 'successful')) {
-      res.status(200).json({ ok: true, ignored: true, reason: 'non_charge_event' });
-      return;
-    }
-
-    try {
-      const verified = await verifyFlutterwaveTransaction(txId);
-      if (!verified) {
-        res.status(200).json({ ok: true, ignored: true, reason: 'non_twelesms_tx_ref' });
-        return;
-      }
-
-      const creditResult = await creditUserWalletIdempotently({
-        ...verified,
-        source: 'webhook',
-      });
-
-      res.status(200).json({
-        ok: true,
-        credited: creditResult.credited,
-        alreadyProcessed: creditResult.alreadyProcessed,
-        transactionId: verified.transactionId,
-        txRef: verified.txRef,
-      });
-    } catch (err) {
-      const message =
-        err instanceof Error ? err.message : 'Failed to process Flutterwave webhook.';
-      console.error('Flutterwave webhook error:', message);
-      res.status(500).json({ error: message });
     }
   });
 

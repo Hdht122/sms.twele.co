@@ -136,113 +136,12 @@ export async function verifyAdminIdToken(
   }
 }
 
-export interface WalletCreditInput {
-  transactionId: string;
-  txRef: string;
-  flwRef: string;
-  uid: string;
-  amountNaira: number;
-  amountKobo: number;
-  currency: string;
-  customerEmail: string;
-  source: 'webhook' | 'callback';
-}
-
-export interface WalletCreditResult {
-  credited: boolean;
-  alreadyProcessed: boolean;
-  uid: string;
-  amountNaira: number;
-  amountKobo: number;
-  newBalanceKobo?: number;
-}
-
-export async function creditUserWalletIdempotently(
-  input: WalletCreditInput
-): Promise<WalletCreditResult> {
-  if (!isAdminFirestoreConfigured()) {
-    throw new Error(
-      'Firebase Admin credentials (FIREBASE_SERVICE_ACCOUNT) are not configured on the server.'
-    );
-  }
-
-  const db = getAdminDb();
-  const txDocId = `flw_${input.transactionId}`;
-  const refDocId = crypto.createHash('sha256').update(input.txRef).digest('hex');
-
-  const txDocRef = db.collection('walletTransactions').doc(txDocId);
-  const refDocRef = db.collection('walletTxRefs').doc(refDocId);
-  const userRef = db.collection('users').doc(input.uid);
-
-  return db.runTransaction(async (tx) => {
-    const [existingTxSnap, existingRefSnap, userSnap] = await Promise.all([
-      tx.get(txDocRef),
-      tx.get(refDocRef),
-      tx.get(userRef),
-    ]);
-
-    if (existingTxSnap.exists || existingRefSnap.exists) {
-      const currentBalance = userSnap.exists ? Number(userSnap.data()?.balanceCents ?? 0) : undefined;
-      return {
-        credited: false,
-        alreadyProcessed: true,
-        uid: input.uid,
-        amountNaira: input.amountNaira,
-        amountKobo: input.amountKobo,
-        newBalanceKobo: currentBalance,
-      };
-    }
-
-    if (!userSnap.exists) {
-      throw new Error(`Target user profile (${input.uid}) does not exist in Firestore.`);
-    }
-
-    const previousBalance = Number(userSnap.data()?.balanceCents ?? 0);
-    const nextBalance = previousBalance + input.amountKobo;
-
-    tx.set(txDocRef, {
-      transactionId: input.transactionId,
-      txRef: input.txRef,
-      flwRef: input.flwRef,
-      uid: input.uid,
-      amountNaira: input.amountNaira,
-      amountKobo: input.amountKobo,
-      currency: input.currency,
-      customerEmail: input.customerEmail,
-      provider: 'flutterwave',
-      source: input.source,
-      status: 'credited',
-      createdAt: FieldValue.serverTimestamp(),
-    });
-
-    tx.set(refDocRef, {
-      transactionId: input.transactionId,
-      txRef: input.txRef,
-      uid: input.uid,
-      amountKobo: input.amountKobo,
-      createdAt: FieldValue.serverTimestamp(),
-    });
-
-    tx.update(userRef, {
-      balanceCents: FieldValue.increment(input.amountKobo),
-      updatedAt: FieldValue.serverTimestamp(),
-    });
-
-    return {
-      credited: true,
-      alreadyProcessed: false,
-      uid: input.uid,
-      amountNaira: input.amountNaira,
-      amountKobo: input.amountKobo,
-      newBalanceKobo: nextBalance,
-    };
-  });
-}
-
 export interface PendingPaystackTxInput {
   userId: string;
   email: string;
-  amount: number; // Naira
+  amount: number; // Major units in charge currency (NGN or GHS)
+  currency?: 'NGN' | 'GHS';
+  creditAmountNaira?: number; // Exact NGN amount to credit to wallet upon settlement
   reference: string;
 }
 
@@ -255,16 +154,23 @@ export async function createPendingPaystackTransaction(
     );
   }
 
+  const currency = input.currency === 'GHS' ? 'GHS' : 'NGN';
+  const creditNaira = Math.round(
+    Number(input.creditAmountNaira ?? (currency === 'NGN' ? input.amount : 0))
+  );
+
   const db = getAdminDb();
   const txRef = db.collection('paystackTransactions').doc(input.reference);
   await txRef.set({
     userId: input.userId,
     email: input.email,
     amount: input.amount,
-    amountKobo: Math.round(input.amount * 100),
+    amountSubunit: Math.round(input.amount * 100),
+    currency,
+    creditAmountNaira: creditNaira,
+    creditAmountKobo: creditNaira * 100,
     reference: input.reference,
-    currency: 'NGN',
-    provider: 'paystack',
+    provider: currency === 'GHS' ? 'paystack_ghana_momo' : 'paystack',
     status: 'pending',
     createdAt: FieldValue.serverTimestamp(),
     updatedAt: FieldValue.serverTimestamp(),
@@ -291,8 +197,9 @@ export async function markPaystackTransactionFailed(
 export interface SettlePaystackInput {
   reference: string;
   paystackTransactionId: string;
-  verifiedAmountKobo: number;
-  verifiedAmountNaira: number;
+  verifiedCurrency: string;
+  verifiedAmountSubunit: number;
+  verifiedAmountMajor: number;
   channel: string;
   paidAt: string | null;
   customerEmail: string;
@@ -304,8 +211,9 @@ export type SettlePaystackResult =
   | {
       status: 'amount_mismatch';
       reference: string;
-      expectedNaira: number;
-      paidNaira: number;
+      expectedAmount: number;
+      paidAmount: number;
+      currency: string;
     }
   | { status: 'invalid_state'; reference: string; currentStatus: string }
   | {
@@ -338,7 +246,8 @@ export async function settlePaystackTransactionAtomically(
     const txData = txSnap.data() || {};
     const currentStatus = String(txData.status || '');
     const userId = String(txData.userId || '').trim();
-    const expectedNaira = Number(txData.amount);
+    const expectedCurrency = String(txData.currency || 'NGN').toUpperCase();
+    const expectedAmount = Number(txData.amount);
 
     if (currentStatus === 'success') {
       return {
@@ -356,28 +265,40 @@ export async function settlePaystackTransactionAtomically(
       };
     }
 
-    const expectedKobo = Math.round(expectedNaira * 100);
-    const paidNaira = input.verifiedAmountKobo / 100;
+    const expectedSubunit = Math.round(expectedAmount * 100);
+    const paidMajor = input.verifiedAmountSubunit / 100;
 
     if (
-      !Number.isFinite(expectedNaira) ||
-      expectedNaira <= 0 ||
-      paidNaira !== expectedNaira ||
-      input.verifiedAmountKobo !== expectedKobo
+      input.verifiedCurrency.toUpperCase() !== expectedCurrency ||
+      !Number.isFinite(expectedAmount) ||
+      expectedAmount <= 0 ||
+      input.verifiedAmountSubunit !== expectedSubunit
     ) {
       tx.update(txDocRef, {
         status: 'amount_mismatch',
-        paidAmountNaira: paidNaira,
-        paidAmountKobo: input.verifiedAmountKobo,
+        paidAmountMajor: paidMajor,
+        paidAmountSubunit: input.verifiedAmountSubunit,
+        paidCurrency: input.verifiedCurrency,
         paystackTransactionId: input.paystackTransactionId,
         updatedAt: FieldValue.serverTimestamp(),
       });
       return {
         status: 'amount_mismatch',
         reference: input.reference,
-        expectedNaira,
-        paidNaira,
+        expectedAmount,
+        paidAmount: paidMajor,
+        currency: expectedCurrency,
       };
+    }
+
+    const creditNaira =
+      expectedCurrency === 'NGN'
+        ? expectedAmount
+        : Number(txData.creditAmountNaira ?? 0);
+    const creditKobo = Math.round(creditNaira * 100);
+
+    if (!Number.isFinite(creditKobo) || creditKobo <= 0) {
+      throw new Error(`Invalid credit amount configured for transaction ${input.reference}.`);
     }
 
     if (!userId) {
@@ -391,13 +312,15 @@ export async function settlePaystackTransactionAtomically(
     }
 
     const previousBalanceKobo = Number(userSnap.data()?.balanceCents ?? 0);
-    const newBalanceKobo = previousBalanceKobo + expectedKobo;
+    const newBalanceKobo = previousBalanceKobo + creditKobo;
 
     tx.update(txDocRef, {
       status: 'success',
       paystackTransactionId: input.paystackTransactionId,
-      paidAmountNaira: paidNaira,
-      paidAmountKobo: expectedKobo,
+      paidAmountMajor: paidMajor,
+      paidAmountSubunit: expectedSubunit,
+      creditedAmountNaira: creditNaira,
+      creditedAmountKobo: creditKobo,
       channel: input.channel,
       paidAt: input.paidAt,
       customerEmail: input.customerEmail,
@@ -406,7 +329,7 @@ export async function settlePaystackTransactionAtomically(
     });
 
     tx.update(userRef, {
-      balanceCents: FieldValue.increment(expectedKobo),
+      balanceCents: FieldValue.increment(creditKobo),
       updatedAt: FieldValue.serverTimestamp(),
     });
 
@@ -414,8 +337,326 @@ export async function settlePaystackTransactionAtomically(
       status: 'credited',
       reference: input.reference,
       userId,
-      amountNaira: expectedNaira,
-      amountKobo: expectedKobo,
+      amountNaira: creditNaira,
+      amountKobo: creditKobo,
+      newBalanceKobo,
+    };
+  });
+}
+
+export interface StoredVirtualAccount {
+  userId: string;
+  accountReference: string;
+  accountNumber: string;
+  accountName: string;
+  bankName: string;
+  bankCode: string;
+  provider: 'monnify';
+}
+
+export async function getStoredMoniepointAccount(
+  userId: string
+): Promise<StoredVirtualAccount | null> {
+  if (!isAdminFirestoreConfigured()) {
+    return null;
+  }
+  const db = getAdminDb();
+  const snap = await db.collection('virtualAccounts').doc(userId).get();
+  if (!snap.exists) return null;
+  const data = snap.data() || {};
+  if (!data.accountNumber || !data.accountReference) return null;
+  return {
+    userId,
+    accountReference: String(data.accountReference),
+    accountNumber: String(data.accountNumber),
+    accountName: String(data.accountName || ''),
+    bankName: String(data.bankName || 'Moniepoint Microfinance Bank'),
+    bankCode: String(data.bankCode || '50515'),
+    provider: 'monnify',
+  };
+}
+
+export async function saveMoniepointVirtualAccount(account: StoredVirtualAccount): Promise<void> {
+  if (!isAdminFirestoreConfigured()) {
+    throw new Error(
+      'Firebase Admin credentials (FIREBASE_SERVICE_ACCOUNT) are not configured on the server.'
+    );
+  }
+  const db = getAdminDb();
+  const batch = db.batch();
+  batch.set(db.collection('virtualAccounts').doc(account.userId), {
+    ...account,
+    createdAt: FieldValue.serverTimestamp(),
+    updatedAt: FieldValue.serverTimestamp(),
+  });
+  batch.set(db.collection('virtualAccountIndex').doc(account.accountReference), {
+    userId: account.userId,
+    accountNumber: account.accountNumber,
+    accountName: account.accountName,
+    bankName: account.bankName,
+    bankCode: account.bankCode,
+    createdAt: FieldValue.serverTimestamp(),
+  });
+  await batch.commit();
+}
+
+export interface SettleMonnifyDepositInput {
+  transactionReference: string;
+  paymentReference: string;
+  accountReference: string;
+  amountPaidNaira: number;
+  amountPaidKobo: number;
+  paidOn: string | null;
+  customerEmail: string;
+}
+
+export type SettleMonnifyDepositResult =
+  | { status: 'account_not_found'; accountReference: string }
+  | { status: 'already_credited'; transactionReference: string; userId: string }
+  | {
+      status: 'credited';
+      transactionReference: string;
+      userId: string;
+      amountNaira: number;
+      amountKobo: number;
+      newBalanceKobo: number;
+    };
+
+export async function settleMonnifyDepositAtomically(
+  input: SettleMonnifyDepositInput
+): Promise<SettleMonnifyDepositResult> {
+  if (!isAdminFirestoreConfigured()) {
+    throw new Error(
+      'Firebase Admin credentials (FIREBASE_SERVICE_ACCOUNT) are not configured on the server.'
+    );
+  }
+
+  const db = getAdminDb();
+  const txDocId = crypto.createHash('sha256').update(input.transactionReference).digest('hex');
+  const txDocRef = db.collection('monnifyTransactions').doc(txDocId);
+  const accountIndexRef = db.collection('virtualAccountIndex').doc(input.accountReference);
+
+  return db.runTransaction(async (tx) => {
+    const [existingTxSnap, accountIndexSnap] = await Promise.all([
+      tx.get(txDocRef),
+      tx.get(accountIndexRef),
+    ]);
+
+    if (existingTxSnap.exists) {
+      const existingUid = String(existingTxSnap.data()?.userId || '');
+      return {
+        status: 'already_credited',
+        transactionReference: input.transactionReference,
+        userId: existingUid,
+      };
+    }
+
+    if (!accountIndexSnap.exists) {
+      return {
+        status: 'account_not_found',
+        accountReference: input.accountReference,
+      };
+    }
+
+    const userId = String(accountIndexSnap.data()?.userId || '').trim();
+    if (!userId) {
+      return {
+        status: 'account_not_found',
+        accountReference: input.accountReference,
+      };
+    }
+
+    const userRef = db.collection('users').doc(userId);
+    const userSnap = await tx.get(userRef);
+    if (!userSnap.exists) {
+      throw new Error(`Target user profile ${userId} not found in Firestore.`);
+    }
+
+    const previousBalanceKobo = Number(userSnap.data()?.balanceCents ?? 0);
+    const newBalanceKobo = previousBalanceKobo + input.amountPaidKobo;
+
+    tx.set(txDocRef, {
+      transactionReference: input.transactionReference,
+      paymentReference: input.paymentReference,
+      accountReference: input.accountReference,
+      userId,
+      amountNaira: input.amountPaidNaira,
+      amountKobo: input.amountPaidKobo,
+      currency: 'NGN',
+      provider: 'monnify',
+      bankName: 'Moniepoint Microfinance Bank',
+      paidOn: input.paidOn,
+      customerEmail: input.customerEmail,
+      status: 'success',
+      creditedAt: FieldValue.serverTimestamp(),
+    });
+
+    tx.update(userRef, {
+      balanceCents: FieldValue.increment(input.amountPaidKobo),
+      updatedAt: FieldValue.serverTimestamp(),
+    });
+
+    return {
+      status: 'credited',
+      transactionReference: input.transactionReference,
+      userId,
+      amountNaira: input.amountPaidNaira,
+      amountKobo: input.amountPaidKobo,
+      newBalanceKobo,
+    };
+  });
+}
+
+export interface PendingCryptoTxInput {
+  orderId: string;
+  userId: string;
+  email: string;
+  amountUsd: number;
+  creditAmountNaira: number;
+}
+
+export async function createPendingCryptoTransaction(input: PendingCryptoTxInput): Promise<void> {
+  if (!isAdminFirestoreConfigured()) {
+    throw new Error(
+      'Firebase Admin credentials (FIREBASE_SERVICE_ACCOUNT) are not configured on the server.'
+    );
+  }
+  const db = getAdminDb();
+  await db.collection('cryptoTransactions').doc(input.orderId).set({
+    orderId: input.orderId,
+    userId: input.userId,
+    email: input.email,
+    amountUsd: input.amountUsd,
+    creditAmountNaira: Math.round(input.creditAmountNaira),
+    creditAmountKobo: Math.round(input.creditAmountNaira) * 100,
+    provider: 'nowpayments',
+    status: 'pending',
+    createdAt: FieldValue.serverTimestamp(),
+    updatedAt: FieldValue.serverTimestamp(),
+  });
+}
+
+export async function markCryptoTransactionFailed(orderId: string, reason: string): Promise<void> {
+  if (!isAdminFirestoreConfigured()) return;
+  try {
+    const db = getAdminDb();
+    await db.collection('cryptoTransactions').doc(orderId).update({
+      status: 'failed',
+      failureReason: reason.slice(0, 300),
+      updatedAt: FieldValue.serverTimestamp(),
+    });
+  } catch (err) {
+    console.error('[Crypto] Failed to mark pending crypto transaction as failed:', err);
+  }
+}
+
+export interface SettleCryptoInput {
+  orderId: string;
+  paymentId: string;
+  priceAmountUsd: number;
+  payCurrency: string;
+  actuallyPaid: number;
+}
+
+export type SettleCryptoResult =
+  | { status: 'not_found'; orderId: string }
+  | { status: 'already_credited'; orderId: string; userId: string }
+  | { status: 'amount_mismatch'; orderId: string; expectedUsd: number; paidUsd: number }
+  | { status: 'invalid_state'; orderId: string; currentStatus: string }
+  | {
+      status: 'credited';
+      orderId: string;
+      userId: string;
+      amountNaira: number;
+      amountKobo: number;
+      newBalanceKobo: number;
+    };
+
+export async function settleCryptoTransactionAtomically(
+  input: SettleCryptoInput
+): Promise<SettleCryptoResult> {
+  if (!isAdminFirestoreConfigured()) {
+    throw new Error(
+      'Firebase Admin credentials (FIREBASE_SERVICE_ACCOUNT) are not configured on the server.'
+    );
+  }
+
+  const db = getAdminDb();
+  const txDocRef = db.collection('cryptoTransactions').doc(input.orderId);
+
+  return db.runTransaction(async (tx) => {
+    const txSnap = await tx.get(txDocRef);
+    if (!txSnap.exists) {
+      return { status: 'not_found', orderId: input.orderId };
+    }
+
+    const txData = txSnap.data() || {};
+    const currentStatus = String(txData.status || '');
+    const userId = String(txData.userId || '').trim();
+    const expectedUsd = Number(txData.amountUsd);
+
+    if (currentStatus === 'success') {
+      return { status: 'already_credited', orderId: input.orderId, userId };
+    }
+
+    if (currentStatus !== 'pending') {
+      return { status: 'invalid_state', orderId: input.orderId, currentStatus };
+    }
+
+    if (
+      !Number.isFinite(expectedUsd) ||
+      expectedUsd <= 0 ||
+      Math.abs(input.priceAmountUsd - expectedUsd) > 0.01
+    ) {
+      tx.update(txDocRef, {
+        status: 'amount_mismatch',
+        verifiedUsd: input.priceAmountUsd,
+        paymentId: input.paymentId,
+        updatedAt: FieldValue.serverTimestamp(),
+      });
+      return {
+        status: 'amount_mismatch',
+        orderId: input.orderId,
+        expectedUsd,
+        paidUsd: input.priceAmountUsd,
+      };
+    }
+
+    const creditNaira = Number(txData.creditAmountNaira ?? 0);
+    const creditKobo = Math.round(creditNaira * 100);
+    if (!userId || !Number.isFinite(creditKobo) || creditKobo <= 0) {
+      throw new Error(`Invalid crypto transaction record for ${input.orderId}.`);
+    }
+
+    const userRef = db.collection('users').doc(userId);
+    const userSnap = await tx.get(userRef);
+    if (!userSnap.exists) {
+      throw new Error(`Target user profile ${userId} not found in Firestore.`);
+    }
+
+    const previousBalanceKobo = Number(userSnap.data()?.balanceCents ?? 0);
+    const newBalanceKobo = previousBalanceKobo + creditKobo;
+
+    tx.update(txDocRef, {
+      status: 'success',
+      paymentId: input.paymentId,
+      payCurrency: input.payCurrency,
+      actuallyPaid: input.actuallyPaid,
+      creditedAt: FieldValue.serverTimestamp(),
+      updatedAt: FieldValue.serverTimestamp(),
+    });
+
+    tx.update(userRef, {
+      balanceCents: FieldValue.increment(creditKobo),
+      updatedAt: FieldValue.serverTimestamp(),
+    });
+
+    return {
+      status: 'credited',
+      orderId: input.orderId,
+      userId,
+      amountNaira: creditNaira,
+      amountKobo: creditKobo,
       newBalanceKobo,
     };
   });

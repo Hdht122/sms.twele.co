@@ -253,70 +253,20 @@ export default function App() {
       return;
     }
 
-    if (params.get('flw_callback') !== '1') return;
-
-    const status = (params.get('status') || '').toLowerCase();
-    const transactionId = (params.get('transaction_id') || '').trim();
-
-    try {
-      const cleanUrl = `${window.location.pathname}${window.location.hash || ''}`;
-      window.history.replaceState({}, document.title, cleanUrl);
-    } catch {
-      // Ignore history API errors
-    }
-
-    if (status === 'cancelled') {
-      showToast('Flutterwave payment was cancelled.');
-      return;
-    }
-
-    if (!/^\d{1,30}$/.test(transactionId)) {
-      showToast('Payment returned without a transaction ID.');
-      return;
-    }
-
-    let active = true;
-    (async () => {
+    const cryptoCb = params.get('crypto_callback');
+    if (cryptoCb === '1' || cryptoCb === 'cancelled') {
       try {
-        const idToken = await user.getIdToken();
-        const res = await fetch('/api/payments/flutterwave/verify', {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            Authorization: `Bearer ${idToken}`,
-          },
-          body: JSON.stringify({ transactionId }),
-        });
-        const data = (await res.json().catch(() => null)) as {
-          ok?: boolean;
-          credited?: boolean;
-          alreadyProcessed?: boolean;
-          amountNaira?: number;
-          error?: string;
-        } | null;
-
-        if (!active) return;
-
-        if (res.ok && data?.ok) {
-          const formatted = Number(data.amountNaira || 0).toLocaleString('en-NG');
-          showToast(
-            data.alreadyProcessed
-              ? `Deposit of ₦${formatted} already credited to your wallet.`
-              : `Wallet credited with ₦${formatted}!`
-          );
-        } else {
-          showToast(data?.error || 'Payment verification pending. Your wallet updates automatically.');
-        }
+        const cleanUrl = `${window.location.pathname}${window.location.hash || ''}`;
+        window.history.replaceState({}, document.title, cleanUrl);
       } catch {
-        if (active) {
-          showToast('Payment verification in progress. Balance will update shortly.');
-        }
+        // Ignore history API errors
       }
-    })();
-
-    return () => {
-      active = false;
-    };
+      showToast(
+        cryptoCb === 'cancelled'
+          ? 'Crypto deposit was cancelled.'
+          : 'Crypto transfer submitted! Your wallet updates automatically once confirmed.'
+      );
+    }
   }, [isProfileReady, user, showToast]);
 
   useEffect(() => {
@@ -1390,6 +1340,7 @@ export default function App() {
         userName={userProfile.displayName}
         currentBalanceKobo={userProfile.balanceCents}
         bankName={platformSettings.bankName}
+        exchangeRateNgn={platformSettings.exchangeRateNgn}
         onClose={() => setIsFundModalOpen(false)}
         onGoSupport={() => setActiveTab('support')}
       />
