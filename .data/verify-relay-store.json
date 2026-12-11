@@ -1,0 +1,187 @@
+{
+  "channels": [
+    {
+      "id": "ch_us_sms_1",
+      "type": "sms",
+      "address": "+1 (415) 890-4102",
+      "normalizedAddress": "14158904102",
+      "label": "US West Virtual SMS",
+      "region": "US",
+      "createdAt": "2026-12-10T06:39:26.903Z"
+    },
+    {
+      "id": "ch_uk_sms_1",
+      "type": "sms",
+      "address": "+44 7700 900412",
+      "normalizedAddress": "447700900412",
+      "label": "UK London Virtual SMS",
+      "region": "UK",
+      "createdAt": "2026-12-10T06:39:26.903Z"
+    },
+    {
+      "id": "ch_de_sms_1",
+      "type": "sms",
+      "address": "+49 1512 394810",
+      "normalizedAddress": "491512394810",
+      "label": "DE Frankfurt Virtual SMS",
+      "region": "DE",
+      "createdAt": "2026-12-10T06:39:26.903Z"
+    },
+    {
+      "id": "ch_email_1",
+      "type": "email",
+      "address": "verify-alpha@inbox.verifyrelay.io",
+      "normalizedAddress": "verify-alpha@inbox.verifyrelay.io",
+      "label": "Staging Auth Email",
+      "region": "Global",
+      "createdAt": "2026-12-10T06:39:26.903Z"
+    },
+    {
+      "id": "ch_webhook_1",
+      "type": "webhook",
+      "address": "wh_staging_auth_01",
+      "normalizedAddress": "wh_staging_auth_01",
+      "label": "QA Webhook Sink",
+      "region": "Global",
+      "createdAt": "2026-12-10T06:39:26.903Z"
+    }
+  ],
+  "messages": [
+    {
+      "id": "msg_2586e213cb",
+      "channelId": "ch_us_sms_1",
+      "channelType": "sms",
+      "to": "+14158904102",
+      "from": "GitHub",
+      "subject": null,
+      "body": "Your GitHub code is 928411.",
+      "extractedCode": "928411",
+      "extractedLink": null,
+      "codePattern": "6-digit OTP",
+      "receivedAt": "2026-12-11T06:45:59.681Z",
+      "expiresAt": "2026-12-11T06:55:59.681Z",
+      "rawHeaders": {
+        "host": "localhost:3000",
+        "user-agent": "curl/7.88.1",
+        "accept": "*/*",
+        "content-type": "application/json",
+        "content-length": "74"
+      },
+      "rawPayload": "{\n  \"to\": \"+14158904102\",\n  \"from\": \"GitHub\",\n  \"body\": \"Your GitHub code is 928411.\"\n}"
+    },
+    {
+      "id": "msg_seed_1",
+      "channelId": "ch_us_sms_1",
+      "channelType": "sms",
+      "to": "+1 (415) 890-4102",
+      "from": "Cloudflare",
+      "subject": null,
+      "body": "Cloudflare: Your verification code is 482910. This code expires in 10 minutes. Do not share it with anyone.",
+      "extractedCode": "482910",
+      "extractedLink": null,
+      "codePattern": "6-digit OTP",
+      "receivedAt": "2026-12-11T06:38:26.903Z",
+      "expiresAt": "2026-12-11T06:48:26.903Z",
+      "rawHeaders": {
+        "content-type": "text/plain",
+        "x-relay-channel": "ch_us_sms_1"
+      },
+      "rawPayload": "{\n  \"to\": \"+1 (415) 890-4102\",\n  \"from\": \"Cloudflare\",\n  \"body\": \"Cloudflare: Your verification code is 482910. This code expires in 10 minutes. Do not share it with anyone.\"\n}"
+    },
+    {
+      "id": "msg_seed_2",
+      "channelId": "ch_us_sms_1",
+      "channelType": "sms",
+      "to": "+1 (415) 890-4102",
+      "from": "Stripe",
+      "subject": null,
+      "body": "Use 739-204 as your Stripe security code to authorize payout settings.",
+      "extractedCode": null,
+      "extractedLink": null,
+      "codePattern": null,
+      "receivedAt": "2026-12-11T06:33:26.903Z",
+      "expiresAt": "2026-12-11T06:43:26.903Z",
+      "rawHeaders": {
+        "content-type": "text/plain",
+        "x-relay-channel": "ch_us_sms_1"
+      },
+      "rawPayload": "{\n  \"to\": \"+1 (415) 890-4102\",\n  \"from\": \"Stripe\",\n  \"body\": \"Use 739-204 as your Stripe security code to authorize payout settings.\"\n}"
+    },
+    {
+      "id": "msg_seed_3",
+      "channelId": "ch_uk_sms_1",
+      "channelType": "sms",
+      "to": "+44 7700 900412",
+      "from": "GitHub",
+      "subject": null,
+      "body": "GitHub authentication code: 910482. Valid for 15 minutes for device verification.",
+      "extractedCode": "910482",
+      "extractedLink": null,
+      "codePattern": "6-digit OTP",
+      "receivedAt": "2026-12-11T06:36:26.903Z",
+      "expiresAt": "2026-12-11T06:46:26.903Z",
+      "rawHeaders": {
+        "content-type": "text/plain",
+        "x-relay-channel": "ch_uk_sms_1"
+      },
+      "rawPayload": "{\n  \"to\": \"+44 7700 900412\",\n  \"from\": \"GitHub\",\n  \"body\": \"GitHub authentication code: 910482. Valid for 15 minutes for device verification.\"\n}"
+    },
+    {
+      "id": "msg_seed_4",
+      "channelId": "ch_email_1",
+      "channelType": "email",
+      "to": "verify-alpha@inbox.verifyrelay.io",
+      "from": "no-reply@accounts.linear.app",
+      "subject": "Your Linear login verification code",
+      "body": "Enter verification code G-618402 or open https://linear.app/verify?token=ln_98f2a10c to complete sign-in.",
+      "extractedCode": "G-618402",
+      "extractedLink": "https://linear.app/verify?token=ln_98f2a10c",
+      "codePattern": "Prefixed Verification Code",
+      "receivedAt": "2026-12-11T06:37:26.903Z",
+      "expiresAt": "2026-12-11T06:47:26.903Z",
+      "rawHeaders": {
+        "content-type": "text/plain",
+        "x-relay-channel": "ch_email_1"
+      },
+      "rawPayload": "{\n  \"to\": \"verify-alpha@inbox.verifyrelay.io\",\n  \"from\": \"no-reply@accounts.linear.app\",\n  \"subject\": \"Your Linear login verification code\",\n  \"body\": \"Enter verification code G-618402 or open https://linear.app/verify?token=ln_98f2a10c to complete sign-in.\"\n}"
+    },
+    {
+      "id": "msg_seed_5",
+      "channelId": "ch_de_sms_1",
+      "channelType": "sms",
+      "to": "+49 1512 394810",
+      "from": "Auth0",
+      "subject": null,
+      "body": "Your one-time passcode is 552019. Enter it on the verification screen to continue.",
+      "extractedCode": "552019",
+      "extractedLink": null,
+      "codePattern": "6-digit OTP",
+      "receivedAt": "2026-12-11T06:30:26.903Z",
+      "expiresAt": "2026-12-11T06:40:26.903Z",
+      "rawHeaders": {
+        "content-type": "text/plain",
+        "x-relay-channel": "ch_de_sms_1"
+      },
+      "rawPayload": "{\n  \"to\": \"+49 1512 394810\",\n  \"from\": \"Auth0\",\n  \"body\": \"Your one-time passcode is 552019. Enter it on the verification screen to continue.\"\n}"
+    },
+    {
+      "id": "msg_seed_6",
+      "channelId": "ch_webhook_1",
+      "channelType": "webhook",
+      "to": "wh_staging_auth_01",
+      "from": "qa-e2e-runner",
+      "subject": "CI Password Reset OTP",
+      "body": "{\"event\":\"otp.dispatched\",\"user\":\"test_runner\",\"otp\":\"884129\",\"message\":\"Your verification code is 884129\"}",
+      "extractedCode": "884129",
+      "extractedLink": null,
+      "codePattern": "6-digit OTP",
+      "receivedAt": "2026-12-11T06:35:26.903Z",
+      "expiresAt": "2026-12-11T06:45:26.903Z",
+      "rawHeaders": {
+        "content-type": "application/json",
+        "x-relay-channel": "ch_webhook_1"
+      },
+      "rawPayload": "{\n  \"to\": \"wh_staging_auth_01\",\n  \"from\": \"qa-e2e-runner\",\n  \"subject\": \"CI Password Reset OTP\",\n  \"body\": \"{\\\"event\\\":\\\"otp.dispatched\\\",\\\"user\\\":\\\"test_runner\\\",\\\"otp\\\":\\\"884129\\\",\\\"message\\\":\\\"Your verification code is 884129\\\"}\"\n}"
+    }
+  ]
+}

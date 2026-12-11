@@ -1,0 +1,1293 @@
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { onAuthStateChanged, signOut, type User } from 'firebase/auth';
+import {
+  collection,
+  doc,
+  limit,
+  onSnapshot,
+  query,
+  where,
+} from 'firebase/firestore';
+import {
+  Bell,
+  CheckCircle2,
+  ChevronRight,
+  History,
+  LayoutGrid,
+  Menu,
+  MessageSquareText,
+  Smartphone,
+  User as UserIcon,
+  X,
+} from 'lucide-react';
+import { ActiveNumberInbox } from './components/ActiveNumberInbox';
+import { AdminDashboardView } from './components/AdminDashboardView';
+import { AppBackground } from './components/AppBackground';
+import { BuyNumberHome } from './components/BuyNumberHome';
+import { DigitalServicesView, type DigitalServiceKind } from './components/DigitalServicesView';
+import { FundWalletModal } from './components/FundWalletModal';
+import { LoginPortal } from './components/LoginPortal';
+import { OrderHistoryView } from './components/OrderHistoryView';
+import { PlusVerifyHome } from './components/PlusVerifyHome';
+import { ProfileView } from './components/ProfileView';
+import { SideDrawerMenu } from './components/SideDrawerMenu';
+import { StaffInvitePortal } from './components/StaffInvitePortal';
+import { SupportView } from './components/SupportView';
+import { TutorialView } from './components/TutorialView';
+import { OperationType, auth, db, handleFirestoreError } from './firebase';
+import { SERVICE_OPTIONS, formatNaira, normalizeAddress } from './lib/catalog';
+import {
+  cancelLiveProviderOrder,
+  finishLiveProviderOrder,
+  isLiveSmsProvider,
+  pollLiveOrderMessages,
+  requestNumberFromBackend,
+} from './lib/smsClient';
+import { buildDefaultUsername } from './lib/usernameAuth';
+import {
+  completeOrder,
+  createSupportTicket,
+  deductWalletBalance,
+  deleteSupportTicket,
+  ensureUserProfile,
+  getUserAdminRole,
+  mapChannelDoc,
+  mapMessageDoc,
+  mapOrderDoc,
+  mapPlatformSettingsDoc,
+  mapTicketDoc,
+  provisionVirtualChannel,
+  recordVerificationMessage,
+  refundOrderAndChannel,
+  renewRentedChannel,
+  saveGlobalPlatformSettings,
+  tsToIso,
+  updateUserDisplayName,
+  updateUserPhotoURL,
+  updateUserUsername,
+  updateVoiceRouting,
+} from './services/firestoreService';
+import type {
+  AdminRole,
+  Channel,
+  ChannelType,
+  OrderRecord,
+  PlatformSettings,
+  RentalMode,
+  RentalTier,
+  ServiceScope,
+  SupportTicket,
+  SupportTicketType,
+  UserProfile,
+  VerificationMessage,
+  VoiceRouting,
+} from './types';
+
+type BottomTab = 'home' | 'buy-numbers' | 'history' | 'support' | 'tutorial' | 'profile' | 'admin';
+type HomeSection = 'dashboard' | 'inbox' | 'services';
+
+const DEFAULT_PLATFORM_SETTINGS: PlatformSettings = {
+  exchangeRateNgn: 1650,
+  markupNgn: 350,
+  bankName: 'Wema Bank',
+  smsProvider: '5sim',
+};
+
+function readStaffInviteFromUrl(): { token: string; email: string } | null {
+  try {
+    const params = new URLSearchParams(window.location.search);
+    const token = params.get('staff_invite')?.trim() || '';
+    const email = params.get('email')?.trim().toLowerCase() || '';
+    if (token.length >= 16 && email.includes('@')) {
+      return { token, email };
+    }
+  } catch {
+    // Ignore URL parsing errors
+  }
+  return null;
+}
+
+export default function App() {
+  const [authReady, setAuthReady] = useState(false);
+  const [user, setUser] = useState<User | null>(null);
+  const [userProfile, setUserProfile] = useState<UserProfile | null>(null);
+  const [channels, setChannels] = useState<Channel[]>([]);
+  const [messages, setMessages] = useState<VerificationMessage[]>([]);
+  const [orders, setOrders] = useState<OrderRecord[]>([]);
+  const [tickets, setTickets] = useState<SupportTicket[]>([]);
+
+  const [activeTab, setActiveTab] = useState<BottomTab>('home');
+  const [homeSection, setHomeSection] = useState<HomeSection>('dashboard');
+  const [digitalService, setDigitalService] = useState<DigitalServiceKind>('airtime-bills');
+  const [inboxInitialSubTab, setInboxInitialSubTab] = useState<'active' | 'rent'>('active');
+  const [selectedChannelId, setSelectedChannelId] = useState<string | 'all'>('all');
+  const [openedFromHistory, setOpenedFromHistory] = useState(false);
+  const [isDrawerOpen, setIsDrawerOpen] = useState(false);
+  const [isNotificationsOpen, setIsNotificationsOpen] = useState(false);
+  const [lastSeenNotifMs, setLastSeenNotifMs] = useState<number>(() => {
+    try {
+      const saved = localStorage.getItem('twelesms_notif_seen_v1');
+      return saved ? Number(saved) || 0 : 0;
+    } catch {
+      return 0;
+    }
+  });
+  const [isFundModalOpen, setIsFundModalOpen] = useState(false);
+  const [adminRole, setAdminRole] = useState<AdminRole | null>(null);
+  const [pendingStaffInvite, setPendingStaffInvite] = useState<{
+    token: string;
+    email: string;
+  } | null>(() => readStaffInviteFromUrl());
+  const [platformSettings, setPlatformSettings] = useState<PlatformSettings>(
+    DEFAULT_PLATFORM_SETTINGS
+  );
+  const [profileLoadError, setProfileLoadError] = useState<string | null>(null);
+  const [isRetryingProfile, setIsRetryingProfile] = useState(false);
+  const [toastMessage, setToastMessage] = useState<string | null>(null);
+
+  const channelsRef = useRef<Channel[]>([]);
+  const messagesRef = useRef<VerificationMessage[]>([]);
+  const ordersRef = useRef<OrderRecord[]>([]);
+  const recentClientDispatchesRef = useRef<Set<string>>(new Set());
+  const toastTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    channelsRef.current = channels;
+  }, [channels]);
+
+  useEffect(() => {
+    messagesRef.current = messages;
+  }, [messages]);
+
+  useEffect(() => {
+    ordersRef.current = orders;
+  }, [orders]);
+
+  const showToast = useCallback((msg: string) => {
+    setToastMessage(msg);
+    if (toastTimerRef.current) {
+      window.clearTimeout(toastTimerRef.current);
+    }
+    toastTimerRef.current = window.setTimeout(() => {
+      setToastMessage(null);
+    }, 2600);
+  }, []);
+
+  const loadUserSession = useCallback(async (nextUser: User) => {
+    setProfileLoadError(null);
+    try {
+      const [profile, role] = await Promise.all([
+        ensureUserProfile(nextUser),
+        getUserAdminRole(nextUser),
+      ]);
+      setUserProfile(profile);
+      setAdminRole(role);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Unable to reach database.';
+      setProfileLoadError(
+        msg.toLowerCase().includes('offline') || msg.toLowerCase().includes('unavailable')
+          ? 'Could not reach Twele SMS servers. Please check your internet connection and tap Retry.'
+          : 'Unable to load your account right now. Please tap Retry.'
+      );
+    } finally {
+      setAuthReady(true);
+    }
+  }, []);
+
+  useEffect(() => {
+    const unsubscribe = onAuthStateChanged(auth, async (nextUser) => {
+      setUser(nextUser);
+      if (!nextUser) {
+        setUserProfile(null);
+        setAdminRole(null);
+        setProfileLoadError(null);
+        setActiveTab('home');
+        setChannels([]);
+        setMessages([]);
+        setOrders([]);
+        setTickets([]);
+        setAuthReady(true);
+        return;
+      }
+
+      await loadUserSession(nextUser);
+    });
+    return unsubscribe;
+  }, [loadUserSession]);
+
+  const uid = user?.uid ?? null;
+  const isProfileReady = Boolean(uid && userProfile && userProfile.uid === uid);
+
+  useEffect(() => {
+    if (!authReady || !uid || !isProfileReady) return;
+
+    const userUnsub = onSnapshot(
+      doc(db, 'users', uid),
+      (snap) => {
+        if (snap.exists()) {
+          const d = snap.data();
+          const email = String(d.email);
+          const displayName = String(d.displayName);
+          const username =
+            typeof d.username === 'string' && d.username.trim()
+              ? d.username.trim()
+              : buildDefaultUsername(displayName, email, uid);
+          setUserProfile({
+            uid: String(d.uid),
+            email,
+            displayName,
+            username,
+            photoURL: typeof d.photoURL === 'string' ? d.photoURL : null,
+            balanceCents: Number(d.balanceCents ?? 0),
+            createdAt: tsToIso(d.createdAt),
+            updatedAt: tsToIso(d.updatedAt),
+          });
+        }
+      },
+      (err) => handleFirestoreError(err, OperationType.GET, `users/${uid}`)
+    );
+
+    const channelsQuery = query(
+      collection(db, `users/${uid}/channels`),
+      where('ownerId', '==', uid),
+      limit(50)
+    );
+    const channelsUnsub = onSnapshot(
+      channelsQuery,
+      (snap) => {
+        const list = snap.docs
+          .map((d) => mapChannelDoc(d.id, d.data() as Record<string, unknown>))
+          .sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
+        setChannels(list);
+        const activeOnly = list.filter((c) => c.status === 'active');
+        setSelectedChannelId((prev) => {
+          if (prev !== 'all' && activeOnly.some((c) => c.id === prev)) {
+            return prev;
+          }
+          return activeOnly[0]?.id || 'all';
+        });
+      },
+      (err) => handleFirestoreError(err, OperationType.LIST, `users/${uid}/channels`)
+    );
+
+    const messagesQuery = query(
+      collection(db, `users/${uid}/messages`),
+      where('ownerId', '==', uid),
+      limit(50)
+    );
+    const messagesUnsub = onSnapshot(
+      messagesQuery,
+      (snap) => {
+        const list = snap.docs
+          .map((d) => mapMessageDoc(d.id, d.data() as Record<string, unknown>))
+          .sort((a, b) => new Date(b.receivedAt).getTime() - new Date(a.receivedAt).getTime());
+        setMessages(list);
+      },
+      (err) => handleFirestoreError(err, OperationType.LIST, `users/${uid}/messages`)
+    );
+
+    const ordersQuery = query(
+      collection(db, `users/${uid}/orders`),
+      where('ownerId', '==', uid),
+      limit(50)
+    );
+    const ordersUnsub = onSnapshot(
+      ordersQuery,
+      (snap) => {
+        const list = snap.docs
+          .map((d) => mapOrderDoc(d.id, d.data() as Record<string, unknown>))
+          .sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
+        setOrders(list);
+      },
+      (err) => handleFirestoreError(err, OperationType.LIST, `users/${uid}/orders`)
+    );
+
+    const ticketsQuery = query(
+      collection(db, `users/${uid}/tickets`),
+      where('ownerId', '==', uid),
+      limit(30)
+    );
+    const ticketsUnsub = onSnapshot(
+      ticketsQuery,
+      (snap) => {
+        const list = snap.docs
+          .map((d) => mapTicketDoc(d.id, d.data() as Record<string, unknown>))
+          .sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
+        setTickets(list);
+      },
+      (err) => handleFirestoreError(err, OperationType.LIST, `users/${uid}/tickets`)
+    );
+
+    const settingsUnsub = onSnapshot(
+      doc(db, 'settings', 'pricing'),
+      (snap) => {
+        if (snap.exists()) {
+          setPlatformSettings(mapPlatformSettingsDoc(snap.data() as Record<string, unknown>));
+        }
+      },
+      () => {
+        // Fall back to default pricing if global settings doc does not exist yet
+      }
+    );
+
+    return () => {
+      userUnsub();
+      channelsUnsub();
+      messagesUnsub();
+      ordersUnsub();
+      ticketsUnsub();
+      settingsUnsub();
+    };
+  }, [authReady, uid, isProfileReady]);
+
+  // Listen for live external SMS/OTP deliveries via SSE
+  useEffect(() => {
+    if (!user) return;
+    const eventSource = new EventSource('/api/stream');
+
+    eventSource.addEventListener('message_received', async (evt) => {
+      try {
+        const incoming = JSON.parse((evt as MessageEvent).data) as VerificationMessage;
+        if (recentClientDispatchesRef.current.has(incoming.id)) {
+          recentClientDispatchesRef.current.delete(incoming.id);
+          return;
+        }
+        const matchedChannel = channelsRef.current.find(
+          (ch) =>
+            ch.id === incoming.channelId ||
+            ch.normalizedAddress === normalizeAddress(incoming.to)
+        );
+        if (matchedChannel) {
+          await recordVerificationMessage(user.uid, {
+            channelId: matchedChannel.id,
+            channelType: matchedChannel.type,
+            to: matchedChannel.address,
+            from: incoming.from,
+            subject: incoming.subject,
+            body: incoming.body,
+            extractedCode: incoming.extractedCode,
+            extractedLink: incoming.extractedLink,
+            codePattern: incoming.codePattern,
+            rawPayload: incoming.rawPayload,
+          });
+          showToast(`New OTP arrived for ${matchedChannel.platformName}`);
+        }
+      } catch {
+        // Ignore malformed SSE frames
+      }
+    });
+
+    return () => {
+      eventSource.close();
+    };
+  }, [user, showToast]);
+
+  const handleGetNumber = async (input: {
+    type: ChannelType;
+    region: string;
+    platformName: string;
+    rentalMode: RentalMode;
+    costCents: number;
+    rentalTier?: RentalTier;
+    serviceScope?: ServiceScope;
+    voiceRouting?: VoiceRouting;
+    forwardingNumber?: string;
+  }) => {
+    if (!user || !userProfile) return;
+
+    let addressOverride: string | undefined;
+    let provider: '5sim' | 'sms-activate' | 'daisysms' | 'simulation' = 'simulation';
+    let providerOrderId: string | undefined;
+    let expiresAtMsOverride: number | null | undefined;
+
+    if (input.type === 'sms' || input.type === 'voice') {
+      const liveOrder = await requestNumberFromBackend({
+        region: input.region,
+        platformName: input.platformName,
+        rentalMode: input.rentalMode,
+      });
+      provider = liveOrder.provider;
+      if (liveOrder.mode === 'live' && liveOrder.phoneNumber && liveOrder.providerOrderId) {
+        addressOverride = liveOrder.phoneNumber;
+        providerOrderId = liveOrder.providerOrderId;
+        expiresAtMsOverride = liveOrder.expiresAtMs ?? null;
+      }
+    }
+
+    const result = await provisionVirtualChannel(user.uid, userProfile.balanceCents, {
+      ...input,
+      addressOverride,
+      provider,
+      providerOrderId,
+      expiresAtMsOverride,
+    });
+    setOpenedFromHistory(false);
+    setSelectedChannelId(result.channelId);
+    setInboxInitialSubTab('active');
+    setActiveTab('home');
+    setHomeSection('inbox');
+    showToast(
+      input.rentalMode === 'rental_30d'
+        ? `Number rented: ${result.address}`
+        : `Number purchased: ${result.address}`
+    );
+  };
+
+  const handleCheckLiveOtp = useCallback(
+    async (channel: Channel, order?: OrderRecord, silent = false): Promise<boolean> => {
+      if (!user || !isLiveSmsProvider(channel.provider) || !channel.providerOrderId) {
+        return false;
+      }
+      try {
+        const result = await pollLiveOrderMessages(channel.provider, channel.providerOrderId);
+        const existingChannelMsgs = messagesRef.current.filter((m) => m.channelId === channel.id);
+        let addedAny = false;
+        let firstCode: string | null = null;
+
+        for (const incomingMsg of result.messages) {
+          const alreadyExists = existingChannelMsgs.some(
+            (m) =>
+              (incomingMsg.extractedCode && m.extractedCode === incomingMsg.extractedCode) ||
+              m.body.trim() === incomingMsg.body.trim()
+          );
+          if (alreadyExists) continue;
+
+          await recordVerificationMessage(user.uid, {
+            channelId: channel.id,
+            channelType: channel.type,
+            to: channel.address,
+            from: incomingMsg.from || channel.platformName,
+            subject: null,
+            body: incomingMsg.body,
+            extractedCode: incomingMsg.extractedCode,
+            extractedLink: incomingMsg.extractedLink,
+            codePattern: incomingMsg.codePattern,
+            rawPayload: JSON.stringify(incomingMsg, null, 2),
+          });
+          addedAny = true;
+          if (!firstCode && incomingMsg.extractedCode) {
+            firstCode = incomingMsg.extractedCode;
+          }
+        }
+
+        if (addedAny) {
+          const matchedOrder = order || ordersRef.current.find((o) => o.channelId === channel.id);
+          if (matchedOrder && matchedOrder.status === 'active' && channel.rentalMode === 'one_time') {
+            await completeOrder(user.uid, matchedOrder.id, channel.id);
+            void finishLiveProviderOrder(channel.provider, channel.providerOrderId);
+          }
+          showToast(firstCode ? `OTP ${firstCode} received!` : 'New SMS received!');
+          return true;
+        }
+
+        if (!silent) {
+          showToast('No new SMS yet — checking automatically');
+        }
+        return false;
+      } catch (err) {
+        if (!silent) {
+          showToast(err instanceof Error ? err.message : 'Unable to check SMS right now');
+        }
+        return false;
+      }
+    },
+    [user, showToast]
+  );
+
+  // Automatically poll live SMS provider orders every 5 seconds while active
+  useEffect(() => {
+    if (!user) return;
+    const liveActive = channels.filter(
+      (c) => c.status === 'active' && isLiveSmsProvider(c.provider) && Boolean(c.providerOrderId)
+    );
+    if (liveActive.length === 0) return;
+
+    const timer = window.setInterval(() => {
+      for (const ch of liveActive) {
+        const ord = ordersRef.current.find((o) => o.channelId === ch.id);
+        void handleCheckLiveOtp(ch, ord, true);
+      }
+    }, 5000);
+
+    return () => window.clearInterval(timer);
+  }, [user, channels, handleCheckLiveOtp]);
+
+  const handleRenewChannel = async (channel: Channel, renewCostCents: number) => {
+    if (!user || !userProfile) return;
+    await renewRentedChannel(user.uid, channel, userProfile.balanceCents, renewCostCents);
+    showToast(`${channel.address} renewed for 30 days`);
+  };
+
+  const handleUpdateVoiceRouting = async (
+    channelId: string,
+    voiceRouting: VoiceRouting,
+    forwardingNumber: string | null
+  ) => {
+    if (!user) return;
+    await updateVoiceRouting(user.uid, channelId, voiceRouting, forwardingNumber);
+  };
+
+  const handleDeductWallet = async (costKobo: number) => {
+    if (!user) return;
+    await deductWalletBalance(user.uid, costKobo);
+  };
+
+  const handleSubmitSupportTicket = async (input: {
+    ticketType: SupportTicketType;
+    category: string;
+    subject: string;
+    message: string;
+    contactInfo: string;
+    orderReference?: string;
+    businessName?: string;
+    estimatedVolume?: string;
+    targetCountries?: string;
+  }) => {
+    if (!user) throw new Error('You must be signed in to submit a ticket.');
+    const ticketId = await createSupportTicket(user.uid, input);
+    showToast(
+      input.ticketType === 'wholesale'
+        ? 'Wholesale request submitted'
+        : 'Support ticket submitted'
+    );
+    return ticketId;
+  };
+
+  const handleDeleteSupportTicket = async (ticketId: string) => {
+    if (!user) return;
+    await deleteSupportTicket(user.uid, ticketId);
+    showToast('Ticket removed');
+  };
+
+  const handleSimulateOtp = useCallback(
+    async (
+      channel: Channel,
+      order: OrderRecord | undefined,
+      kind: 'sms' | 'call' = 'sms'
+    ) => {
+      if (!user) return;
+      if (kind === 'call') {
+        const caller = '+1 (650) 555-0194';
+        const callBody =
+          channel.voiceRouting === 'forwarding' && channel.forwardingNumber
+            ? `Incoming voice call from ${caller} forwarded to ${channel.forwardingNumber} (01m 14s).`
+            : `Incoming WebPhone voice call answered from ${caller} (00m 52s).`;
+
+        await recordVerificationMessage(user.uid, {
+          channelId: channel.id,
+          channelType: 'voice',
+          to: channel.address,
+          from: `Voice Call · ${caller}`,
+          subject: null,
+          body: callBody,
+          extractedCode: null,
+          extractedLink: null,
+          codePattern: 'Voice Call Log',
+          rawPayload: JSON.stringify(
+            {
+              to: channel.address,
+              from: caller,
+              routing: channel.voiceRouting || 'webphone',
+              body: callBody,
+            },
+            null,
+            2
+          ),
+        });
+        showToast('Incoming voice call logged');
+        return;
+      }
+
+      const otp = String(100000 + Math.floor(Math.random() * 900000));
+      const matchedService =
+        SERVICE_OPTIONS.find(
+          (s) => s.name.toLowerCase() === channel.platformName.toLowerCase()
+        ) || SERVICE_OPTIONS[SERVICE_OPTIONS.length - 1];
+
+      const isWorldwide =
+        channel.rentalTier === 'premium_sms' || channel.rentalTier === 'premium_voice';
+
+      const sender = isWorldwide
+        ? 'Alex (Worldwide SMS)'
+        : matchedService.id === 'custom' && channel.platformName !== 'Any Other App / Website'
+          ? channel.platformName
+          : matchedService.sampleSender;
+
+      const body = isWorldwide
+        ? `Hey, confirming your ${channel.address} number works worldwide. Reply code: ${otp}`
+        : matchedService.sampleTemplate(otp);
+
+      const res = await fetch('/api/receive', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          to: channel.address,
+          from: sender,
+          body,
+        }),
+      });
+      const parsed = await res.json();
+      if (!res.ok) {
+        throw new Error(parsed.error || 'Could not receive verification code.');
+      }
+      if (parsed.id) {
+        recentClientDispatchesRef.current.add(String(parsed.id));
+      }
+
+      await recordVerificationMessage(user.uid, {
+        channelId: channel.id,
+        channelType: channel.type,
+        to: channel.address,
+        from: sender,
+        subject: null,
+        body,
+        extractedCode: parsed.extractedCode || otp,
+        extractedLink: parsed.extractedLink || null,
+        codePattern: parsed.codePattern || '6-digit OTP',
+        rawPayload: JSON.stringify({ to: channel.address, from: sender, body }, null, 2),
+      });
+
+      if (order && order.status === 'active' && channel.rentalMode === 'one_time') {
+        await completeOrder(user.uid, order.id, channel.id);
+      }
+      showToast(`OTP ${otp} received!`);
+    },
+    [user, showToast]
+  );
+
+  const handleCancelAndRefund = useCallback(
+    async (order: OrderRecord, channel: Channel) => {
+      if (!user || !userProfile) return;
+      if (isLiveSmsProvider(channel.provider) && channel.providerOrderId) {
+        const delivered = await handleCheckLiveOtp(channel, order, true);
+        if (delivered) {
+          return;
+        }
+        await cancelLiveProviderOrder(channel.provider, channel.providerOrderId);
+      }
+      await refundOrderAndChannel(
+        user.uid,
+        order.id,
+        channel.id,
+        userProfile.balanceCents,
+        order.costCents
+      );
+      showToast(`Refunded ${formatNaira(order.costCents)} to your wallet`);
+    },
+    [user, userProfile, showToast, handleCheckLiveOtp]
+  );
+
+  const handleSavePlatformSettings = async (next: PlatformSettings) => {
+    if (!user || adminRole !== 'owner') return;
+    await saveGlobalPlatformSettings(user.uid, next);
+    setPlatformSettings(next);
+    showToast('Global pricing & settings updated');
+  };
+
+  const handleSignOut = async () => {
+    await signOut(auth);
+  };
+
+  const clearStaffInviteUrl = () => {
+    try {
+      window.history.replaceState({}, '', window.location.pathname);
+    } catch {
+      // Ignore history API restrictions
+    }
+    setPendingStaffInvite(null);
+  };
+
+  if (!authReady) {
+    return (
+      <div
+        className="relative min-h-screen w-full flex items-center justify-center px-6"
+        role="status"
+        aria-label="Loading Twele SMS"
+      >
+        <AppBackground />
+        <div className="relative z-10 flex flex-col items-center gap-5">
+          <div className="w-24 h-24 rounded-3xl overflow-hidden bg-[#5B21B6] shadow-xl shadow-purple-500/25">
+            <img
+              src="/assets/aistudio/IMG_6170_bc7a24d5.jpeg"
+              alt="Twele SMS logo"
+              className="w-full h-full object-cover object-[50%_46%] scale-[1.08]"
+            />
+          </div>
+          <div
+            aria-hidden="true"
+            className="w-8 h-8 rounded-full border-[3px] border-purple-200 border-t-[#7C3AED] animate-spin"
+          />
+        </div>
+      </div>
+    );
+  }
+
+  if (pendingStaffInvite) {
+    return (
+      <StaffInvitePortal
+        inviteToken={pendingStaffInvite.token}
+        invitedEmail={pendingStaffInvite.email}
+        currentUser={user}
+        onAccepted={async (acceptedUser) => {
+          const profile = await ensureUserProfile(acceptedUser);
+          setUserProfile(profile);
+          setAdminRole('staff');
+          clearStaffInviteUrl();
+          setActiveTab('admin');
+          showToast('Staff Admin account activated!');
+        }}
+        onCancel={clearStaffInviteUrl}
+      />
+    );
+  }
+
+  if (user && !userProfile) {
+    if (profileLoadError) {
+      return (
+        <div className="relative min-h-screen w-full flex items-center justify-center px-6">
+          <AppBackground />
+          <div className="relative z-10 w-full max-w-sm bg-white/95 backdrop-blur-md border border-purple-100 rounded-3xl p-6 shadow-xl text-center space-y-4">
+            <div className="w-16 h-16 rounded-2xl overflow-hidden bg-[#5B21B6] shadow-md mx-auto">
+              <img
+                src="/assets/aistudio/IMG_6170_bc7a24d5.jpeg"
+                alt="Twele SMS logo"
+                className="w-full h-full object-cover object-[50%_46%] scale-[1.08]"
+              />
+            </div>
+            <div className="space-y-1">
+              <h2 className="text-base font-bold text-slate-900 font-display">
+                Connection Interrupted
+              </h2>
+              <p className="text-xs text-slate-600 leading-relaxed">{profileLoadError}</p>
+            </div>
+            <div className="space-y-2">
+              <button
+                type="button"
+                disabled={isRetryingProfile}
+                onClick={async () => {
+                  setIsRetryingProfile(true);
+                  try {
+                    await loadUserSession(user);
+                  } finally {
+                    setIsRetryingProfile(false);
+                  }
+                }}
+                className="w-full py-3 px-4 rounded-xl bg-gradient-to-r from-[#7C3AED] to-[#E11D74] text-white text-sm font-bold disabled:opacity-60 cursor-pointer"
+              >
+                {isRetryingProfile ? 'Reconnecting...' : 'Retry Connection'}
+              </button>
+              <button
+                type="button"
+                onClick={() => void handleSignOut()}
+                className="w-full py-2.5 px-4 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-bold cursor-pointer"
+              >
+                Sign Out
+              </button>
+            </div>
+          </div>
+        </div>
+      );
+    }
+
+    return (
+      <div
+        className="relative min-h-screen w-full flex items-center justify-center px-6"
+        role="status"
+        aria-label="Loading Twele SMS"
+      >
+        <AppBackground />
+        <div className="relative z-10 flex flex-col items-center gap-5">
+          <div className="w-24 h-24 rounded-3xl overflow-hidden bg-[#5B21B6] shadow-xl shadow-purple-500/25">
+            <img
+              src="/assets/aistudio/IMG_6170_bc7a24d5.jpeg"
+              alt="Twele SMS logo"
+              className="w-full h-full object-cover object-[50%_46%] scale-[1.08]"
+            />
+          </div>
+          <div
+            aria-hidden="true"
+            className="w-8 h-8 rounded-full border-[3px] border-purple-200 border-t-[#7C3AED] animate-spin"
+          />
+        </div>
+      </div>
+    );
+  }
+
+  if (!user || !userProfile) {
+    return <LoginPortal />;
+  }
+
+  const activeChannelsList = channels.filter((c) => c.status === 'active');
+  const activeNumbersCount = activeChannelsList.length;
+  const firstName = userProfile.displayName.split(' ')[0] || 'User';
+
+  const notifications = [
+    ...messages.slice(0, 10).map((msg) => ({
+      id: `msg-${msg.id}`,
+      title: msg.extractedCode
+        ? `OTP ${msg.extractedCode} received`
+        : msg.channelType === 'voice'
+          ? 'Incoming Voice Call'
+          : 'New SMS received',
+      subtitle: `${msg.from} • ${msg.to}`,
+      timestamp: msg.receivedAt,
+      tsMs: new Date(msg.receivedAt).getTime() || 0,
+      target: 'inbox' as const,
+      channelId: msg.channelId,
+    })),
+    ...orders.slice(0, 10).map((ord) => ({
+      id: `ord-${ord.id}`,
+      title:
+        ord.status === 'refunded'
+          ? `Refunded ${formatNaira(ord.costCents)}`
+          : ord.status === 'completed'
+            ? `Completed: ${ord.platformName}`
+            : `${ord.rentalMode === 'rental_30d' ? '30-Day Rental' : 'Number Active'}: ${ord.platformName}`,
+      subtitle: `${ord.address} • ${ord.region}`,
+      timestamp: ord.createdAt,
+      tsMs: new Date(ord.createdAt).getTime() || 0,
+      target: ord.status === 'active' ? ('inbox' as const) : ('history' as const),
+      channelId: ord.channelId,
+    })),
+  ]
+    .sort((a, b) => b.tsMs - a.tsMs)
+    .slice(0, 12);
+
+  const unreadNotificationsCount = notifications.filter((n) => n.tsMs > lastSeenNotifMs).length;
+
+  const markNotificationsRead = () => {
+    const now = Date.now();
+    setLastSeenNotifMs(now);
+    try {
+      localStorage.setItem('twelesms_notif_seen_v1', String(now));
+    } catch {
+      // Ignore storage errors
+    }
+  };
+
+  const navigateHomeSection = (section: HomeSection) => {
+    setActiveTab('home');
+    setHomeSection(section);
+  };
+
+  const openDigitalService = (service: DigitalServiceKind) => {
+    setDigitalService(service);
+    navigateHomeSection('services');
+  };
+
+  return (
+    <div className="relative min-h-screen w-full max-w-full overflow-x-hidden flex flex-col text-slate-900">
+      <AppBackground />
+      {/* Top Header */}
+      <header className="sticky top-0 z-30 bg-white/75 backdrop-blur-md border-b border-purple-100/70">
+        <div className="max-w-xl mx-auto px-4 py-3 relative">
+          <div className="flex items-center justify-between gap-2">
+            <button
+              type="button"
+              onClick={() => setIsDrawerOpen(true)}
+              aria-label="Open menu"
+              className="w-10 h-10 rounded-xl bg-white hover:bg-purple-50 border border-purple-100 shadow-xs text-slate-700 flex items-center justify-center shrink-0 cursor-pointer relative"
+            >
+              <Menu className="w-5 h-5" />
+              {activeNumbersCount > 0 && (
+                <span className="absolute -top-1 -right-1 min-w-[16px] h-[16px] px-1 bg-[#7C3AED] text-white text-[10px] font-mono font-bold rounded-full flex items-center justify-center">
+                  {activeNumbersCount}
+                </span>
+              )}
+            </button>
+
+            <button
+              type="button"
+              onClick={() => navigateHomeSection('dashboard')}
+              className="min-w-0 text-center leading-tight cursor-pointer"
+            >
+              <div className="text-sm font-bold text-slate-900 font-display truncate">
+                Welcome Back, {firstName}!
+              </div>
+              <div className="text-[11px] font-semibold text-[#7C3AED] truncate">
+                Send • Receive • Stay Connected
+              </div>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => {
+                setIsNotificationsOpen((prev) => {
+                  const next = !prev;
+                  if (next) {
+                    markNotificationsRead();
+                  }
+                  return next;
+                });
+              }}
+              aria-label="Open notifications"
+              className="flex items-center gap-1 bg-white hover:bg-pink-50/70 border border-purple-100 rounded-full p-1 shadow-xs shrink-0 cursor-pointer transition-colors"
+            >
+              <span className="w-8 h-8 rounded-full bg-[#FDF2F8] text-[#E11D74] flex items-center justify-center relative">
+                <Bell className="w-4 h-4" />
+                {unreadNotificationsCount > 0 && (
+                  <span className="absolute -top-1 -right-1 min-w-[16px] h-[16px] px-1 bg-[#7C3AED] text-white text-[10px] font-mono font-bold rounded-full flex items-center justify-center">
+                    {unreadNotificationsCount > 9 ? '9+' : unreadNotificationsCount}
+                  </span>
+                )}
+              </span>
+
+              <span className="w-8 h-8 rounded-full overflow-hidden bg-gradient-to-br from-[#9333EA] to-[#6D28D9] text-white flex items-center justify-center shadow-xs pointer-events-none">
+                {userProfile.photoURL ? (
+                  <img
+                    src={userProfile.photoURL}
+                    alt={userProfile.displayName}
+                    className="w-full h-full object-cover"
+                  />
+                ) : (
+                  <UserIcon className="w-4 h-4" />
+                )}
+              </span>
+            </button>
+          </div>
+        </div>
+      </header>
+
+      {/* Notification Dropdown Panel (outside sticky header stacking context) */}
+      {isNotificationsOpen && (
+        <div className="fixed inset-0 z-50">
+          <div
+            className="fixed inset-0 bg-slate-900/20"
+            onClick={() => setIsNotificationsOpen(false)}
+            aria-hidden="true"
+          />
+          <div className="relative max-w-xl mx-auto px-4 pt-16 flex justify-end pointer-events-none">
+            <div
+              onClick={(e) => e.stopPropagation()}
+              className="pointer-events-auto w-80 max-w-full bg-white border border-slate-200 rounded-2xl shadow-2xl overflow-hidden"
+            >
+              <div className="px-4 py-3 border-b border-slate-100 flex items-center justify-between">
+                <div className="flex items-center gap-2">
+                  <Bell className="w-4 h-4 text-[#E11D74]" />
+                  <span className="text-xs font-bold text-slate-900">Notifications</span>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setIsNotificationsOpen(false)}
+                  aria-label="Close notifications"
+                  className="p-1 text-slate-400 hover:text-slate-700 rounded-lg cursor-pointer"
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              </div>
+
+              {notifications.length === 0 ? (
+                <div className="px-4 py-8 text-center text-xs text-slate-500">
+                  No notifications yet. Incoming OTP codes and number activity will appear here.
+                </div>
+              ) : (
+                <div className="max-h-80 overflow-y-auto divide-y divide-slate-100">
+                  {notifications.map((item) => (
+                    <button
+                      key={item.id}
+                      type="button"
+                      onClick={() => {
+                        setIsNotificationsOpen(false);
+                        const targetChannel = channels.find((c) => c.id === item.channelId);
+                        if (targetChannel) {
+                          setOpenedFromHistory(targetChannel.status !== 'active');
+                          setSelectedChannelId(targetChannel.id);
+                          setInboxInitialSubTab('active');
+                          navigateHomeSection('inbox');
+                        } else {
+                          setActiveTab('history');
+                        }
+                      }}
+                      className="w-full px-4 py-3 text-left hover:bg-pink-50/60 active:bg-pink-50 transition-colors cursor-pointer flex items-center justify-between gap-2"
+                    >
+                      <div className="min-w-0 space-y-0.5">
+                        <div className="text-xs font-bold text-slate-900 truncate">
+                          {item.title}
+                        </div>
+                        <div className="text-[11px] text-slate-500 truncate">{item.subtitle}</div>
+                        <div className="text-[10px] text-slate-400 font-mono">
+                          {new Date(item.timestamp).toLocaleString([], {
+                            month: 'short',
+                            day: 'numeric',
+                            hour: '2-digit',
+                            minute: '2-digit',
+                          })}
+                        </div>
+                      </div>
+                      <ChevronRight className="w-4 h-4 text-slate-300 shrink-0" />
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Main Content */}
+      <main className="relative z-10 flex-1 w-full min-w-0 overflow-x-hidden">
+        {activeTab === 'home' && homeSection === 'dashboard' && (
+          <PlusVerifyHome
+            userProfile={userProfile}
+            activeChannels={activeChannelsList}
+            onOpenFund={() => setIsFundModalOpen(true)}
+            onGoBuyNumber={() => setActiveTab('buy-numbers')}
+            onOpenRent30Day={() => {
+              setOpenedFromHistory(false);
+              setInboxInitialSubTab('rent');
+              navigateHomeSection('inbox');
+            }}
+            onGoHistory={() => setActiveTab('history')}
+            onOpenActiveInbox={(channelId) => {
+              setOpenedFromHistory(false);
+              if (channelId) {
+                setSelectedChannelId(channelId);
+              }
+              setInboxInitialSubTab('active');
+              navigateHomeSection('inbox');
+            }}
+            onOpenDigitalService={openDigitalService}
+          />
+        )}
+
+        {activeTab === 'home' && homeSection === 'services' && (
+          <DigitalServicesView
+            initialService={digitalService}
+            userProfile={userProfile}
+            exchangeRateNgn={platformSettings.exchangeRateNgn}
+            markupNgn={platformSettings.markupNgn}
+            onDeductWallet={handleDeductWallet}
+            onOpenFund={() => setIsFundModalOpen(true)}
+            onBackHome={() => navigateHomeSection('dashboard')}
+            onCopyToast={showToast}
+          />
+        )}
+
+        {activeTab === 'buy-numbers' && (
+          <BuyNumberHome
+            userProfile={userProfile}
+            exchangeRateNgn={platformSettings.exchangeRateNgn}
+            markupNgn={platformSettings.markupNgn}
+            onOpenFund={() => setIsFundModalOpen(true)}
+            onGetNumber={handleGetNumber}
+            onBackHome={() => navigateHomeSection('dashboard')}
+            onOpenRent30Day={() => {
+              setOpenedFromHistory(false);
+              setInboxInitialSubTab('rent');
+              navigateHomeSection('inbox');
+            }}
+          />
+        )}
+
+        {activeTab === 'home' && homeSection === 'inbox' && (
+          <ActiveNumberInbox
+            userProfile={userProfile}
+            channels={channels}
+            orders={orders}
+            messages={messages}
+            selectedChannelId={selectedChannelId}
+            openedFromHistory={openedFromHistory}
+            exchangeRateNgn={platformSettings.exchangeRateNgn}
+            markupNgn={platformSettings.markupNgn}
+            initialSubTab={inboxInitialSubTab}
+            onBackToMenu={() => navigateHomeSection('dashboard')}
+            onSelectChannel={(id) => {
+              setOpenedFromHistory(false);
+              setSelectedChannelId(id);
+            }}
+            onSimulateOtp={handleSimulateOtp}
+            onCheckLiveOtp={handleCheckLiveOtp}
+            onCancelAndRefund={handleCancelAndRefund}
+            onRent30DayNumber={handleGetNumber}
+            onRenewChannel={handleRenewChannel}
+            onUpdateVoiceRouting={handleUpdateVoiceRouting}
+            onOpenFund={() => setIsFundModalOpen(true)}
+            onCopyToast={showToast}
+            onGoBuyNumber={() => setActiveTab('buy-numbers')}
+          />
+        )}
+
+        {activeTab === 'history' && (
+          <OrderHistoryView
+            orders={orders}
+            messages={messages}
+            onOpenChannel={(channelId) => {
+              setOpenedFromHistory(true);
+              setSelectedChannelId(channelId);
+              setInboxInitialSubTab('active');
+              navigateHomeSection('inbox');
+            }}
+            onCopyToast={showToast}
+            onGoBuyNumber={() => setActiveTab('buy-numbers')}
+            onBackHome={() => navigateHomeSection('dashboard')}
+          />
+        )}
+
+        {activeTab === 'support' && (
+          <SupportView
+            userProfile={userProfile}
+            tickets={tickets}
+            onSubmitTicket={handleSubmitSupportTicket}
+            onDeleteTicket={handleDeleteSupportTicket}
+          />
+        )}
+
+        {activeTab === 'tutorial' && (
+          <TutorialView
+            onGoBuyNumber={() => setActiveTab('buy-numbers')}
+            onOpenRent30Day={() => {
+              setOpenedFromHistory(false);
+              setInboxInitialSubTab('rent');
+              navigateHomeSection('inbox');
+            }}
+            onOpenFund={() => setIsFundModalOpen(true)}
+          />
+        )}
+
+        {activeTab === 'profile' && (
+          <ProfileView
+            userProfile={userProfile}
+            onUpdateDisplayName={(displayName) =>
+              updateUserDisplayName(user.uid, displayName)
+            }
+            onUpdateUsername={(username) =>
+              updateUserUsername(user.uid, userProfile.email, username)
+            }
+            onUpdatePhotoURL={(photoURL) => updateUserPhotoURL(user.uid, photoURL)}
+            onBackHome={() => navigateHomeSection('dashboard')}
+            onCopyToast={showToast}
+            onSignOut={handleSignOut}
+          />
+        )}
+
+        {activeTab === 'admin' && adminRole && (
+          <AdminDashboardView
+            adminRole={adminRole}
+            currentAdminUid={user.uid}
+            currentAdminEmail={userProfile.email}
+            platformSettings={platformSettings}
+            onSavePlatformSettings={handleSavePlatformSettings}
+            onBackHome={() => navigateHomeSection('dashboard')}
+            onCopyToast={showToast}
+          />
+        )}
+      </main>
+
+      {/* Bottom Navigation Bar (Home, Buy Numbers, History, Active Inbox) */}
+      <nav
+        aria-label="Bottom navigation"
+        className="fixed bottom-0 inset-x-0 z-30 bg-white/95 backdrop-blur-md border-t border-purple-100/80 shadow-lg"
+      >
+        <div className="max-w-xl mx-auto grid grid-cols-4 h-16">
+          {(
+            [
+              { id: 'home', label: 'Home', icon: LayoutGrid },
+              { id: 'buy-numbers', label: 'Buy Numbers', icon: MessageSquareText },
+              { id: 'history', label: 'History', icon: History },
+              {
+                id: 'active-inbox',
+                label: 'Active Inbox',
+                icon: Smartphone,
+                badge: activeNumbersCount,
+              },
+            ] as Array<{
+              id: 'home' | 'buy-numbers' | 'history' | 'active-inbox';
+              label: string;
+              icon: typeof LayoutGrid;
+              badge?: number;
+            }>
+          ).map((tab) => {
+            const Icon = tab.icon;
+            const active =
+              tab.id === 'active-inbox'
+                ? activeTab === 'home' && homeSection === 'inbox'
+                : tab.id === 'home'
+                  ? activeTab === 'home' && homeSection !== 'inbox'
+                  : activeTab === tab.id;
+            return (
+              <button
+                key={tab.id}
+                type="button"
+                onClick={() => {
+                  if (tab.id === 'active-inbox') {
+                    setOpenedFromHistory(false);
+                    setInboxInitialSubTab('active');
+                    setActiveTab('home');
+                    setHomeSection('inbox');
+                  } else if (tab.id === 'home') {
+                    setHomeSection('dashboard');
+                    setActiveTab('home');
+                  } else {
+                    setActiveTab(tab.id);
+                  }
+                }}
+                className={`relative flex flex-col items-center justify-center gap-1 text-[11px] font-semibold transition-colors cursor-pointer ${
+                  active ? 'text-[#7C3AED]' : 'text-slate-500 hover:text-slate-900'
+                }`}
+              >
+                <span className="relative">
+                  <Icon className="w-5 h-5" />
+                  {tab.badge !== undefined && tab.badge > 0 && (
+                    <span className="absolute -top-1.5 -right-2.5 min-w-[16px] h-[16px] px-1 bg-[#E11D74] text-white text-[9px] font-mono font-bold rounded-full flex items-center justify-center">
+                      {tab.badge > 9 ? '9+' : tab.badge}
+                    </span>
+                  )}
+                </span>
+                <span>{tab.label}</span>
+                {active && (
+                  <span
+                    aria-hidden="true"
+                    className="absolute bottom-0 w-10 h-0.5 rounded-full bg-[#7C3AED]"
+                  />
+                )}
+              </button>
+            );
+          })}
+        </div>
+      </nav>
+
+      {/* Slide-out 3-Line Menu Drawer */}
+      <SideDrawerMenu
+        isOpen={isDrawerOpen}
+        activeNumbersCount={activeNumbersCount}
+        adminRole={adminRole}
+        onClose={() => setIsDrawerOpen(false)}
+        onGoHome={() => navigateHomeSection('dashboard')}
+        onGoBuyNumber={() => setActiveTab('buy-numbers')}
+        onOpenRent30Day={() => {
+          setOpenedFromHistory(false);
+          setInboxInitialSubTab('rent');
+          navigateHomeSection('inbox');
+        }}
+        onOpenActiveInbox={() => {
+          setOpenedFromHistory(false);
+          setInboxInitialSubTab('active');
+          navigateHomeSection('inbox');
+        }}
+        onGoHistory={() => setActiveTab('history')}
+        onGoTutorial={() => setActiveTab('tutorial')}
+        onGoSupport={() => setActiveTab('support')}
+        onGoProfile={() => setActiveTab('profile')}
+        onGoAdmin={() => setActiveTab('admin')}
+        onOpenDigitalService={openDigitalService}
+      />
+
+      {/* Toast Notification */}
+      {toastMessage && (
+        <div className="fixed bottom-20 left-1/2 -translate-x-1/2 z-50 max-w-[calc(100vw-2rem)] px-4 py-2.5 bg-slate-900 text-white text-xs font-bold rounded-xl shadow-lg flex items-center gap-2">
+          <CheckCircle2 className="w-4 h-4 shrink-0 text-[#F42882]" />
+          <span className="truncate">{toastMessage}</span>
+        </div>
+      )}
+
+      <FundWalletModal
+        isOpen={isFundModalOpen}
+        userName={userProfile.displayName}
+        currentBalanceKobo={userProfile.balanceCents}
+        bankName={platformSettings.bankName}
+        onClose={() => setIsFundModalOpen(false)}
+        onGoSupport={() => setActiveTab('support')}
+      />
+    </div>
+  );
+}

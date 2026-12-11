@@ -1,0 +1,412 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global Safety Net (Default-Deny)
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // Core Reusable Primitives
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isOwnerAdmin() {
+      return isSignedIn()
+        && request.auth.token.email_verified == true
+        && request.auth.token.email == 'mccabenicholas9@gmail.com';
+    }
+
+    function isStaffAdmin() {
+      return isSignedIn()
+        && exists(/databases/$(database)/documents/admins/$(request.auth.uid));
+    }
+
+    function isAdmin() {
+      return isOwnerAdmin() || isStaffAdmin();
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isValidUsername(name) {
+      return name is string && name.size() >= 3 && name.size() <= 30 && name.matches('^[a-z0-9._\\-]+$');
+    }
+
+    function isValidPhotoUrl(url) {
+      return url == null || (url is string && url.size() >= 10 && url.size() <= 500 && url.matches('^(https://|/api/avatars/).+'));
+    }
+
+    // Entity Validation Blueprints
+    function isValidUserProfile(data, expectedUid) {
+      return data.keys().hasAll(['uid', 'email', 'displayName', 'balanceCents', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'email', 'displayName', 'username', 'photoURL', 'balanceCents', 'createdAt', 'updatedAt'])
+        && isValidId(data.uid)
+        && data.uid == expectedUid
+        && data.email is string && data.email.size() >= 3 && data.email.size() <= 254
+        && data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 100
+        && (!('username' in data) || isValidUsername(data.username))
+        && (!('photoURL' in data) || isValidPhotoUrl(data.photoURL))
+        && data.balanceCents is number && data.balanceCents >= 0 && data.balanceCents <= 500000000
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidChannel(data, expectedOwnerId) {
+      return data.keys().hasAll(['ownerId', 'type', 'address', 'normalizedAddress', 'label', 'region', 'platformName', 'rentalMode', 'status', 'createdAt'])
+        && data.keys().hasOnly(['ownerId', 'type', 'address', 'normalizedAddress', 'label', 'region', 'platformName', 'rentalMode', 'rentalTier', 'serviceScope', 'voiceRouting', 'forwardingNumber', 'expiresAtMs', 'provider', 'providerOrderId', 'status', 'createdAt'])
+        && isValidId(data.ownerId)
+        && data.ownerId == expectedOwnerId
+        && data.type in ['sms', 'email', 'webhook', 'voice']
+        && data.address is string && data.address.size() >= 3 && data.address.size() <= 160
+        && data.normalizedAddress is string && data.normalizedAddress.size() >= 3 && data.normalizedAddress.size() <= 160
+        && data.label is string && data.label.size() >= 1 && data.label.size() <= 100
+        && data.region is string && data.region.size() >= 2 && data.region.size() <= 32
+        && data.platformName is string && data.platformName.size() >= 1 && data.platformName.size() <= 64
+        && data.rentalMode in ['one_time', 'rental_7d', 'rental_30d', 'webhook']
+        && (!('rentalTier' in data) || data.rentalTier == null || data.rentalTier in ['sms', 'premium_sms', 'voice', 'premium_voice'])
+        && (!('serviceScope' in data) || data.serviceScope == null || data.serviceScope in ['single', 'multiple', 'worldwide'])
+        && (!('voiceRouting' in data) || data.voiceRouting == null || data.voiceRouting in ['webphone', 'forwarding'])
+        && (!('forwardingNumber' in data) || data.forwardingNumber == null || (data.forwardingNumber is string && data.forwardingNumber.size() <= 40))
+        && (!('expiresAtMs' in data) || data.expiresAtMs == null || (data.expiresAtMs is number && data.expiresAtMs > 0))
+        && (!('provider' in data) || data.provider == null || data.provider in ['5sim', 'sms-activate', 'daisysms', 'simulation'])
+        && (!('providerOrderId' in data) || data.providerOrderId == null || (data.providerOrderId is string && data.providerOrderId.size() <= 128))
+        && data.status in ['active', 'completed', 'expired']
+        && data.createdAt is timestamp;
+    }
+
+    function isValidMessage(data, expectedOwnerId) {
+      return data.keys().hasAll(['ownerId', 'channelId', 'channelType', 'to', 'from', 'body', 'receivedAt', 'expiresAtMs', 'rawPayload'])
+        && data.keys().hasOnly(['ownerId', 'channelId', 'channelType', 'to', 'from', 'subject', 'body', 'extractedCode', 'extractedLink', 'codePattern', 'receivedAt', 'expiresAtMs', 'rawPayload'])
+        && isValidId(data.ownerId)
+        && data.ownerId == expectedOwnerId
+        && isValidId(data.channelId)
+        && data.channelType in ['sms', 'email', 'webhook', 'voice']
+        && data.to is string && data.to.size() >= 1 && data.to.size() <= 160
+        && data.from is string && data.from.size() >= 1 && data.from.size() <= 160
+        && (!('subject' in data) || data.subject == null || (data.subject is string && data.subject.size() <= 240))
+        && data.body is string && data.body.size() >= 1 && data.body.size() <= 4000
+        && (!('extractedCode' in data) || data.extractedCode == null || (data.extractedCode is string && data.extractedCode.size() <= 32))
+        && (!('extractedLink' in data) || data.extractedLink == null || (data.extractedLink is string && data.extractedLink.size() <= 1000))
+        && (!('codePattern' in data) || data.codePattern == null || (data.codePattern is string && data.codePattern.size() <= 64))
+        && data.receivedAt is timestamp
+        && data.expiresAtMs is number && data.expiresAtMs > 0
+        && data.rawPayload is string && data.rawPayload.size() <= 8000;
+    }
+
+    function isValidOrder(data, expectedOwnerId) {
+      return data.keys().hasAll(['ownerId', 'channelId', 'platformName', 'region', 'address', 'rentalMode', 'costCents', 'status', 'createdAt'])
+        && data.keys().hasOnly(['ownerId', 'channelId', 'platformName', 'region', 'address', 'rentalMode', 'costCents', 'status', 'createdAt'])
+        && isValidId(data.ownerId)
+        && data.ownerId == expectedOwnerId
+        && isValidId(data.channelId)
+        && data.platformName is string && data.platformName.size() >= 1 && data.platformName.size() <= 64
+        && data.region is string && data.region.size() >= 2 && data.region.size() <= 32
+        && data.address is string && data.address.size() >= 3 && data.address.size() <= 160
+        && data.rentalMode in ['one_time', 'rental_7d', 'rental_30d', 'webhook']
+        && data.costCents is number && data.costCents >= 0 && data.costCents <= 10000000
+        && data.status in ['active', 'completed', 'refunded']
+        && data.createdAt is timestamp;
+    }
+
+    function isValidTicket(data, expectedOwnerId) {
+      return data.keys().hasAll(['ownerId', 'ticketType', 'category', 'subject', 'message', 'contactInfo', 'status', 'createdAt'])
+        && data.keys().hasOnly(['ownerId', 'ticketType', 'category', 'subject', 'message', 'contactInfo', 'orderReference', 'businessName', 'estimatedVolume', 'targetCountries', 'status', 'adminReply', 'createdAt'])
+        && isValidId(data.ownerId)
+        && data.ownerId == expectedOwnerId
+        && data.ticketType in ['complaint', 'wholesale']
+        && data.category is string && data.category.size() >= 1 && data.category.size() <= 64
+        && data.subject is string && data.subject.size() >= 1 && data.subject.size() <= 140
+        && data.message is string && data.message.size() >= 5 && data.message.size() <= 2000
+        && data.contactInfo is string && data.contactInfo.size() >= 3 && data.contactInfo.size() <= 120
+        && (!('orderReference' in data) || data.orderReference == null || (data.orderReference is string && data.orderReference.size() <= 80))
+        && (!('businessName' in data) || data.businessName == null || (data.businessName is string && data.businessName.size() <= 100))
+        && (!('estimatedVolume' in data) || data.estimatedVolume == null || (data.estimatedVolume is string && data.estimatedVolume.size() <= 64))
+        && (!('targetCountries' in data) || data.targetCountries == null || (data.targetCountries is string && data.targetCountries.size() <= 160))
+        && data.status in ['open', 'in_review', 'resolved']
+        && (!('adminReply' in data) || data.adminReply == null || (data.adminReply is string && data.adminReply.size() <= 2000))
+        && data.createdAt is timestamp;
+    }
+
+    function isValidPlatformSettings(data) {
+      return data.keys().hasAll(['exchangeRateNgn', 'markupNgn', 'bankName', 'smsProvider', 'updatedBy', 'updatedAt'])
+        && data.keys().hasOnly(['exchangeRateNgn', 'markupNgn', 'bankName', 'smsProvider', 'updatedBy', 'updatedAt'])
+        && data.exchangeRateNgn is number && data.exchangeRateNgn >= 100 && data.exchangeRateNgn <= 10000
+        && data.markupNgn is number && data.markupNgn >= 0 && data.markupNgn <= 50000
+        && data.bankName in ['Wema Bank', 'Moniepoint']
+        && data.smsProvider in ['5sim', 'sms-activate', 'daisysms']
+        && isValidId(data.updatedBy)
+        && data.updatedBy == request.auth.uid
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidAdminRecord(data, expectedUid) {
+      return data.keys().hasAll(['uid', 'email', 'addedBy', 'createdAt'])
+        && data.keys().hasOnly(['uid', 'email', 'role', 'inviteToken', 'addedBy', 'createdAt'])
+        && isValidId(data.uid)
+        && data.uid == expectedUid
+        && data.email is string && data.email.size() >= 3 && data.email.size() <= 254
+        && (!('role' in data) || data.role == 'staff')
+        && (!('inviteToken' in data) || (isValidId(data.inviteToken) && data.inviteToken.size() >= 16))
+        && isValidId(data.addedBy)
+        && data.createdAt is timestamp;
+    }
+
+    function isValidStaffInvite(data, expectedId) {
+      return data.keys().hasAll(['token', 'email', 'role', 'status', 'createdBy', 'createdAt', 'expiresAtMs'])
+        && data.keys().hasOnly(['token', 'email', 'role', 'status', 'createdBy', 'createdAt', 'expiresAtMs', 'acceptedByUid', 'acceptedAt'])
+        && isValidId(data.token)
+        && data.token == expectedId
+        && data.token.size() >= 16 && data.token.size() <= 128
+        && data.email is string && data.email.size() >= 3 && data.email.size() <= 254
+        && data.role == 'staff'
+        && data.status in ['pending', 'accepted', 'revoked']
+        && isValidId(data.createdBy)
+        && data.createdAt is timestamp
+        && data.expiresAtMs is number && data.expiresAtMs > 0
+        && (!('acceptedByUid' in data) || data.acceptedByUid == null || isValidId(data.acceptedByUid))
+        && (!('acceptedAt' in data) || data.acceptedAt == null || data.acceptedAt is timestamp);
+    }
+
+    // Global Pricing & Platform Settings (Owner-only writes)
+    match /settings/{settingId} {
+      allow get: if isSignedIn() && settingId == 'pricing';
+      allow list: if false;
+
+      allow create: if isOwnerAdmin()
+        && settingId == 'pricing'
+        && isValidPlatformSettings(incoming())
+        && incoming().updatedAt == request.time;
+
+      allow update: if isOwnerAdmin()
+        && settingId == 'pricing'
+        && isValidPlatformSettings(incoming())
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['exchangeRateNgn', 'markupNgn', 'bankName', 'smsProvider', 'updatedBy', 'updatedAt']);
+
+      allow delete: if false;
+    }
+
+    // Staff Admin Email Invitations (Owner creates/revokes; invited email accepts atomically)
+    match /staffInvites/{inviteId} {
+      allow get: if isValidId(inviteId) && (
+        isOwnerAdmin() ||
+        (isSignedIn() && resource.data.email == request.auth.token.email)
+      );
+      allow list: if isOwnerAdmin() && request.query.limit <= 100;
+
+      allow create: if isOwnerAdmin()
+        && isValidId(inviteId)
+        && isValidStaffInvite(incoming(), inviteId)
+        && incoming().status == 'pending'
+        && incoming().createdBy == request.auth.uid
+        && incoming().createdAt == request.time
+        && !('acceptedByUid' in incoming())
+        && !('acceptedAt' in incoming());
+
+      allow update: if isSignedIn()
+        && isValidId(inviteId)
+        && isValidStaffInvite(incoming(), inviteId)
+        && existing().status == 'pending'
+        && incoming().token == existing().token
+        && incoming().email == existing().email
+        && incoming().role == existing().role
+        && incoming().createdBy == existing().createdBy
+        && incoming().createdAt == existing().createdAt
+        && incoming().expiresAtMs == existing().expiresAtMs
+        && (
+          (isOwnerAdmin()
+            && incoming().status == 'revoked'
+            && incoming().diff(existing()).affectedKeys().hasOnly(['status'])) ||
+          (existing().email == request.auth.token.email
+            && existing().expiresAtMs > request.time.toMillis()
+            && incoming().status == 'accepted'
+            && incoming().acceptedByUid == request.auth.uid
+            && incoming().acceptedAt == request.time
+            && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'acceptedByUid', 'acceptedAt'])
+            && existsAfter(/databases/$(database)/documents/admins/$(request.auth.uid)))
+        );
+
+      allow delete: if isOwnerAdmin() && isValidId(inviteId);
+    }
+
+    // Trusted Staff Admin Membership Records (Owner or atomic valid invite redemption)
+    match /admins/{adminId} {
+      allow get: if (isOwner(adminId) || isAdmin()) && isValidId(adminId);
+      allow list: if isAdmin() && request.query.limit <= 100;
+
+      allow create: if isValidId(adminId)
+        && isValidAdminRecord(incoming(), adminId)
+        && incoming().createdAt == request.time
+        && (
+          (isOwnerAdmin() && incoming().addedBy == request.auth.uid) ||
+          (isOwner(adminId)
+            && incoming().email == request.auth.token.email
+            && incoming().role == 'staff'
+            && 'inviteToken' in incoming()
+            && exists(/databases/$(database)/documents/staffInvites/$(incoming().inviteToken))
+            && get(/databases/$(database)/documents/staffInvites/$(incoming().inviteToken)).data.status == 'pending'
+            && get(/databases/$(database)/documents/staffInvites/$(incoming().inviteToken)).data.email == request.auth.token.email
+            && get(/databases/$(database)/documents/staffInvites/$(incoming().inviteToken)).data.expiresAtMs > request.time.toMillis()
+            && incoming().addedBy == get(/databases/$(database)/documents/staffInvites/$(incoming().inviteToken)).data.createdBy
+            && getAfter(/databases/$(database)/documents/staffInvites/$(incoming().inviteToken)).data.status == 'accepted')
+        );
+
+      allow update: if false;
+      allow delete: if isOwnerAdmin() && isValidId(adminId) && adminId != request.auth.uid;
+    }
+
+    // Cross-User Admin Collection Group Queries for Tickets & Orders
+    match /{path=**}/tickets/{ticketId} {
+      allow list: if isAdmin() && request.query.limit <= 100;
+    }
+
+    match /{path=**}/orders/{orderId} {
+      allow list: if isAdmin() && request.query.limit <= 100;
+    }
+
+    // User Account & Wallet (PII Isolated to Owner & Verified Admins)
+    match /users/{userId} {
+      allow get: if (isOwner(userId) || isAdmin()) && isValidId(userId);
+      allow list: if isAdmin() && request.query.limit <= 100;
+
+      allow create: if isOwner(userId)
+        && isValidId(userId)
+        && isValidUserProfile(incoming(), userId)
+        && incoming().uid == userId
+        && incoming().balanceCents == 0
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      // Strict Financial Integrity: neither Owner nor Staff can edit user wallets
+      allow update: if isOwner(userId)
+        && isValidId(userId)
+        && isValidUserProfile(incoming(), userId)
+        && incoming().uid == existing().uid
+        && incoming().email == existing().email
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'updatedAt']) ||
+          incoming().diff(existing()).affectedKeys().hasOnly(['username', 'updatedAt']) ||
+          incoming().diff(existing()).affectedKeys().hasOnly(['photoURL', 'updatedAt']) ||
+          incoming().diff(existing()).affectedKeys().hasOnly(['balanceCents', 'updatedAt'])
+        );
+
+      allow delete: if false;
+
+      // Provisioned Channels (Virtual Numbers / Emails / Webhooks)
+      match /channels/{channelId} {
+        allow get: if (isOwner(userId) || isAdmin()) && isValidId(userId) && isValidId(channelId);
+        allow list: if (isOwner(userId) || isAdmin()) && resource.data.ownerId == userId;
+
+        allow create: if isOwner(userId)
+          && isValidId(userId)
+          && isValidId(channelId)
+          && isValidChannel(incoming(), userId)
+          && incoming().status == 'active'
+          && incoming().createdAt == request.time
+          && existsAfter(/databases/$(database)/documents/users/$(userId));
+
+        allow update: if (isOwner(userId) || isAdmin())
+          && isValidId(userId)
+          && isValidId(channelId)
+          && isValidChannel(incoming(), userId)
+          && (existing().status == 'active' || isAdmin())
+          && incoming().ownerId == existing().ownerId
+          && incoming().createdAt == existing().createdAt
+          && (
+            incoming().diff(existing()).affectedKeys().hasOnly(['label']) ||
+            incoming().diff(existing()).affectedKeys().hasOnly(['status']) ||
+            incoming().diff(existing()).affectedKeys().hasOnly(['expiresAtMs']) ||
+            incoming().diff(existing()).affectedKeys().hasOnly(['voiceRouting', 'forwardingNumber'])
+          );
+
+        allow delete: if (isOwner(userId) || isAdmin()) && isValidId(userId) && isValidId(channelId);
+      }
+
+      // Received Verification Messages
+      match /messages/{messageId} {
+        allow get: if (isOwner(userId) || isAdmin()) && isValidId(userId) && isValidId(messageId);
+        allow list: if (isOwner(userId) || isAdmin()) && resource.data.ownerId == userId;
+
+        allow create: if isOwner(userId)
+          && isValidId(userId)
+          && isValidId(messageId)
+          && isValidMessage(incoming(), userId)
+          && incoming().receivedAt == request.time
+          && existsAfter(/databases/$(database)/documents/users/$(userId)/channels/$(incoming().channelId));
+
+        allow update: if false;
+
+        allow delete: if (isOwner(userId) || isAdmin()) && isValidId(userId) && isValidId(messageId);
+      }
+
+      // Provisioning Orders
+      match /orders/{orderId} {
+        allow get: if (isOwner(userId) || isAdmin()) && isValidId(userId) && isValidId(orderId);
+        allow list: if (isOwner(userId) || isAdmin()) && resource.data.ownerId == userId;
+
+        allow create: if isOwner(userId)
+          && isValidId(userId)
+          && isValidId(orderId)
+          && isValidOrder(incoming(), userId)
+          && incoming().status == 'active'
+          && incoming().createdAt == request.time
+          && existsAfter(/databases/$(database)/documents/users/$(userId)/channels/$(incoming().channelId));
+
+        allow update: if (isOwner(userId) || isAdmin())
+          && isValidId(userId)
+          && isValidId(orderId)
+          && isValidOrder(incoming(), userId)
+          && (existing().status == 'active' || isAdmin())
+          && incoming().ownerId == existing().ownerId
+          && incoming().channelId == existing().channelId
+          && incoming().createdAt == existing().createdAt
+          && incoming().diff(existing()).affectedKeys().hasOnly(['status']);
+
+        allow delete: if false;
+      }
+
+      // Support Complaints & Wholesale Request Tickets
+      match /tickets/{ticketId} {
+        allow get: if (isOwner(userId) || isAdmin()) && isValidId(userId) && isValidId(ticketId);
+        allow list: if (isOwner(userId) || isAdmin()) && resource.data.ownerId == userId;
+
+        allow create: if isOwner(userId)
+          && isValidId(userId)
+          && isValidId(ticketId)
+          && isValidTicket(incoming(), userId)
+          && incoming().status == 'open'
+          && (!('adminReply' in incoming()) || incoming().adminReply == null)
+          && incoming().createdAt == request.time
+          && existsAfter(/databases/$(database)/documents/users/$(userId));
+
+        allow update: if isAdmin()
+          && isValidId(userId)
+          && isValidId(ticketId)
+          && isValidTicket(incoming(), userId)
+          && incoming().ownerId == existing().ownerId
+          && incoming().createdAt == existing().createdAt
+          && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'adminReply']);
+
+        allow delete: if (isOwner(userId) || isAdmin()) && isValidId(userId) && isValidId(ticketId);
+      }
+    }
+  }
+}

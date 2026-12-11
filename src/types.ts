@@ -1,0 +1,126 @@
+export type ChannelType = 'sms' | 'email' | 'webhook' | 'voice';
+
+export type RentalMode = 'one_time' | 'rental_7d' | 'rental_30d' | 'webhook';
+
+export type RentalTier = 'sms' | 'premium_sms' | 'voice' | 'premium_voice';
+
+export type ServiceScope = 'single' | 'multiple' | 'worldwide';
+
+export type VoiceRouting = 'webphone' | 'forwarding';
+
+export type SmsProviderId = '5sim' | 'sms-activate' | 'daisysms' | 'simulation';
+
+export interface UserProfile {
+  uid: string;
+  email: string;
+  displayName: string;
+  username: string;
+  photoURL?: string | null;
+  balanceCents: number;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface Channel {
+  id: string;
+  ownerId?: string;
+  type: ChannelType;
+  address: string;
+  normalizedAddress: string;
+  label: string;
+  region: string;
+  platformName: string;
+  rentalMode: RentalMode;
+  rentalTier?: RentalTier | null;
+  serviceScope?: ServiceScope | null;
+  voiceRouting?: VoiceRouting | null;
+  forwardingNumber?: string | null;
+  expiresAtMs?: number | null;
+  provider?: SmsProviderId | null;
+  providerOrderId?: string | null;
+  status: 'active' | 'completed' | 'expired';
+  createdAt: string;
+}
+
+export interface VerificationMessage {
+  id: string;
+  ownerId?: string;
+  channelId: string;
+  channelType: ChannelType;
+  to: string;
+  from: string;
+  subject: string | null;
+  body: string;
+  extractedCode: string | null;
+  extractedLink: string | null;
+  codePattern: string | null;
+  receivedAt: string;
+  expiresAt: string;
+  rawPayload: string;
+}
+
+export interface OrderRecord {
+  id: string;
+  ownerId: string;
+  channelId: string;
+  platformName: string;
+  region: string;
+  address: string;
+  rentalMode: RentalMode;
+  costCents: number;
+  status: 'active' | 'completed' | 'refunded';
+  createdAt: string;
+}
+
+export type SupportTicketType = 'complaint' | 'wholesale';
+
+export interface SupportTicket {
+  id: string;
+  ownerId: string;
+  ticketType: SupportTicketType;
+  category: string;
+  subject: string;
+  message: string;
+  contactInfo: string;
+  orderReference?: string | null;
+  businessName?: string | null;
+  estimatedVolume?: string | null;
+  targetCountries?: string | null;
+  status: 'open' | 'in_review' | 'resolved';
+  adminReply?: string | null;
+  createdAt: string;
+}
+
+export interface PlatformSettings {
+  exchangeRateNgn: number;
+  markupNgn: number;
+  bankName: 'Wema Bank' | 'Moniepoint';
+  smsProvider: '5sim' | 'sms-activate' | 'daisysms';
+  updatedBy?: string;
+  updatedAt?: string;
+}
+
+export type AdminRole = 'owner' | 'staff';
+
+export interface AdminRecord {
+  uid: string;
+  email: string;
+  role?: 'staff';
+  inviteToken?: string;
+  addedBy: string;
+  createdAt: string;
+}
+
+export interface StaffInvite {
+  token: string;
+  email: string;
+  role: 'staff';
+  status: 'pending' | 'accepted' | 'revoked';
+  createdBy: string;
+  createdAt: string;
+  expiresAtMs: number;
+  acceptedByUid?: string | null;
+  acceptedAt?: string | null;
+}
+
+export type ActiveNavView = 'inbox' | 'get-number' | 'orders' | 'api';

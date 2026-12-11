@@ -1,0 +1,1070 @@
+import express from 'express';
+import http from 'node:http';
+import fs from 'fs';
+import path from 'path';
+import crypto from 'crypto';
+import dotenv from 'dotenv';
+import {
+  cancelLiveOrder,
+  checkLiveOrderStatus,
+  finishLiveOrder,
+  getSmsProviderConfig,
+  orderLiveNumber,
+  type LiveSmsProvider,
+} from './server/smsProvider';
+
+dotenv.config();
+
+interface Channel {
+  id: string;
+  type: 'sms' | 'email' | 'webhook';
+  address: string;
+  normalizedAddress: string;
+  label: string;
+  region: string;
+  createdAt: string;
+}
+
+interface VerificationMessage {
+  id: string;
+  channelId: string;
+  channelType: 'sms' | 'email' | 'webhook';
+  to: string;
+  from: string;
+  subject: string | null;
+  body: string;
+  extractedCode: string | null;
+  extractedLink: string | null;
+  codePattern: string | null;
+  receivedAt: string;
+  expiresAt: string;
+  rawHeaders: Record<string, string>;
+  rawPayload: string;
+}
+
+interface UsernameRecord {
+  email: string;
+  uid: string;
+  updatedAt: string;
+}
+
+interface StoreState {
+  channels: Channel[];
+  messages: VerificationMessage[];
+  usernames: Record<string, UsernameRecord>;
+  liveOrderOwners: Record<string, string>;
+}
+
+const PORT = Number(process.env.PORT || 3000);
+const DATA_DIR = path.resolve(process.cwd(), '.data');
+const STORE_FILE = path.join(DATA_DIR, 'verify-relay-store.json');
+
+function loadFirebaseWebApiKey(): string {
+  try {
+    const cfgPath = path.resolve(process.cwd(), 'firebase-applet-config.json');
+    if (fs.existsSync(cfgPath)) {
+      const parsed = JSON.parse(fs.readFileSync(cfgPath, 'utf-8')) as { apiKey?: string };
+      if (typeof parsed.apiKey === 'string' && parsed.apiKey.trim()) {
+        return parsed.apiKey.trim();
+      }
+    }
+  } catch {
+    // Ignore config read errors
+  }
+  return '';
+}
+
+const FIREBASE_WEB_API_KEY = loadFirebaseWebApiKey();
+const verifiedTokenCache = new Map<string, { uid: string; email: string; expiresAt: number }>();
+
+async function verifyFirebaseBearerToken(
+  req: express.Request
+): Promise<{ uid: string; email: string } | null> {
+  const header = String(req.headers.authorization || '').trim();
+  if (!header.startsWith('Bearer ')) return null;
+  const idToken = header.slice('Bearer '.length).trim();
+  if (!idToken || idToken.length > 4096 || !FIREBASE_WEB_API_KEY) return null;
+
+  const cacheKey = crypto.createHash('sha256').update(idToken).digest('hex');
+  const cached = verifiedTokenCache.get(cacheKey);
+  if (cached && cached.expiresAt > Date.now()) {
+    return { uid: cached.uid, email: cached.email };
+  }
+
+  try {
+    const res = await fetch(
+      `https://identitytoolkit.googleapis.com/v1/accounts:lookup?key=${encodeURIComponent(FIREBASE_WEB_API_KEY)}`,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ idToken }),
+        signal: AbortSignal.timeout(8000),
+      }
+    );
+    if (!res.ok) return null;
+    const data = (await res.json()) as {
+      users?: Array<{ localId?: string; email?: string }>;
+    };
+    const account = data.users?.[0];
+    if (!account?.localId) return null;
+
+    const result = {
+      uid: String(account.localId),
+      email: String(account.email || ''),
+    };
+    verifiedTokenCache.set(cacheKey, { ...result, expiresAt: Date.now() + 60_000 });
+    if (verifiedTokenCache.size > 500) {
+      verifiedTokenCache.clear();
+    }
+    return result;
+  } catch {
+    return null;
+  }
+}
+
+function normalizeAddress(value: string): string {
+  const trimmed = value.trim().toLowerCase();
+  if (trimmed.includes('@')) {
+    return trimmed;
+  }
+  const digits = trimmed.replace(/[^0-9a-z]/g, '');
+  return digits || trimmed;
+}
+
+function extractVerificationData(
+  body: string,
+  subject?: string | null,
+  explicitCode?: string | null
+): {
+  extractedCode: string | null;
+  extractedLink: string | null;
+  codePattern: string | null;
+} {
+  const combined = [subject || '', body || ''].filter(Boolean).join('\n');
+
+  const linkMatch = combined.match(/https?:\/\/[^\s<>"')]+/i);
+  const extractedLink = linkMatch ? linkMatch[0] : null;
+
+  if (explicitCode && explicitCode.trim()) {
+    return {
+      extractedCode: explicitCode.trim(),
+      extractedLink,
+      codePattern: 'Explicit OTP Field',
+    };
+  }
+
+  // 1. Prefixed codes like G-482910 or VER-9182
+  const prefixedMatch = combined.match(/\b([A-Z]{1,4}-\d{4,8})\b/);
+  if (prefixedMatch) {
+    return {
+      extractedCode: prefixedMatch[1],
+      extractedLink,
+      codePattern: 'Prefixed Verification Code',
+    };
+  }
+
+  // 2. Keyword-anchored numeric/spaced codes (e.g. "code is 482 910", "OTP: 739204")
+  const keywordNumeric = combined.match(
+    /(?:verification\s*code|security\s*code|auth(?:entication)?\s*code|passcode|one[- ]time\s*(?:password|code)|otp|pin|code)\s*(?:is|:|=|-|\s)\s*(\d{3}[-\s]?\d{3}|\d{4,8})\b/i
+  );
+  if (keywordNumeric) {
+    const clean = keywordNumeric[1].replace(/[-\s]/g, '');
+    return {
+      extractedCode: clean,
+      extractedLink,
+      codePattern: `${clean.length}-digit OTP`,
+    };
+  }
+
+  // 3. Keyword-anchored alphanumeric codes (e.g. "token: X9K2-M4P1")
+  const keywordAlpha = combined.match(
+    /(?:verification\s*code|code|token|otp|key)\s*(?:is|:|=)\s*([A-Z0-9]{4,6}-[A-Z0-9]{4,6}|[A-Z0-9]{6,10})\b/i
+  );
+  if (keywordAlpha && /\d/.test(keywordAlpha[1])) {
+    return {
+      extractedCode: keywordAlpha[1],
+      extractedLink,
+      codePattern: 'Alphanumeric Code',
+    };
+  }
+
+  // 4. Standalone 6-digit numeric code (prioritize 6 digits over years/amounts)
+  const sixDigitMatch = combined.match(/(?:^|[\s:(])(\d{6})(?:$|[\s.,)!?])/);
+  if (sixDigitMatch) {
+    return {
+      extractedCode: sixDigitMatch[1],
+      extractedLink,
+      codePattern: '6-digit OTP',
+    };
+  }
+
+  // 5. Standalone 4, 5, 7, or 8 digit numeric code
+  const numericMatches = combined.match(/\b\d{4,8}\b/g);
+  if (numericMatches && numericMatches.length > 0) {
+    const nonYear = numericMatches.find((n) => !/^20[2-3]\d$/.test(n)) || numericMatches[0];
+    return {
+      extractedCode: nonYear,
+      extractedLink,
+      codePattern: `${nonYear.length}-digit OTP`,
+    };
+  }
+
+  return {
+    extractedCode: null,
+    extractedLink,
+    codePattern: extractedLink ? 'Verification Link' : null,
+  };
+}
+
+function buildInitialState(): StoreState {
+  const now = Date.now();
+  const minutesAgo = (mins: number) => new Date(now - mins * 60_000).toISOString();
+  const minutesFrom = (baseMinsAgo: number, ttlMins = 10) =>
+    new Date(now - baseMinsAgo * 60_000 + ttlMins * 60_000).toISOString();
+
+  const channels: Channel[] = [
+    {
+      id: 'ch_us_sms_1',
+      type: 'sms',
+      address: '+1 (415) 890-4102',
+      normalizedAddress: '14158904102',
+      label: 'US West Virtual SMS',
+      region: 'US',
+      createdAt: minutesAgo(1440),
+    },
+    {
+      id: 'ch_uk_sms_1',
+      type: 'sms',
+      address: '+44 7700 900412',
+      normalizedAddress: '447700900412',
+      label: 'UK London Virtual SMS',
+      region: 'UK',
+      createdAt: minutesAgo(1440),
+    },
+    {
+      id: 'ch_de_sms_1',
+      type: 'sms',
+      address: '+49 1512 394810',
+      normalizedAddress: '491512394810',
+      label: 'DE Frankfurt Virtual SMS',
+      region: 'DE',
+      createdAt: minutesAgo(1440),
+    },
+    {
+      id: 'ch_email_1',
+      type: 'email',
+      address: 'verify-alpha@sms.twele.co',
+      normalizedAddress: 'verify-alpha@sms.twele.co',
+      label: 'Staging Auth Email',
+      region: 'Global',
+      createdAt: minutesAgo(1440),
+    },
+    {
+      id: 'ch_webhook_1',
+      type: 'webhook',
+      address: 'wh_staging_auth_01',
+      normalizedAddress: 'wh_staging_auth_01',
+      label: 'QA Webhook Sink',
+      region: 'Global',
+      createdAt: minutesAgo(1440),
+    },
+  ];
+
+  const seedRawMessages = [
+    {
+      id: 'msg_seed_1',
+      channelId: 'ch_us_sms_1',
+      channelType: 'sms' as const,
+      to: '+1 (415) 890-4102',
+      from: 'Cloudflare',
+      subject: null,
+      body: 'Cloudflare: Your verification code is 482910. This code expires in 10 minutes. Do not share it with anyone.',
+      minsAgo: 1,
+    },
+    {
+      id: 'msg_seed_2',
+      channelId: 'ch_us_sms_1',
+      channelType: 'sms' as const,
+      to: '+1 (415) 890-4102',
+      from: 'Stripe',
+      subject: null,
+      body: 'Use 739-204 as your Stripe security code to authorize payout settings.',
+      minsAgo: 6,
+    },
+    {
+      id: 'msg_seed_3',
+      channelId: 'ch_uk_sms_1',
+      channelType: 'sms' as const,
+      to: '+44 7700 900412',
+      from: 'GitHub',
+      subject: null,
+      body: 'GitHub authentication code: 910482. Valid for 15 minutes for device verification.',
+      minsAgo: 3,
+    },
+    {
+      id: 'msg_seed_4',
+      channelId: 'ch_email_1',
+      channelType: 'email' as const,
+      to: 'verify-alpha@sms.twele.co',
+      from: 'no-reply@accounts.linear.app',
+      subject: 'Your Linear login verification code',
+      body: 'Enter verification code G-618402 or open https://linear.app/verify?token=ln_98f2a10c to complete sign-in.',
+      minsAgo: 2,
+    },
+    {
+      id: 'msg_seed_5',
+      channelId: 'ch_de_sms_1',
+      channelType: 'sms' as const,
+      to: '+49 1512 394810',
+      from: 'Auth0',
+      subject: null,
+      body: 'Your one-time passcode is 552019. Enter it on the verification screen to continue.',
+      minsAgo: 9,
+    },
+    {
+      id: 'msg_seed_6',
+      channelId: 'ch_webhook_1',
+      channelType: 'webhook' as const,
+      to: 'wh_staging_auth_01',
+      from: 'qa-e2e-runner',
+      subject: 'CI Password Reset OTP',
+      body: '{"event":"otp.dispatched","user":"test_runner","otp":"884129","message":"Your verification code is 884129"}',
+      minsAgo: 4,
+    },
+  ];
+
+  const messages: VerificationMessage[] = seedRawMessages.map((item) => {
+    const parsed = extractVerificationData(item.body, item.subject);
+    return {
+      id: item.id,
+      channelId: item.channelId,
+      channelType: item.channelType,
+      to: item.to,
+      from: item.from,
+      subject: item.subject,
+      body: item.body,
+      extractedCode: parsed.extractedCode,
+      extractedLink: parsed.extractedLink,
+      codePattern: parsed.codePattern,
+      receivedAt: minutesAgo(item.minsAgo),
+      expiresAt: minutesFrom(item.minsAgo, 10),
+      rawHeaders: {
+        'content-type': item.channelType === 'webhook' ? 'application/json' : 'text/plain',
+        'x-relay-channel': item.channelId,
+      },
+      rawPayload: JSON.stringify(
+        {
+          to: item.to,
+          from: item.from,
+          ...(item.subject ? { subject: item.subject } : {}),
+          body: item.body,
+        },
+        null,
+        2
+      ),
+    };
+  });
+
+  return { channels, messages, usernames: {}, liveOrderOwners: {} };
+}
+
+function loadStore(): StoreState {
+  try {
+    if (fs.existsSync(STORE_FILE)) {
+      const raw = fs.readFileSync(STORE_FILE, 'utf-8');
+      const parsed = JSON.parse(raw) as Partial<StoreState>;
+      if (Array.isArray(parsed.channels) && Array.isArray(parsed.messages)) {
+        return {
+          channels: parsed.channels,
+          messages: parsed.messages,
+          usernames:
+            parsed.usernames && typeof parsed.usernames === 'object' ? parsed.usernames : {},
+          liveOrderOwners:
+            parsed.liveOrderOwners && typeof parsed.liveOrderOwners === 'object'
+              ? parsed.liveOrderOwners
+              : {},
+        };
+      }
+    }
+  } catch {
+    // Fallback to initial seed state if store is missing or unreadable
+  }
+  const initial = buildInitialState();
+  saveStore(initial);
+  return initial;
+}
+
+function saveStore(state: StoreState): void {
+  try {
+    if (!fs.existsSync(DATA_DIR)) {
+      fs.mkdirSync(DATA_DIR, { recursive: true });
+    }
+    fs.writeFileSync(STORE_FILE, JSON.stringify(state, null, 2), 'utf-8');
+  } catch {
+    // Ignore write failures in read-only environments
+  }
+}
+
+const store: StoreState = loadStore();
+const sseClients = new Set<express.Response>();
+
+function broadcastEvent(event: string, payload: unknown): void {
+  const serialized = `event: ${event}\ndata: ${JSON.stringify(payload)}\n\n`;
+  for (const client of sseClients) {
+    try {
+      client.write(serialized);
+    } catch {
+      sseClients.delete(client);
+    }
+  }
+}
+
+function generateVirtualAddress(type: 'sms' | 'email' | 'webhook', region: string, customAlias?: string): {
+  address: string;
+  label: string;
+} {
+  const randDigits = (count: number) =>
+    Array.from({ length: count }, () => Math.floor(Math.random() * 10)).join('');
+
+  if (type === 'email') {
+    const cleanAlias = customAlias
+      ? customAlias.trim().toLowerCase().replace(/[^a-z0-9._-]/g, '')
+      : `verify-${crypto.randomBytes(3).toString('hex')}`;
+    const address = cleanAlias.includes('@')
+      ? cleanAlias
+      : `${cleanAlias || `verify-${randDigits(4)}`}@sms.twele.co`;
+    return { address, label: customAlias ? `Email · ${customAlias}` : 'Disposable Email Inbox' };
+  }
+
+  if (type === 'webhook') {
+    const cleanId = customAlias
+      ? customAlias.trim().toLowerCase().replace(/[^a-z0-9_-]/g, '_')
+      : `wh_${crypto.randomBytes(4).toString('hex')}`;
+    return { address: cleanId, label: customAlias ? `Webhook · ${customAlias}` : 'Custom Webhook Sink' };
+  }
+
+  switch (region) {
+    case 'UK':
+      return {
+        address: `+44 7700 9${randDigits(5)}`,
+        label: 'UK Mobile Virtual SMS',
+      };
+    case 'DE':
+      return {
+        address: `+49 1512 ${randDigits(6)}`,
+        label: 'DE Frankfurt Virtual SMS',
+      };
+    case 'CA':
+      return {
+        address: `+1 (647) 555-${randDigits(4)}`,
+        label: 'CA Toronto Virtual SMS',
+      };
+    case 'SG':
+      return {
+        address: `+65 8123 ${randDigits(4)}`,
+        label: 'SG Singapore Virtual SMS',
+      };
+    default:
+      return {
+        address: `+1 (415) ${200 + Math.floor(Math.random() * 799)}-${randDigits(4)}`,
+        label: 'US Virtual SMS',
+      };
+  }
+}
+
+function findMatchingChannel(toRaw: string | undefined, channelParam?: string): Channel | undefined {
+  if (channelParam) {
+    const byId = store.channels.find(
+      (c) => c.id === channelParam || c.normalizedAddress === normalizeAddress(channelParam)
+    );
+    if (byId) return byId;
+  }
+
+  if (toRaw && toRaw.trim()) {
+    const norm = normalizeAddress(toRaw);
+    const exact = store.channels.find(
+      (c) =>
+        c.id === toRaw.trim() ||
+        c.address.toLowerCase() === toRaw.trim().toLowerCase() ||
+        c.normalizedAddress === norm
+    );
+    if (exact) return exact;
+  }
+
+  return store.channels[0];
+}
+
+async function startServer() {
+  const app = express();
+  app.set('trust proxy', true);
+  app.use(express.json({ limit: '1mb' }));
+  app.use(express.urlencoded({ extended: true, limit: '1mb' }));
+  app.use(express.text({ type: 'text/plain', limit: '1mb' }));
+
+  // Healthcheck
+  app.get('/api/health', (_req, res) => {
+    res.json({
+      ok: true,
+      channels: store.channels.length,
+      messages: store.messages.length,
+    });
+  });
+
+  // Username directory & sign-in identifier resolution
+  const USERNAME_PATTERN = /^[a-z0-9._-]{3,30}$/;
+  const normalizeUsername = (raw: unknown): string =>
+    typeof raw === 'string'
+      ? raw
+          .trim()
+          .replace(/^@+/, '')
+          .toLowerCase()
+          .replace(/[^a-z0-9._-]/g, '')
+          .slice(0, 30)
+      : '';
+
+  app.post('/api/auth/check-username', (req, res) => {
+    const normalized = normalizeUsername(req.body?.username);
+    const uid = typeof req.body?.uid === 'string' ? req.body.uid.trim() : '';
+    if (!USERNAME_PATTERN.test(normalized)) {
+      res.json({ available: false, normalized });
+      return;
+    }
+    const existing = store.usernames[normalized];
+    const available = !existing || (Boolean(uid) && existing.uid === uid);
+    res.json({ available, normalized });
+  });
+
+  app.post('/api/auth/register-username', (req, res) => {
+    const normalized = normalizeUsername(req.body?.username);
+    const email =
+      typeof req.body?.email === 'string' ? req.body.email.trim().toLowerCase().slice(0, 254) : '';
+    const uid = typeof req.body?.uid === 'string' ? req.body.uid.trim().slice(0, 128) : '';
+
+    if (!USERNAME_PATTERN.test(normalized)) {
+      res.status(400).json({
+        error: 'Username must be 3–30 characters using letters, numbers, dots, underscores, or hyphens.',
+      });
+      return;
+    }
+    if (!email || !email.includes('@') || !uid) {
+      res.status(400).json({ error: 'Valid account email and user ID are required.' });
+      return;
+    }
+
+    const currentOwner = store.usernames[normalized];
+    if (currentOwner && currentOwner.uid !== uid) {
+      res.status(409).json({ error: 'That username is already taken. Please choose another one.' });
+      return;
+    }
+
+    // Release any previous username owned by this uid
+    for (const [key, record] of Object.entries(store.usernames)) {
+      if (record.uid === uid && key !== normalized) {
+        delete store.usernames[key];
+      }
+    }
+
+    store.usernames[normalized] = {
+      email,
+      uid,
+      updatedAt: new Date().toISOString(),
+    };
+    saveStore(store);
+    res.json({ ok: true, username: normalized });
+  });
+
+  app.post('/api/auth/resolve-identifier', (req, res) => {
+    const raw = typeof req.body?.identifier === 'string' ? req.body.identifier.trim() : '';
+    if (!raw) {
+      res.status(400).json({ error: 'Username or email is required.' });
+      return;
+    }
+    const atIndex = raw.indexOf('@');
+    if (atIndex > 0) {
+      res.json({ email: raw.toLowerCase() });
+      return;
+    }
+    const normalized = normalizeUsername(raw);
+    const record = normalized ? store.usernames[normalized] : undefined;
+    if (!record) {
+      res.status(404).json({ error: 'No account found with that username.' });
+      return;
+    }
+    res.json({ email: record.email });
+  });
+
+  // Profile picture upload & serving
+  const AVATARS_DIR = path.join(DATA_DIR, 'avatars');
+  const SAFE_UID_PATTERN = /^[a-zA-Z0-9_-]{1,128}$/;
+
+  app.post('/api/profile/avatar', (req, res) => {
+    const uid = typeof req.body?.uid === 'string' ? req.body.uid.trim() : '';
+    const dataUrl = typeof req.body?.dataUrl === 'string' ? req.body.dataUrl.trim() : '';
+
+    if (!SAFE_UID_PATTERN.test(uid)) {
+      res.status(400).json({ error: 'Invalid user ID.' });
+      return;
+    }
+
+    const match = dataUrl.match(/^data:image\/(jpeg|jpg|png|webp);base64,([A-Za-z0-9+/=]+)$/);
+    if (!match) {
+      res.status(400).json({ error: 'Please upload a valid JPEG, PNG, or WebP image.' });
+      return;
+    }
+
+    const ext = match[1] === 'jpg' ? 'jpeg' : match[1];
+    const buffer = Buffer.from(match[2], 'base64');
+    if (buffer.length === 0 || buffer.length > 400_000) {
+      res.status(400).json({ error: 'Image is too large. Please choose a smaller photo.' });
+      return;
+    }
+
+    try {
+      if (!fs.existsSync(AVATARS_DIR)) {
+        fs.mkdirSync(AVATARS_DIR, { recursive: true });
+      }
+      for (const oldExt of ['jpeg', 'png', 'webp']) {
+        const oldPath = path.resolve(AVATARS_DIR, `${uid}.${oldExt}`);
+        if (
+          oldExt !== ext &&
+          oldPath.startsWith(AVATARS_DIR + path.sep) &&
+          fs.existsSync(oldPath)
+        ) {
+          fs.unlinkSync(oldPath);
+        }
+      }
+      const targetPath = path.resolve(AVATARS_DIR, `${uid}.${ext}`);
+      if (!targetPath.startsWith(AVATARS_DIR + path.sep)) {
+        res.status(400).json({ error: 'Invalid avatar path.' });
+        return;
+      }
+      fs.writeFileSync(targetPath, buffer);
+      res.json({ ok: true, photoURL: `/api/avatars/${uid}?v=${Date.now()}` });
+    } catch {
+      res.status(500).json({ error: 'Unable to save profile picture right now.' });
+    }
+  });
+
+  app.get('/api/avatars/:uid', (req, res) => {
+    const uid = String(req.params.uid || '').trim();
+    if (!SAFE_UID_PATTERN.test(uid)) {
+      res.status(400).end();
+      return;
+    }
+    const candidates: Array<{ ext: string; mime: string }> = [
+      { ext: 'jpeg', mime: 'image/jpeg' },
+      { ext: 'png', mime: 'image/png' },
+      { ext: 'webp', mime: 'image/webp' },
+    ];
+    for (const { ext, mime } of candidates) {
+      const filePath = path.resolve(AVATARS_DIR, `${uid}.${ext}`);
+      if (filePath.startsWith(AVATARS_DIR + path.sep) && fs.existsSync(filePath)) {
+        res.setHeader('Content-Type', mime);
+        res.setHeader('Cache-Control', 'public, max-age=3600');
+        res.sendFile(filePath);
+        return;
+      }
+    }
+    res.status(404).end();
+  });
+
+  // Live SMS/OTP Provider Proxy Routes (server-side API key only, Firebase Auth required)
+  const VALID_LIVE_PROVIDERS = new Set<LiveSmsProvider>(['5sim', 'sms-activate', 'daisysms']);
+  const SAFE_ORDER_ID_PATTERN = /^[a-zA-Z0-9_-]{1,128}$/;
+
+  app.get('/api/sms/status', (_req, res) => {
+    const config = getSmsProviderConfig();
+    res.json({
+      configured: config.configured,
+      provider: config.provider,
+    });
+  });
+
+  app.post('/api/sms/order', async (req, res) => {
+    const authUser = await verifyFirebaseBearerToken(req);
+    if (!authUser) {
+      res.status(401).json({ error: 'Please sign in to order a number.' });
+      return;
+    }
+
+    const config = getSmsProviderConfig();
+    if (!config.configured || config.provider === 'simulation') {
+      res.json({ mode: 'simulation', provider: 'simulation' });
+      return;
+    }
+
+    const region =
+      typeof req.body?.region === 'string' && /^[A-Za-z]{2,32}$/.test(req.body.region.trim())
+        ? req.body.region.trim().toUpperCase()
+        : 'US';
+    const platformName =
+      typeof req.body?.platformName === 'string' && req.body.platformName.trim()
+        ? req.body.platformName.trim().slice(0, 64)
+        : 'WhatsApp';
+    const rentalMode =
+      req.body?.rentalMode === 'rental_30d' ||
+      req.body?.rentalMode === 'rental_7d' ||
+      req.body?.rentalMode === 'webhook'
+        ? req.body.rentalMode
+        : 'one_time';
+
+    try {
+      const order = await orderLiveNumber({ region, platformName, rentalMode });
+      store.liveOrderOwners[`${order.provider}:${order.providerOrderId}`] = authUser.uid;
+      saveStore(store);
+      res.status(201).json({
+        mode: 'live',
+        provider: order.provider,
+        providerOrderId: order.providerOrderId,
+        phoneNumber: order.phoneNumber,
+        expiresAtMs: order.expiresAtMs ?? null,
+      });
+    } catch (err) {
+      res.status(502).json({
+        error: err instanceof Error ? err.message : 'Unable to order live number right now.',
+      });
+    }
+  });
+
+  app.get('/api/sms/order/:provider/:providerOrderId', async (req, res) => {
+    const authUser = await verifyFirebaseBearerToken(req);
+    if (!authUser) {
+      res.status(401).json({ error: 'Unauthorized.' });
+      return;
+    }
+
+    const provider = String(req.params.provider || '').trim() as LiveSmsProvider;
+    const providerOrderId = String(req.params.providerOrderId || '').trim();
+    if (!VALID_LIVE_PROVIDERS.has(provider) || !SAFE_ORDER_ID_PATTERN.test(providerOrderId)) {
+      res.status(400).json({ error: 'Invalid provider order reference.' });
+      return;
+    }
+
+    const ownerKey = `${provider}:${providerOrderId}`;
+    const recordedOwner = store.liveOrderOwners[ownerKey];
+    if (!recordedOwner || recordedOwner !== authUser.uid) {
+      res.status(403).json({ error: 'Forbidden.' });
+      return;
+    }
+
+    try {
+      const status = await checkLiveOrderStatus(provider, providerOrderId);
+      const enrichedMessages = status.messages.map((m) => {
+        const parsed = extractVerificationData(m.body, null, m.code);
+        return {
+          from: m.from,
+          body: m.body,
+          extractedCode: parsed.extractedCode || m.code,
+          extractedLink: parsed.extractedLink,
+          codePattern: parsed.codePattern || (m.code ? `${m.code.length}-digit OTP` : 'SMS'),
+          receivedAt: m.receivedAt,
+        };
+      });
+      res.json({
+        provider: status.provider,
+        providerOrderId: status.providerOrderId,
+        status: status.status,
+        messages: enrichedMessages,
+      });
+    } catch (err) {
+      res.status(502).json({
+        error: err instanceof Error ? err.message : 'Unable to check incoming SMS right now.',
+      });
+    }
+  });
+
+  app.post('/api/sms/order/:provider/:providerOrderId/cancel', async (req, res) => {
+    const authUser = await verifyFirebaseBearerToken(req);
+    if (!authUser) {
+      res.status(401).json({ error: 'Unauthorized.' });
+      return;
+    }
+
+    const provider = String(req.params.provider || '').trim() as LiveSmsProvider;
+    const providerOrderId = String(req.params.providerOrderId || '').trim();
+    if (!VALID_LIVE_PROVIDERS.has(provider) || !SAFE_ORDER_ID_PATTERN.test(providerOrderId)) {
+      res.status(400).json({ error: 'Invalid provider order reference.' });
+      return;
+    }
+
+    const ownerKey = `${provider}:${providerOrderId}`;
+    const recordedOwner = store.liveOrderOwners[ownerKey];
+    if (!recordedOwner || recordedOwner !== authUser.uid) {
+      res.status(403).json({ error: 'Forbidden.' });
+      return;
+    }
+
+    try {
+      const result = await cancelLiveOrder(provider, providerOrderId);
+      res.json(result);
+    } catch (err) {
+      res.status(502).json({
+        error: err instanceof Error ? err.message : 'Unable to cancel order with provider.',
+      });
+    }
+  });
+
+  app.post('/api/sms/order/:provider/:providerOrderId/finish', async (req, res) => {
+    const authUser = await verifyFirebaseBearerToken(req);
+    if (!authUser) {
+      res.status(401).json({ error: 'Unauthorized.' });
+      return;
+    }
+
+    const provider = String(req.params.provider || '').trim() as LiveSmsProvider;
+    const providerOrderId = String(req.params.providerOrderId || '').trim();
+    if (!VALID_LIVE_PROVIDERS.has(provider) || !SAFE_ORDER_ID_PATTERN.test(providerOrderId)) {
+      res.status(400).json({ error: 'Invalid provider order reference.' });
+      return;
+    }
+
+    const ownerKey = `${provider}:${providerOrderId}`;
+    const recordedOwner = store.liveOrderOwners[ownerKey];
+    if (!recordedOwner || recordedOwner !== authUser.uid) {
+      res.status(403).json({ error: 'Forbidden.' });
+      return;
+    }
+
+    try {
+      await finishLiveOrder(provider, providerOrderId);
+      res.json({ ok: true });
+    } catch {
+      res.json({ ok: false });
+    }
+  });
+
+  // Initial state
+  app.get('/api/state', (_req, res) => {
+    res.json({
+      channels: store.channels,
+      messages: store.messages,
+    });
+  });
+
+  // Live SSE Stream
+  app.get('/api/stream', (req, res) => {
+    res.setHeader('Content-Type', 'text/event-stream');
+    res.setHeader('Cache-Control', 'no-cache, no-transform');
+    res.setHeader('Connection', 'keep-alive');
+    res.flushHeaders?.();
+
+    sseClients.add(res);
+    res.write(`event: connected\ndata: ${JSON.stringify({ connectedAt: new Date().toISOString() })}\n\n`);
+
+    const keepAlive = setInterval(() => {
+      try {
+        res.write(': ping\n\n');
+      } catch {
+        clearInterval(keepAlive);
+        sseClients.delete(res);
+      }
+    }, 20000);
+
+    req.on('close', () => {
+      clearInterval(keepAlive);
+      sseClients.delete(res);
+    });
+  });
+
+  // Create a new virtual channel
+  app.post('/api/channels', (req, res) => {
+    const type = req.body?.type === 'email' || req.body?.type === 'webhook' ? req.body.type : 'sms';
+    const region = typeof req.body?.region === 'string' && req.body.region.trim() ? req.body.region.trim() : 'US';
+    const customLabel = typeof req.body?.label === 'string' ? req.body.label.trim() : '';
+    const customAlias = typeof req.body?.alias === 'string' ? req.body.alias.trim() : '';
+
+    const generated = generateVirtualAddress(type, region, customAlias);
+    const channel: Channel = {
+      id: `ch_${crypto.randomBytes(4).toString('hex')}`,
+      type,
+      address: generated.address,
+      normalizedAddress: normalizeAddress(generated.address),
+      label: customLabel || generated.label,
+      region: type === 'sms' ? region : 'Global',
+      createdAt: new Date().toISOString(),
+    };
+
+    store.channels.unshift(channel);
+    saveStore(store);
+    broadcastEvent('channel_created', channel);
+    res.status(201).json(channel);
+  });
+
+  // Delete a channel
+  app.delete('/api/channels/:id', (req, res) => {
+    const { id } = req.params;
+    const index = store.channels.findIndex((c) => c.id === id);
+    if (index === -1) {
+      res.status(404).json({ error: 'Channel not found' });
+      return;
+    }
+    store.channels.splice(index, 1);
+    store.messages = store.messages.filter((m) => m.channelId !== id);
+    saveStore(store);
+    broadcastEvent('channel_deleted', { id });
+    res.json({ ok: true, id });
+  });
+
+  // Receive verification code via HTTP POST / Webhook (JSON, Twilio form, Mailgun, plain text)
+  const handleReceive = (req: express.Request, res: express.Response) => {
+    const channelParam = req.params.channelId;
+    const rawBody = req.body;
+    const payloadObj: Record<string, unknown> =
+      typeof rawBody === 'string'
+        ? { body: rawBody }
+        : rawBody && typeof rawBody === 'object'
+          ? (rawBody as Record<string, unknown>)
+          : {};
+
+    const toField = String(
+      payloadObj.to || payloadObj.To || payloadObj.recipient || payloadObj.channel || ''
+    ).trim();
+    const fromField = String(
+      payloadObj.from ||
+        payloadObj.From ||
+        payloadObj.sender ||
+        payloadObj.service ||
+        payloadObj.app ||
+        'External Sender'
+    ).trim();
+    const subjectField = payloadObj.subject || payloadObj.Subject;
+    const subject = typeof subjectField === 'string' && subjectField.trim() ? subjectField.trim() : null;
+
+    const bodyText = String(
+      payloadObj.body ||
+        payloadObj.Body ||
+        payloadObj.text ||
+        payloadObj.message ||
+        payloadObj['body-plain'] ||
+        payloadObj.content ||
+        (typeof rawBody === 'string' ? rawBody : JSON.stringify(payloadObj))
+    ).trim();
+
+    if (!bodyText) {
+      res.status(400).json({ error: 'Message body is required (provide body, text, or message).' });
+      return;
+    }
+
+    const explicitCode =
+      typeof payloadObj.code === 'string' || typeof payloadObj.code === 'number'
+        ? String(payloadObj.code)
+        : typeof payloadObj.otp === 'string' || typeof payloadObj.otp === 'number'
+          ? String(payloadObj.otp)
+          : null;
+
+    let channel = findMatchingChannel(toField, channelParam);
+    if (!channel) {
+      const inferredType = toField.includes('@') ? 'email' : toField.startsWith('wh_') ? 'webhook' : 'sms';
+      channel = {
+        id: `ch_${crypto.randomBytes(4).toString('hex')}`,
+        type: inferredType,
+        address: toField || 'default-inbox@sms.twele.co',
+        normalizedAddress: normalizeAddress(toField || 'default-inbox@sms.twele.co'),
+        label: 'Auto-created Inbox',
+        region: 'Global',
+        createdAt: new Date().toISOString(),
+      };
+      store.channels.unshift(channel);
+      broadcastEvent('channel_created', channel);
+    }
+
+    const parsed = extractVerificationData(bodyText, subject, explicitCode);
+    const now = Date.now();
+    const headersSubset: Record<string, string> = {};
+    for (const [key, val] of Object.entries(req.headers)) {
+      if (typeof val === 'string' && !key.toLowerCase().includes('cookie')) {
+        headersSubset[key] = val;
+      }
+    }
+
+    const message: VerificationMessage = {
+      id: `msg_${crypto.randomBytes(5).toString('hex')}`,
+      channelId: channel.id,
+      channelType: channel.type,
+      to: toField || channel.address,
+      from: fromField,
+      subject,
+      body: bodyText,
+      extractedCode: parsed.extractedCode,
+      extractedLink: parsed.extractedLink,
+      codePattern: parsed.codePattern,
+      receivedAt: new Date(now).toISOString(),
+      expiresAt: new Date(now + 10 * 60_000).toISOString(),
+      rawHeaders: headersSubset,
+      rawPayload:
+        typeof rawBody === 'string' ? rawBody : JSON.stringify(payloadObj, null, 2),
+    };
+
+    store.messages.unshift(message);
+    if (store.messages.length > 250) {
+      store.messages = store.messages.slice(0, 250);
+    }
+    saveStore(store);
+    broadcastEvent('message_received', message);
+
+    res.status(201).json({
+      ok: true,
+      id: message.id,
+      channelId: channel.id,
+      channelAddress: channel.address,
+      extractedCode: message.extractedCode,
+      extractedLink: message.extractedLink,
+      codePattern: message.codePattern,
+      receivedAt: message.receivedAt,
+    });
+  };
+
+  app.post('/api/receive', handleReceive);
+  app.post('/api/v1/receive', handleReceive);
+  app.post('/api/webhook/:channelId', handleReceive);
+
+  // Delete single message
+  app.delete('/api/messages/:id', (req, res) => {
+    const { id } = req.params;
+    const index = store.messages.findIndex((m) => m.id === id);
+    if (index === -1) {
+      res.status(404).json({ error: 'Message not found' });
+      return;
+    }
+    store.messages.splice(index, 1);
+    saveStore(store);
+    broadcastEvent('message_deleted', { id });
+    res.json({ ok: true, id });
+  });
+
+  // Clear all messages for a channel
+  app.post('/api/channels/:id/clear', (req, res) => {
+    const { id } = req.params;
+    store.messages = store.messages.filter((m) => m.channelId !== id);
+    saveStore(store);
+    broadcastEvent('inbox_cleared', { channelId: id });
+    res.json({ ok: true, channelId: id });
+  });
+
+  const httpServer = http.createServer(app);
+
+  if (process.env.NODE_ENV !== 'production') {
+    const { createServer: createViteServer } = await import('vite');
+    const vite = await createViteServer({
+      server: {
+        middlewareMode: true,
+        hmr: { server: httpServer },
+        watch: null,
+      },
+      appType: 'spa',
+    });
+    app.use(vite.middlewares);
+  } else {
+    const distDir = path.resolve(process.cwd(), 'dist');
+    app.use(express.static(distDir));
+    app.get('/{*splat}', (_req, res) => {
+      res.sendFile(path.join(distDir, 'index.html'));
+    });
+  }
+
+  httpServer.listen(PORT, '0.0.0.0', () => {
+    console.log(`Twele SMS server running on http://0.0.0.0:${PORT}`);
+  });
+}
+
+startServer();

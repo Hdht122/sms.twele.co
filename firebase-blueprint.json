@@ -1,0 +1,529 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Private user account profile and verification credit wallet.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "email": {
+          "type": "string",
+          "format": "email",
+          "minLength": 3,
+          "maxLength": 254
+        },
+        "displayName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100
+        },
+        "username": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 30,
+          "pattern": "^[a-z0-9._\\-]+$"
+        },
+        "photoURL": {
+          "type": "string",
+          "maxLength": 500,
+          "pattern": "^(https://|/api/avatars/).+"
+        },
+        "balanceCents": {
+          "type": "number"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["uid", "email", "displayName", "balanceCents", "createdAt", "updatedAt"]
+    },
+    "Channel": {
+      "title": "Channel",
+      "description": "Provisioned virtual SMS number, verification email alias, or webhook sink.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "type": {
+          "type": "string",
+          "enum": ["sms", "email", "webhook", "voice"],
+          "maxLength": 16
+        },
+        "address": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 160
+        },
+        "normalizedAddress": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 160
+        },
+        "label": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100
+        },
+        "region": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 32
+        },
+        "platformName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "rentalMode": {
+          "type": "string",
+          "enum": ["one_time", "rental_7d", "rental_30d", "webhook"],
+          "maxLength": 20
+        },
+        "rentalTier": {
+          "type": "string",
+          "enum": ["sms", "premium_sms", "voice", "premium_voice"],
+          "maxLength": 24
+        },
+        "serviceScope": {
+          "type": "string",
+          "enum": ["single", "multiple", "worldwide"],
+          "maxLength": 20
+        },
+        "voiceRouting": {
+          "type": "string",
+          "enum": ["webphone", "forwarding"],
+          "maxLength": 20
+        },
+        "forwardingNumber": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "expiresAtMs": {
+          "type": "number"
+        },
+        "provider": {
+          "type": "string",
+          "enum": ["5sim", "sms-activate", "daisysms", "simulation"],
+          "maxLength": 24
+        },
+        "providerOrderId": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "status": {
+          "type": "string",
+          "enum": ["active", "completed", "expired"],
+          "maxLength": 20
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "ownerId",
+        "type",
+        "address",
+        "normalizedAddress",
+        "label",
+        "region",
+        "platformName",
+        "rentalMode",
+        "status",
+        "createdAt"
+      ]
+    },
+    "VerificationMessage": {
+      "title": "VerificationMessage",
+      "description": "Received SMS, email, or webhook payload with extracted OTP verification code.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "channelId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "channelType": {
+          "type": "string",
+          "enum": ["sms", "email", "webhook", "voice"],
+          "maxLength": 16
+        },
+        "to": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 160
+        },
+        "from": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 160
+        },
+        "subject": {
+          "type": "string",
+          "maxLength": 240
+        },
+        "body": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 4000
+        },
+        "extractedCode": {
+          "type": "string",
+          "maxLength": 32
+        },
+        "extractedLink": {
+          "type": "string",
+          "maxLength": 1000
+        },
+        "codePattern": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "receivedAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "expiresAtMs": {
+          "type": "number"
+        },
+        "rawPayload": {
+          "type": "string",
+          "maxLength": 8000
+        }
+      },
+      "required": [
+        "ownerId",
+        "channelId",
+        "channelType",
+        "to",
+        "from",
+        "body",
+        "receivedAt",
+        "expiresAtMs",
+        "rawPayload"
+      ]
+    },
+    "Order": {
+      "title": "Order",
+      "description": "Virtual number provisioning or verification credit transaction.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "channelId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "platformName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "region": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 32
+        },
+        "address": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 160
+        },
+        "rentalMode": {
+          "type": "string",
+          "enum": ["one_time", "rental_7d", "rental_30d", "webhook"],
+          "maxLength": 20
+        },
+        "costCents": {
+          "type": "number"
+        },
+        "status": {
+          "type": "string",
+          "enum": ["active", "completed", "refunded"],
+          "maxLength": 20
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "ownerId",
+        "channelId",
+        "platformName",
+        "region",
+        "address",
+        "rentalMode",
+        "costCents",
+        "status",
+        "createdAt"
+      ]
+    },
+    "SupportTicket": {
+      "title": "SupportTicket",
+      "description": "User-submitted support complaint or wholesale bulk pricing request.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "ticketType": {
+          "type": "string",
+          "enum": ["complaint", "wholesale"],
+          "maxLength": 20
+        },
+        "category": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "subject": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 140
+        },
+        "message": {
+          "type": "string",
+          "minLength": 5,
+          "maxLength": 2000
+        },
+        "contactInfo": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 120
+        },
+        "orderReference": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "businessName": {
+          "type": "string",
+          "maxLength": 100
+        },
+        "estimatedVolume": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "targetCountries": {
+          "type": "string",
+          "maxLength": 160
+        },
+        "status": {
+          "type": "string",
+          "enum": ["open", "in_review", "resolved"],
+          "maxLength": 20
+        },
+        "adminReply": {
+          "type": "string",
+          "maxLength": 2000
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "ownerId",
+        "ticketType",
+        "category",
+        "subject",
+        "message",
+        "contactInfo",
+        "status",
+        "createdAt"
+      ]
+    },
+    "PlatformSettings": {
+      "title": "PlatformSettings",
+      "description": "Global platform pricing markup, NGN exchange rate, and default provider configuration managed by admins.",
+      "type": "object",
+      "properties": {
+        "exchangeRateNgn": {
+          "type": "number"
+        },
+        "markupNgn": {
+          "type": "number"
+        },
+        "bankName": {
+          "type": "string",
+          "enum": ["Wema Bank", "Moniepoint"],
+          "maxLength": 32
+        },
+        "smsProvider": {
+          "type": "string",
+          "enum": ["5sim", "sms-activate", "daisysms"],
+          "maxLength": 24
+        },
+        "updatedBy": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["exchangeRateNgn", "markupNgn", "bankName", "smsProvider", "updatedBy", "updatedAt"]
+    },
+    "AdminRecord": {
+      "title": "AdminRecord",
+      "description": "Trusted staff administrator role assignment managed strictly by the platform owner.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "email": {
+          "type": "string",
+          "format": "email",
+          "minLength": 3,
+          "maxLength": 254
+        },
+        "role": {
+          "type": "string",
+          "enum": ["staff"],
+          "maxLength": 16
+        },
+        "inviteToken": {
+          "type": "string",
+          "minLength": 16,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "addedBy": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["uid", "email", "addedBy", "createdAt"]
+    },
+    "StaffInvite": {
+      "title": "StaffInvite",
+      "description": "Single-use Staff Admin invitation created by the platform owner and redeemed via an invite link.",
+      "type": "object",
+      "properties": {
+        "token": {
+          "type": "string",
+          "minLength": 16,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "email": {
+          "type": "string",
+          "format": "email",
+          "minLength": 3,
+          "maxLength": 254
+        },
+        "role": {
+          "type": "string",
+          "enum": ["staff"],
+          "maxLength": 16
+        },
+        "status": {
+          "type": "string",
+          "enum": ["pending", "accepted", "revoked"],
+          "maxLength": 16
+        },
+        "createdBy": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "expiresAtMs": {
+          "type": "number"
+        },
+        "acceptedByUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "acceptedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["token", "email", "role", "status", "createdBy", "createdAt", "expiresAtMs"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Private user account and verification credit wallet (starting balance 0), editable only by the owning user."
+    },
+    "/users/{userId}/channels/{channelId}": {
+      "schema": { "$ref": "#/entities/Channel" },
+      "description": "Virtual SMS numbers, email aliases, and webhook channels owned by the user."
+    },
+    "/users/{userId}/messages/{messageId}": {
+      "schema": { "$ref": "#/entities/VerificationMessage" },
+      "description": "Received verification messages and extracted OTP codes scoped to the owning user."
+    },
+    "/users/{userId}/orders/{orderId}": {
+      "schema": { "$ref": "#/entities/Order" },
+      "description": "Provisioning and number rental order records owned by the user."
+    },
+    "/users/{userId}/tickets/{ticketId}": {
+      "schema": { "$ref": "#/entities/SupportTicket" },
+      "description": "Support complaints and wholesale request tickets submitted by the owning user."
+    },
+    "/settings/{settingId}": {
+      "schema": { "$ref": "#/entities/PlatformSettings" },
+      "description": "Global pricing and provider settings readable by signed-in users and writable only by the owner."
+    },
+    "/admins/{adminId}": {
+      "schema": { "$ref": "#/entities/AdminRecord" },
+      "description": "Staff admin role assignments created via owner-issued invite links and removable strictly by the owner."
+    },
+    "/staffInvites/{inviteId}": {
+      "schema": { "$ref": "#/entities/StaffInvite" },
+      "description": "Owner-issued single-use Staff Admin email invitations."
+    }
+  }
+}

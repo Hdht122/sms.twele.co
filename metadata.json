@@ -1,0 +1,8 @@
+{
+  "name": "Remix VerifyRelay",
+  "description": "Real-time verification code and OTP receiver inbox with virtual numbers, email aliases, and live webhook API.",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}
