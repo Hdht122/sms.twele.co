@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import {
   browserLocalPersistence,
   browserSessionPersistence,
@@ -7,6 +7,7 @@ import {
   setPersistence,
   signInWithEmailAndPassword,
   signInWithPopup,
+  signInWithRedirect,
   updateProfile,
 } from 'firebase/auth';
 import { Eye, EyeOff } from 'lucide-react';
@@ -32,8 +33,25 @@ function loadRememberedIdentifier(): string {
   }
 }
 
+function isMobileBrowser(): boolean {
+  if (typeof window === 'undefined' || typeof navigator === 'undefined') return false;
+  const ua = navigator.userAgent || '';
+  const isMobileUA = /Android|webOS|iPhone|iPad|iPod|BlackBerry|IEMobile|Opera Mini/i.test(ua);
+  const isIPadOS = navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1;
+  const isCoarseTouch =
+    typeof window.matchMedia === 'function' &&
+    window.matchMedia('(pointer: coarse)').matches &&
+    window.innerWidth <= 1024;
+  return isMobileUA || isIPadOS || isCoarseTouch;
+}
+
 function formatAuthError(error: unknown): string {
-  const msg = error instanceof Error ? error.message : 'Unable to complete authentication.';
+  const msg =
+    typeof error === 'string'
+      ? error
+      : error instanceof Error
+        ? error.message
+        : 'Unable to complete authentication.';
   if (msg.includes('auth/operation-not-allowed')) {
     return 'Email/username sign-in is not enabled on this Firebase project yet. Please use Continue with Google or enable Email/Password in Firebase Auth.';
   }
@@ -49,10 +67,23 @@ function formatAuthError(error: unknown): string {
   if (msg.includes('auth/weak-password')) {
     return 'Password should be at least 6 characters.';
   }
+  if (msg.includes('auth/unauthorized-domain')) {
+    return 'This domain is not yet authorized in Firebase Authentication. Add it under Firebase Console → Authentication → Settings → Authorized domains.';
+  }
+  if (msg.includes('auth/popup-blocked')) {
+    return 'Your browser blocked the sign-in popup. Please allow popups or try again.';
+  }
+  if (msg.includes('auth/popup-closed-by-user') || msg.includes('auth/cancelled-popup-request')) {
+    return 'Google sign-in was closed before completing. Please try again.';
+  }
   return msg.replace('Firebase: ', '');
 }
 
-export function LoginPortal() {
+interface LoginPortalProps {
+  initialAuthError?: string | null;
+}
+
+export function LoginPortal({ initialAuthError = null }: LoginPortalProps) {
   const [mode, setMode] = useState<'signin' | 'signup' | 'forgot'>('signin');
   const [identifier, setIdentifier] = useState(() => loadRememberedIdentifier());
   const [username, setUsername] = useState('');
@@ -62,8 +93,16 @@ export function LoginPortal() {
   const [rememberMe, setRememberMe] = useState(() => Boolean(loadRememberedIdentifier()));
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [isGoogleLoading, setIsGoogleLoading] = useState(false);
-  const [authError, setAuthError] = useState<string | null>(null);
+  const [authError, setAuthError] = useState<string | null>(() =>
+    initialAuthError ? formatAuthError(initialAuthError) : null
+  );
   const [infoMessage, setInfoMessage] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (initialAuthError) {
+      setAuthError(formatAuthError(initialAuthError));
+    }
+  }, [initialAuthError]);
 
   const handleEmailAuth = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -177,14 +216,20 @@ export function LoginPortal() {
     setAuthError(null);
     setInfoMessage(null);
     try {
+      if (isMobileBrowser()) {
+        await setPersistence(auth, browserLocalPersistence);
+        await signInWithRedirect(auth, googleProvider);
+        return;
+      }
+
       await setPersistence(
         auth,
         rememberMe ? browserLocalPersistence : browserSessionPersistence
       );
       await signInWithPopup(auth, googleProvider);
+      setIsGoogleLoading(false);
     } catch (error) {
       setAuthError(formatAuthError(error));
-    } finally {
       setIsGoogleLoading(false);
     }
   };

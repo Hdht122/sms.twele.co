@@ -34,7 +34,13 @@ import { SideDrawerMenu } from './components/SideDrawerMenu';
 import { StaffInvitePortal } from './components/StaffInvitePortal';
 import { SupportView } from './components/SupportView';
 import { TutorialView } from './components/TutorialView';
-import { OperationType, auth, db, handleFirestoreError } from './firebase';
+import {
+  OperationType,
+  auth,
+  db,
+  getInitialRedirectResult,
+  handleFirestoreError,
+} from './firebase';
 import { SERVICE_OPTIONS, formatNaira, normalizeAddress } from './lib/catalog';
 import {
   cancelLiveProviderOrder,
@@ -109,6 +115,8 @@ function readStaffInviteFromUrl(): { token: string; email: string } | null {
 
 export default function App() {
   const [authReady, setAuthReady] = useState(false);
+  const [redirectChecked, setRedirectChecked] = useState(false);
+  const [redirectAuthError, setRedirectAuthError] = useState<string | null>(null);
   const [user, setUser] = useState<User | null>(null);
   const [userProfile, setUserProfile] = useState<UserProfile | null>(null);
   const [channels, setChannels] = useState<Channel[]>([]);
@@ -195,6 +203,32 @@ export default function App() {
   }, []);
 
   useEffect(() => {
+    let active = true;
+    getInitialRedirectResult()
+      .then((result) => {
+        if (!active) return;
+        if (result?.user) {
+          setRedirectAuthError(null);
+        }
+      })
+      .catch((error) => {
+        if (!active) return;
+        const msg =
+          error instanceof Error ? error.message : 'Unable to complete Google sign-in.';
+        setRedirectAuthError(msg);
+      })
+      .finally(() => {
+        if (active) {
+          setRedirectChecked(true);
+        }
+      });
+
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  useEffect(() => {
     const unsubscribe = onAuthStateChanged(auth, async (nextUser) => {
       setUser(nextUser);
       if (!nextUser) {
@@ -210,6 +244,7 @@ export default function App() {
         return;
       }
 
+      setRedirectAuthError(null);
       await loadUserSession(nextUser);
     });
     return unsubscribe;
@@ -697,7 +732,7 @@ export default function App() {
     setPendingStaffInvite(null);
   };
 
-  if (!authReady) {
+  if (!authReady || !redirectChecked) {
     return (
       <div
         className="relative min-h-screen w-full flex items-center justify-center px-6"
@@ -814,7 +849,7 @@ export default function App() {
   }
 
   if (!user || !userProfile) {
-    return <LoginPortal />;
+    return <LoginPortal initialAuthError={redirectAuthError} />;
   }
 
   const activeChannelsList = channels.filter((c) => c.status === 'active');
