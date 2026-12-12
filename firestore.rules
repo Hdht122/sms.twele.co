@@ -183,6 +183,19 @@ service cloud.firestore {
         && (!('acceptedAt' in data) || data.acceptedAt == null || data.acceptedAt is timestamp);
     }
 
+    // Server-Only Security Collections (Firebase Admin SDK exclusively — NEVER client accessible)
+    match /admin_security/{ownerUid} {
+      allow read, write: if false;
+    }
+
+    match /admin_otps/{otpId} {
+      allow read, write: if false;
+    }
+
+    match /email_otps/{otpId} {
+      allow read, write: if false;
+    }
+
     // Global Pricing & Platform Settings (Owner-only writes)
     match /settings/{settingId} {
       allow get: if isSignedIn() && settingId == 'pricing';
@@ -396,7 +409,7 @@ service cloud.firestore {
           && incoming().status == 'open'
           && (!('adminReply' in incoming()) || incoming().adminReply == null)
           && incoming().createdAt == request.time
-          && existsAfter(/databases/$(database)/documents/users/$(userId));
+          && exists(/databases/$(database)/documents/users/$(userId));
 
         allow update: if isAdmin()
           && isValidId(userId)

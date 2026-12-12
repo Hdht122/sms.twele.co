@@ -124,6 +124,17 @@ export function FundWalletModal({
     };
   }, [isOpen]);
 
+  useEffect(() => {
+    if (!isOpen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        onClose();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [isOpen, onClose]);
+
   if (!isOpen) return null;
 
   const isBusy = isGenerating || isInitiatingPaystack || isInitiatingCrypto || isInitiatingMomo;
@@ -346,12 +357,18 @@ export function FundWalletModal({
           : 'Add Money';
 
   return (
-    <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center p-0 sm:p-4 bg-slate-900/55 backdrop-blur-xs">
+    <div
+      className="fixed inset-0 z-50 flex items-end sm:items-center justify-center p-0 sm:p-4 bg-slate-900/55 backdrop-blur-xs"
+      onClick={() => {
+        if (!isBusy) onClose();
+      }}
+    >
       <div
         className="w-full max-w-md max-h-[92vh] overflow-y-auto bg-[#F7F6FB] border border-purple-100 rounded-t-3xl sm:rounded-3xl shadow-2xl text-slate-900"
         role="dialog"
         aria-modal="true"
         aria-labelledby="fund-wallet-title"
+        onClick={(e) => e.stopPropagation()}
       >
         {/* Header */}
         <div className="sticky top-0 z-10 flex items-center justify-between gap-2 px-5 py-4 border-b border-purple-100 bg-white/95 backdrop-blur-md">
@@ -386,10 +403,11 @@ export function FundWalletModal({
             type="button"
             onClick={onClose}
             disabled={isBusy}
-            aria-label="Close modal"
-            className="w-9 h-9 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-600 flex items-center justify-center shrink-0 cursor-pointer disabled:opacity-50"
+            aria-label="Cancel and return to home"
+            className="px-3 h-9 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-bold inline-flex items-center gap-1 shrink-0 cursor-pointer disabled:opacity-50"
           >
-            <X className="w-4 h-4" />
+            <X className="w-3.5 h-3.5" />
+            <span>Cancel</span>
           </button>
         </div>
 
@@ -1047,19 +1065,30 @@ export function FundWalletModal({
             </div>
           )}
 
-          {onGoSupport && (
+          <div className="space-y-2 pt-1">
+            {onGoSupport && (
+              <button
+                type="button"
+                disabled={isBusy}
+                onClick={() => {
+                  onClose();
+                  onGoSupport();
+                }}
+                className="w-full py-2.5 px-4 text-xs font-bold text-[#7C3AED] bg-white border border-purple-100 hover:bg-purple-50 rounded-xl cursor-pointer transition-colors disabled:opacity-50"
+              >
+                Need Help With Funding? Contact Support
+              </button>
+            )}
+
             <button
               type="button"
               disabled={isBusy}
-              onClick={() => {
-                onClose();
-                onGoSupport();
-              }}
-              className="w-full py-2.5 px-4 text-xs font-bold text-[#7C3AED] bg-white border border-purple-100 hover:bg-purple-50 rounded-xl cursor-pointer transition-colors"
+              onClick={onClose}
+              className="w-full py-3 px-4 text-xs font-bold text-slate-700 bg-slate-200/80 hover:bg-slate-200 rounded-xl cursor-pointer transition-colors disabled:opacity-50"
             >
-              Need Help With Funding? Contact Support
+              Cancel &amp; Back to Home
             </button>
-          )}
+          </div>
         </div>
       </div>
     </div>

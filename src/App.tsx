@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { onAuthStateChanged, sendEmailVerification, signOut, type User } from 'firebase/auth';
+import { onAuthStateChanged, signOut, type User } from 'firebase/auth';
 import {
   collection,
   doc,
@@ -25,11 +25,14 @@ import { AdminDashboardView } from './components/AdminDashboardView';
 import { AppBackground } from './components/AppBackground';
 import { BuyNumberHome } from './components/BuyNumberHome';
 import { DigitalServicesView, type DigitalServiceKind } from './components/DigitalServicesView';
+import { EmailVerificationGate } from './components/EmailVerificationGate';
 import { FundWalletModal } from './components/FundWalletModal';
 import { GetAppModal } from './components/GetAppModal';
 import { LoginPortal } from './components/LoginPortal';
 import { OfflineIndicator } from './components/OfflineIndicator';
 import { OrderHistoryView } from './components/OrderHistoryView';
+import { OwnerTotpSetupModal } from './components/OwnerTotpSetupModal';
+import { OwnerTotpVerifyGate } from './components/OwnerTotpVerifyGate';
 import { PlusVerifyHome } from './components/PlusVerifyHome';
 import { ProfileView } from './components/ProfileView';
 import { SideDrawerMenu } from './components/SideDrawerMenu';
@@ -154,8 +157,9 @@ export default function App() {
   } = usePWAInstall();
   const [adminRole, setAdminRole] = useState<AdminRole | null>(null);
   const [wantsAdminRoute, setWantsAdminRoute] = useState<boolean>(() => isAdminPath());
-  const [isSendingOwnerVerify, setIsSendingOwnerVerify] = useState(false);
-  const [isRefreshingOwnerVerify, setIsRefreshingOwnerVerify] = useState(false);
+  const [isEmailVerified, setIsEmailVerified] = useState<boolean>(false);
+  const [isOwnerTotpVerified, setIsOwnerTotpVerified] = useState<boolean>(false);
+  const [isOwnerTotpModalOpen, setIsOwnerTotpModalOpen] = useState<boolean>(false);
   const [pendingStaffInvite, setPendingStaffInvite] = useState<{
     token: string;
     email: string;
@@ -204,7 +208,7 @@ export default function App() {
       ]);
       setUserProfile(profile);
       setAdminRole(role);
-      if (role && isAdminPath()) {
+      if (role) {
         setActiveTab('admin');
       }
     } catch (err) {
@@ -222,17 +226,34 @@ export default function App() {
   useEffect(() => {
     const unsubscribe = onAuthStateChanged(auth, async (nextUser) => {
       setUser(nextUser);
+      setIsEmailVerified(Boolean(nextUser?.emailVerified));
       if (!nextUser) {
         setUserProfile(null);
         setAdminRole(null);
+        setIsOwnerTotpVerified(false);
+        setIsOwnerTotpModalOpen(false);
         setProfileLoadError(null);
         setActiveTab('home');
+        setHomeSection('dashboard');
         setChannels([]);
         setMessages([]);
         setOrders([]);
         setTickets([]);
         setAuthReady(true);
         return;
+      }
+
+      const isOwnerAcct =
+        (nextUser.email || '').trim().toLowerCase() === BOOTSTRAP_ADMIN_EMAIL.toLowerCase();
+      if (isOwnerAcct) {
+        try {
+          const tokenResult = await nextUser.getIdTokenResult();
+          setIsOwnerTotpVerified(tokenResult.claims.totpVerified === true);
+        } catch {
+          setIsOwnerTotpVerified(false);
+        }
+      } else {
+        setIsOwnerTotpVerified(true);
       }
 
       await loadUserSession(nextUser);
@@ -322,7 +343,7 @@ export default function App() {
   }, [isProfileReady, user, showToast]);
 
   useEffect(() => {
-    if (!authReady || !uid || !isProfileReady) return;
+    if (!authReady || !uid || !isProfileReady || !isEmailVerified) return;
 
     const userUnsub = onSnapshot(
       doc(db, 'users', uid),
@@ -441,11 +462,11 @@ export default function App() {
       ticketsUnsub();
       settingsUnsub();
     };
-  }, [authReady, uid, isProfileReady]);
+  }, [authReady, uid, isProfileReady, isEmailVerified]);
 
   // Listen for live external SMS/OTP deliveries via SSE
   useEffect(() => {
-    if (!user) return;
+    if (!user || !isEmailVerified) return;
     const eventSource = new EventSource('/api/stream');
 
     eventSource.addEventListener('message_received', async (evt) => {
@@ -483,7 +504,7 @@ export default function App() {
     return () => {
       eventSource.close();
     };
-  }, [user, showToast]);
+  }, [user, isEmailVerified, showToast]);
 
   const handleGetNumber = async (input: {
     type: ChannelType;
@@ -784,7 +805,26 @@ export default function App() {
     if (!user || adminRole !== 'owner') {
       throw new Error('Only the platform Owner can modify pricing and settings.');
     }
-    await saveGlobalPlatformSettings(user.uid, next);
+    const token = await user.getIdToken();
+    const res = await fetch('/api/admin/pricing', {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${token}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({
+        exchangeRateNgn: next.exchangeRateNgn,
+        markupNgn: next.markupNgn,
+        bankName: next.bankName,
+        smsProvider: next.smsProvider,
+      }),
+    });
+    if (res.status === 503) {
+      await saveGlobalPlatformSettings(user.uid, next);
+    } else if (!res.ok) {
+      const data = (await res.json().catch(() => ({}))) as { error?: string };
+      throw new Error(data.error || 'Only the TOTP-verified Owner can modify pricing settings.');
+    }
     setPlatformSettings({
       ...next,
       updatedBy: user.uid,
@@ -793,45 +833,44 @@ export default function App() {
     showToast('Global pricing & settings saved live');
   };
 
-  const isUnverifiedOwner = Boolean(
-    user &&
-      !user.emailVerified &&
-      user.email?.toLowerCase() === BOOTSTRAP_ADMIN_EMAIL.toLowerCase()
-  );
-
-  const handleSendOwnerVerification = async () => {
-    if (!user) return;
-    setIsSendingOwnerVerify(true);
+  const handleOwnerTotpVerified = useCallback(async () => {
+    const activeUser = auth.currentUser || user;
+    if (!activeUser) return;
     try {
-      await sendEmailVerification(user);
-      showToast(`Verification email sent to ${user.email}`);
-    } catch (err) {
-      showToast(err instanceof Error ? err.message : 'Unable to send verification email');
-    } finally {
-      setIsSendingOwnerVerify(false);
+      await activeUser.reload();
+      const tokenResult = await activeUser.getIdTokenResult(true);
+      setIsOwnerTotpVerified(tokenResult.claims.totpVerified === true);
+      setIsEmailVerified(Boolean(activeUser.emailVerified));
+    } catch {
+      setIsOwnerTotpVerified(true);
+      setIsEmailVerified(true);
     }
-  };
+    const nextRole = await getUserAdminRole(activeUser);
+    setAdminRole(nextRole || 'owner');
+    setActiveTab('admin');
+    showToast('Owner Authenticator verified — Admin Dashboard unlocked!');
+  }, [user, showToast]);
 
-  const handleRefreshOwnerVerification = async () => {
+  const handleEmailVerified = useCallback(async () => {
     if (!user) return;
-    setIsRefreshingOwnerVerify(true);
     try {
       await user.reload();
       await user.getIdToken(true);
-      const nextRole = await getUserAdminRole(user);
-      setAdminRole(nextRole);
-      if (nextRole === 'owner') {
-        setActiveTab('admin');
-        showToast('Owner email verified — Admin Dashboard unlocked!');
-      } else {
-        showToast('Email not verified yet — please click the link in your inbox first.');
-      }
-    } catch (err) {
-      showToast(err instanceof Error ? err.message : 'Unable to refresh verification status');
-    } finally {
-      setIsRefreshingOwnerVerify(false);
+    } catch {
+      // Proceed if reload already succeeded inside EmailVerificationGate
     }
-  };
+    const nextRole = await getUserAdminRole(user);
+    setAdminRole(nextRole);
+    setIsEmailVerified(true);
+    if (nextRole) {
+      setActiveTab('admin');
+      showToast('Email verified! Welcome to Twele SMS Admin');
+    } else {
+      setActiveTab('home');
+      setHomeSection('dashboard');
+      showToast('Email verified! Welcome to Twele SMS');
+    }
+  }, [user, showToast]);
 
   const handleSignOut = async () => {
     await signOut(auth);
@@ -964,6 +1003,31 @@ export default function App() {
 
   if (!user || !userProfile) {
     return <LoginPortal />;
+  }
+
+  const isOwnerAccount =
+    (user.email || '').trim().toLowerCase() === BOOTSTRAP_ADMIN_EMAIL.toLowerCase();
+
+  // TIER 1 OWNER: Mandatory Google/Microsoft Authenticator TOTP on every new session (NEVER email OTP)
+  if (isOwnerAccount && !isOwnerTotpVerified) {
+    return (
+      <OwnerTotpVerifyGate
+        user={user}
+        onVerified={handleOwnerTotpVerified}
+        onSignOut={handleSignOut}
+      />
+    );
+  }
+
+  // Non-Owner unverified accounts (e.g. legacy password signup)
+  if (!isOwnerAccount && !isEmailVerified) {
+    return (
+      <EmailVerificationGate
+        user={user}
+        onVerified={handleEmailVerified}
+        onSignOut={handleSignOut}
+      />
+    );
   }
 
   const activeChannelsList = channels.filter((c) => c.status === 'active');
@@ -1190,6 +1254,26 @@ export default function App() {
 
       {/* Main Content */}
       <main className="relative z-10 flex-1 w-full min-w-0 overflow-x-hidden">
+
+        {adminRole && activeTab !== 'admin' && (
+          <div className="max-w-xl mx-auto px-4 pt-3">
+            <button
+              type="button"
+              onClick={() => setActiveTab('admin')}
+              className="w-full rounded-2xl bg-gradient-to-r from-[#7C3AED] to-[#E11D74] hover:opacity-95 text-white px-4 py-2.5 shadow-sm flex items-center justify-between gap-2 text-xs font-bold cursor-pointer transition-opacity"
+            >
+              <span>
+                {adminRole === 'owner' ? 'Owner Admin Mode' : 'Staff Admin Mode'} · Manage Users,
+                Tickets &amp; Pricing
+              </span>
+              <span className="inline-flex items-center gap-1 shrink-0 bg-white/20 px-2.5 py-1 rounded-lg">
+                <span>Open Admin</span>
+                <ChevronRight className="w-3.5 h-3.5" />
+              </span>
+            </button>
+          </div>
+        )}
+
         {activeTab === 'home' && homeSection === 'dashboard' && (
           <PlusVerifyHome
             userProfile={userProfile}
@@ -1326,38 +1410,6 @@ export default function App() {
           />
         )}
 
-        {isUnverifiedOwner && (
-          <div className="max-w-xl mx-auto px-4 pt-3">
-            <div className="rounded-2xl bg-purple-50 border border-purple-200 p-4 space-y-2.5 shadow-xs">
-              <div className="text-xs font-bold text-[#5B21B6]">
-                Verify Owner Email to Unlock Admin Dashboard (/admin)
-              </div>
-              <p className="text-[11px] text-slate-600 leading-relaxed">
-                Your Owner account ({userProfile.email}) is signed in with Email &amp; Password.
-                Verify your email once to unlock Owner controls and live pricing updates.
-              </p>
-              <div className="flex flex-wrap gap-2">
-                <button
-                  type="button"
-                  disabled={isSendingOwnerVerify}
-                  onClick={() => void handleSendOwnerVerification()}
-                  className="px-3.5 py-2 rounded-xl bg-[#7C3AED] hover:bg-purple-700 disabled:opacity-60 text-white text-xs font-bold cursor-pointer"
-                >
-                  {isSendingOwnerVerify ? 'Sending...' : 'Send Verification Email'}
-                </button>
-                <button
-                  type="button"
-                  disabled={isRefreshingOwnerVerify}
-                  onClick={() => void handleRefreshOwnerVerification()}
-                  className="px-3.5 py-2 rounded-xl bg-white hover:bg-purple-100 border border-purple-200 text-[#7C3AED] text-xs font-bold cursor-pointer disabled:opacity-60"
-                >
-                  {isRefreshingOwnerVerify ? 'Checking...' : "I've Verified — Refresh"}
-                </button>
-              </div>
-            </div>
-          </div>
-        )}
-
         {activeTab === 'admin' && adminRole && (
           <AdminDashboardView
             adminRole={adminRole}
@@ -1365,6 +1417,9 @@ export default function App() {
             currentAdminEmail={userProfile.email}
             platformSettings={platformSettings}
             onSavePlatformSettings={handleSavePlatformSettings}
+            onOpenOwnerTotpSetup={
+              adminRole === 'owner' ? () => setIsOwnerTotpModalOpen(true) : undefined
+            }
             onBackHome={() => navigateHomeSection('dashboard')}
             onCopyToast={showToast}
           />
@@ -1506,6 +1561,17 @@ export default function App() {
       />
 
       <OfflineIndicator />
+
+      {isOwnerTotpModalOpen && adminRole === 'owner' && (
+        <OwnerTotpSetupModal
+          user={user}
+          onComplete={async () => {
+            setIsOwnerTotpModalOpen(false);
+            await handleOwnerTotpVerified();
+          }}
+          onClose={() => setIsOwnerTotpModalOpen(false)}
+        />
+      )}
     </div>
   );
 }

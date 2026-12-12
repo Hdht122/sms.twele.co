@@ -120,20 +120,262 @@ export function getAdminDb(): Firestore {
   return adminDbInstance;
 }
 
+export interface VerifiedAdminToken {
+  uid: string;
+  email: string;
+  name: string;
+  emailVerified: boolean;
+  role: string | null;
+  totpVerified: boolean;
+}
+
 export async function verifyAdminIdToken(
   idToken: string
-): Promise<{ uid: string; email: string; name: string } | null> {
+): Promise<VerifiedAdminToken | null> {
   try {
     const decoded = await getAdminAuth().verifyIdToken(idToken);
     if (!decoded.uid) return null;
+    const rawRole = (decoded as Record<string, unknown>).role;
+    const rawTotp = (decoded as Record<string, unknown>).totpVerified;
     return {
       uid: decoded.uid,
       email: typeof decoded.email === 'string' ? decoded.email : '',
       name: typeof decoded.name === 'string' ? decoded.name : '',
+      emailVerified: Boolean(decoded.email_verified),
+      role: typeof rawRole === 'string' ? rawRole : null,
+      totpVerified: rawTotp === true,
     };
   } catch {
     return null;
   }
+}
+
+export async function markUserEmailVerifiedAdmin(uid: string): Promise<void> {
+  if (!isAdminFirestoreConfigured()) {
+    throw new Error(
+      'Firebase Admin credentials (FIREBASE_SERVICE_ACCOUNT) are not configured on the server.'
+    );
+  }
+  await getAdminAuth().updateUser(uid, { emailVerified: true });
+}
+
+export async function findAuthUserByEmailAdmin(
+  email: string
+): Promise<{ uid: string; email: string; displayName: string; emailVerified: boolean } | null> {
+  if (!isAdminFirestoreConfigured()) {
+    return null;
+  }
+  try {
+    const record = await getAdminAuth().getUserByEmail(email.trim().toLowerCase());
+    return {
+      uid: record.uid,
+      email: (record.email || email).toLowerCase(),
+      displayName: record.displayName || '',
+      emailVerified: Boolean(record.emailVerified),
+    };
+  } catch (err) {
+    const code = (err as { code?: string })?.code || '';
+    if (code === 'auth/user-not-found') {
+      return null;
+    }
+    throw err;
+  }
+}
+
+export async function findOrCreateVerifiedUserAdmin(input: {
+  email: string;
+  displayName?: string;
+  username?: string;
+}): Promise<{ uid: string; email: string; displayName: string; isNewUser: boolean }> {
+  if (!isAdminFirestoreConfigured()) {
+    throw new Error(
+      'Firebase Admin credentials (FIREBASE_SERVICE_ACCOUNT) are not configured on the server.'
+    );
+  }
+  const cleanEmail = input.email.trim().toLowerCase();
+  const preferredName = (input.displayName || '').trim().slice(0, 100);
+  const auth = getAdminAuth();
+  const db = getAdminDb();
+
+  let uid: string;
+  let displayName = preferredName || cleanEmail.split('@')[0] || 'Twele User';
+  let isNewUser = false;
+
+  try {
+    const existing = await auth.getUserByEmail(cleanEmail);
+    uid = existing.uid;
+    displayName = existing.displayName || displayName;
+    if (!existing.emailVerified || (!existing.displayName && preferredName)) {
+      await auth.updateUser(uid, {
+        emailVerified: true,
+        ...(preferredName && !existing.displayName ? { displayName: preferredName } : {}),
+      });
+    }
+  } catch (err) {
+    const code = (err as { code?: string })?.code || '';
+    if (code !== 'auth/user-not-found') {
+      throw err;
+    }
+    const created = await auth.createUser({
+      email: cleanEmail,
+      displayName,
+      emailVerified: true,
+    });
+    uid = created.uid;
+    isNewUser = true;
+  }
+
+  // Ensure Firestore user profile exists with 0 balance for new accounts
+  const userRef = db.collection('users').doc(uid);
+  const userSnap = await userRef.get();
+  if (!userSnap.exists) {
+    const rawUsername = (input.username || displayName || cleanEmail.split('@')[0] || 'user')
+      .toLowerCase()
+      .replace(/[^a-z0-9._-]/g, '')
+      .slice(0, 24);
+    const safeUsername =
+      rawUsername.length >= 3
+        ? rawUsername
+        : `user${uid.toLowerCase().replace(/[^a-z0-9]/g, '').slice(0, 6)}`;
+    await userRef.set({
+      uid,
+      email: cleanEmail,
+      displayName: displayName.slice(0, 100),
+      username: safeUsername,
+      balanceCents: 0,
+      createdAt: FieldValue.serverTimestamp(),
+      updatedAt: FieldValue.serverTimestamp(),
+    });
+  }
+
+  return { uid, email: cleanEmail, displayName, isNewUser };
+}
+
+export async function createCustomAuthTokenAdmin(
+  uid: string,
+  claims: Record<string, unknown>
+): Promise<string> {
+  if (!isAdminFirestoreConfigured()) {
+    throw new Error(
+      'Firebase Admin credentials (FIREBASE_SERVICE_ACCOUNT) are not configured on the server.'
+    );
+  }
+  return getAdminAuth().createCustomToken(uid, claims);
+}
+
+export async function findStaffAdminRecordByEmail(
+  email: string
+): Promise<{ uid: string; email: string } | null> {
+  if (!isAdminFirestoreConfigured()) {
+    return null;
+  }
+  const cleanEmail = email.trim().toLowerCase();
+  const db = getAdminDb();
+  const snap = await db
+    .collection('admins')
+    .where('email', '==', cleanEmail)
+    .limit(1)
+    .get();
+  if (snap.empty) {
+    return null;
+  }
+  const docSnap = snap.docs[0];
+  const data = docSnap.data() || {};
+  return {
+    uid: String(data.uid || docSnap.id),
+    email: String(data.email || cleanEmail).toLowerCase(),
+  };
+}
+
+export async function savePlatformPricingAdmin(
+  ownerUid: string,
+  settings: {
+    exchangeRateNgn: number;
+    markupNgn: number;
+    bankName: 'Wema Bank' | 'Moniepoint';
+    smsProvider: '5sim' | 'sms-activate' | 'daisysms' | 'smspool';
+  }
+): Promise<void> {
+  if (!isAdminFirestoreConfigured()) {
+    throw new Error(
+      'Firebase Admin credentials (FIREBASE_SERVICE_ACCOUNT) are not configured on the server.'
+    );
+  }
+  const db = getAdminDb();
+  await db.collection('settings').doc('pricing').set(
+    {
+      exchangeRateNgn: settings.exchangeRateNgn,
+      markupNgn: settings.markupNgn,
+      bankName: settings.bankName,
+      smsProvider: settings.smsProvider,
+      updatedBy: ownerUid,
+      updatedAt: FieldValue.serverTimestamp(),
+    },
+    { merge: true }
+  );
+}
+
+export async function createStaffInviteAdmin(
+  ownerUid: string,
+  targetEmail: string
+): Promise<{
+  token: string;
+  email: string;
+  role: 'staff';
+  status: 'pending';
+  createdBy: string;
+  createdAt: string;
+  expiresAtMs: number;
+}> {
+  if (!isAdminFirestoreConfigured()) {
+    throw new Error(
+      'Firebase Admin credentials (FIREBASE_SERVICE_ACCOUNT) are not configured on the server.'
+    );
+  }
+  const cleanEmail = targetEmail.trim().toLowerCase().slice(0, 254);
+  const token = `inv_${crypto.randomBytes(18).toString('hex')}`;
+  const expiresAtMs = Date.now() + 7 * 24 * 60 * 60 * 1000;
+  const db = getAdminDb();
+  await db.collection('staffInvites').doc(token).set({
+    token,
+    email: cleanEmail,
+    role: 'staff',
+    status: 'pending',
+    createdBy: ownerUid,
+    createdAt: FieldValue.serverTimestamp(),
+    expiresAtMs,
+  });
+  return {
+    token,
+    email: cleanEmail,
+    role: 'staff',
+    status: 'pending',
+    createdBy: ownerUid,
+    createdAt: new Date().toISOString(),
+    expiresAtMs,
+  };
+}
+
+export async function revokeStaffInviteAdmin(token: string): Promise<void> {
+  if (!isAdminFirestoreConfigured()) {
+    throw new Error(
+      'Firebase Admin credentials (FIREBASE_SERVICE_ACCOUNT) are not configured on the server.'
+    );
+  }
+  const db = getAdminDb();
+  await db.collection('staffInvites').doc(token).update({
+    status: 'revoked',
+  });
+}
+
+export async function removeStaffAccountAdmin(targetUid: string): Promise<void> {
+  if (!isAdminFirestoreConfigured()) {
+    throw new Error(
+      'Firebase Admin credentials (FIREBASE_SERVICE_ACCOUNT) are not configured on the server.'
+    );
+  }
+  const db = getAdminDb();
+  await db.collection('admins').doc(targetUid).delete();
 }
 
 export interface PendingPaystackTxInput {

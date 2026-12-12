@@ -8,19 +8,44 @@ import {
   completeServiceOrder,
   createPendingCryptoTransaction,
   createPendingPaystackTransaction,
+  createStaffInviteAdmin,
   getPlatformPricingAdmin,
   getStoredMoniepointAccount,
   holdWalletForServiceOrder,
   isAdminFirestoreConfigured,
   markCryptoTransactionFailed,
   markPaystackTransactionFailed,
+  markUserEmailVerifiedAdmin,
   refundFailedServiceOrder,
+  removeStaffAccountAdmin,
+  revokeStaffInviteAdmin,
   saveMoniepointVirtualAccount,
+  savePlatformPricingAdmin,
   settleCryptoTransactionAtomically,
   settleMonnifyDepositAtomically,
   settlePaystackTransactionAtomically,
   verifyAdminIdToken,
+  type VerifiedAdminToken,
 } from './server/firebaseAdmin.ts';
+import {
+  getEmailOtpConfigStatus,
+  issueAndSendEmailOtp,
+  verifyEmailOtpCode,
+} from './server/emailOtp.ts';
+import {
+  OWNER_EMAIL,
+  beginOwnerTotpSetup,
+  confirmOwnerTotpSetup,
+  getOwnerTotpEnrolledByEmail,
+  getOwnerTotpStatus,
+  getThreeTierEmailConfig,
+  isOwnerEmail,
+  isValidEmailAddress,
+  issueTierEmailOtp,
+  resolveEmailTier,
+  verifyOwnerTotpOrBackup,
+  verifyTierEmailOtp,
+} from './server/threeTierAuth.ts';
 import {
   CRYPTO_MAX_DEPOSIT_USD,
   CRYPTO_MIN_DEPOSIT_USD,
@@ -123,12 +148,12 @@ const STORE_FILE = path.join(DATA_DIR, 'verify-relay-store.json');
 
 const verifiedTokenCache = new Map<
   string,
-  { uid: string; email: string; name: string; expiresAt: number }
+  VerifiedAdminToken & { expiresAt: number }
 >();
 
 async function verifyFirebaseBearerToken(
   req: express.Request
-): Promise<{ uid: string; email: string; name: string } | null> {
+): Promise<VerifiedAdminToken | null> {
   const header = String(req.headers.authorization || '').trim();
   if (!header.startsWith('Bearer ')) return null;
   const idToken = header.slice('Bearer '.length).trim();
@@ -137,7 +162,14 @@ async function verifyFirebaseBearerToken(
   const cacheKey = crypto.createHash('sha256').update(idToken).digest('hex');
   const cached = verifiedTokenCache.get(cacheKey);
   if (cached && cached.expiresAt > Date.now()) {
-    return { uid: cached.uid, email: cached.email, name: cached.name };
+    return {
+      uid: cached.uid,
+      email: cached.email,
+      name: cached.name,
+      emailVerified: cached.emailVerified,
+      role: cached.role,
+      totpVerified: cached.totpVerified,
+    };
   }
 
   const verified = await verifyAdminIdToken(idToken);
@@ -148,6 +180,39 @@ async function verifyFirebaseBearerToken(
     verifiedTokenCache.clear();
   }
   return verified;
+}
+
+async function verifyOwner(
+  req: express.Request,
+  res: express.Response,
+  next: express.NextFunction
+): Promise<void> {
+  const authUser = await verifyFirebaseBearerToken(req);
+  if (!authUser || !authUser.email) {
+    res.status(401).json({ error: 'Authentication required.' });
+    return;
+  }
+  if (!isOwnerEmail(authUser.email)) {
+    res.status(403).json({ error: 'Forbidden: Owner privileges required.' });
+    return;
+  }
+
+  if (isAdminFirestoreConfigured()) {
+    const totpStatus = await getOwnerTotpStatus(authUser.uid);
+    if (!totpStatus.totpEnabled || !authUser.totpVerified || authUser.role !== 'owner') {
+      res.status(403).json({
+        code: 'OWNER_TOTP_REQUIRED',
+        error: 'Owner Authenticator (TOTP) verification is required for this action.',
+      });
+      return;
+    }
+  } else if (!authUser.emailVerified) {
+    res.status(403).json({ error: 'Owner email verification required.' });
+    return;
+  }
+
+  res.locals.ownerUser = authUser;
+  next();
 }
 
 function resolvePublicAppBaseUrl(req: express.Request): string {
@@ -951,6 +1016,493 @@ async function startServer() {
       return;
     }
     res.json({ email: record.email });
+  });
+
+  // 4-Digit Email Verification OTP Routes (Firebase Bearer token required)
+  app.get('/api/auth/email-otp/status', (_req, res) => {
+    const cfg = getEmailOtpConfigStatus();
+    res.json({
+      configured: cfg.configured && isAdminFirestoreConfigured(),
+      provider: cfg.provider,
+      adminReady: isAdminFirestoreConfigured(),
+    });
+  });
+
+  app.post('/api/auth/email-otp/send', async (req, res) => {
+    const authUser = await verifyFirebaseBearerToken(req);
+    if (!authUser || !authUser.email) {
+      res.status(401).json({ error: 'Please sign in to verify your email.' });
+      return;
+    }
+
+    const cfg = getEmailOtpConfigStatus();
+    if (!cfg.configured || !isAdminFirestoreConfigured()) {
+      res.status(503).json({
+        code: 'EMAIL_OTP_NOT_CONFIGURED',
+        error:
+          '4-digit email code delivery is waiting for RESEND_API_KEY (or BREVO_API_KEY) in server environment variables.',
+      });
+      return;
+    }
+
+    try {
+      const result = await issueAndSendEmailOtp({
+        uid: authUser.uid,
+        email: authUser.email,
+        name: authUser.name || authUser.email.split('@')[0] || 'there',
+      });
+      console.log(`[EmailOTP] Sent 4-digit verification code to ${authUser.email} (${authUser.uid}).`);
+      res.json({
+        ok: true,
+        email: authUser.email,
+        cooldownSeconds: result.cooldownSeconds,
+        expiresInSeconds: result.expiresInSeconds,
+      });
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Unable to send verification code right now.';
+      const statusCode = /wait \d+s|too many/i.test(msg) ? 429 : 502;
+      res.status(statusCode).json({ error: msg });
+    }
+  });
+
+  app.post('/api/auth/email-otp/verify', async (req, res) => {
+    const authUser = await verifyFirebaseBearerToken(req);
+    if (!authUser || !authUser.email) {
+      res.status(401).json({ error: 'Please sign in to verify your email.' });
+      return;
+    }
+
+    if (!isAdminFirestoreConfigured()) {
+      res.status(503).json({ error: 'Server verification service is not configured yet.' });
+      return;
+    }
+
+    const code = typeof req.body?.code === 'string' ? req.body.code.trim() : '';
+    const check = verifyEmailOtpCode({
+      uid: authUser.uid,
+      email: authUser.email,
+      code,
+    });
+
+    if (!check.ok) {
+      res.status(400).json({ error: check.error });
+      return;
+    }
+
+    try {
+      await markUserEmailVerifiedAdmin(authUser.uid);
+      console.log(`[EmailOTP] Marked user ${authUser.uid} (${authUser.email}) as emailVerified.`);
+      res.json({ ok: true, verified: true });
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Unable to finalize email verification.';
+      console.error(`[EmailOTP] Failed marking ${authUser.uid} verified:`, msg);
+      res.status(500).json({ error: 'Unable to complete verification right now. Please try again.' });
+    }
+  });
+
+  // =========================================================================
+  // 3-Tier Production Authentication Routes (Owner TOTP / Staff OTP / User OTP)
+  // =========================================================================
+  app.get('/api/auth/tier-status', (_req, res) => {
+    const emailCfg = getThreeTierEmailConfig();
+    res.json({
+      emailConfigured: emailCfg.configured,
+      provider: emailCfg.provider,
+      adminReady: isAdminFirestoreConfigured(),
+    });
+  });
+
+  app.post('/api/auth/login-initiate', async (req, res) => {
+    const rawEmail = typeof req.body?.email === 'string' ? req.body.email.trim().toLowerCase() : '';
+    const displayName =
+      typeof req.body?.displayName === 'string' ? req.body.displayName.trim().slice(0, 100) : '';
+
+    if (!isValidEmailAddress(rawEmail)) {
+      res.status(400).json({ error: 'Please enter a valid email address.' });
+      return;
+    }
+
+    try {
+      const tier = await resolveEmailTier(rawEmail);
+
+      // TIER 1: OWNER — Mandatory TOTP (NEVER send email OTP for normal Owner login)
+      if (tier.role === 'owner') {
+        const ownerState = await getOwnerTotpEnrolledByEmail();
+        res.json({
+          ok: true,
+          method: 'totp',
+          role: 'owner',
+          email: OWNER_EMAIL,
+          totpEnrolled: ownerState.totpEnabled,
+          accountExists: ownerState.accountExists,
+        });
+        return;
+      }
+
+      // TIER 2 (Staff Admin: 5 digits, 5 min) & TIER 3 (Ordinary User: 6 digits, 10 min)
+      const otpResult = await issueTierEmailOtp({
+        email: rawEmail,
+        role: tier.role,
+        displayName,
+      });
+
+      if (!otpResult.ok) {
+        res.status(otpResult.statusCode).json({
+          error: otpResult.error,
+          ...(otpResult.code ? { code: otpResult.code } : {}),
+        });
+        return;
+      }
+
+      res.json({
+        ok: true,
+        method: 'email_otp',
+        role: tier.role,
+        email: rawEmail,
+        codeLength: otpResult.codeLength,
+        expiresInSeconds: otpResult.expiresInSeconds,
+        cooldownSeconds: otpResult.cooldownSeconds,
+      });
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Unable to start sign-in right now.';
+      console.error('[ThreeTierAuth] login-initiate failed:', msg);
+      res.status(500).json({ error: 'Unable to initiate login right now. Please try again.' });
+    }
+  });
+
+  app.post('/api/auth/resend-otp', async (req, res) => {
+    const rawEmail = typeof req.body?.email === 'string' ? req.body.email.trim().toLowerCase() : '';
+    const displayName =
+      typeof req.body?.displayName === 'string' ? req.body.displayName.trim().slice(0, 100) : '';
+
+    if (!isValidEmailAddress(rawEmail)) {
+      res.status(400).json({ error: 'Please enter a valid email address.' });
+      return;
+    }
+
+    if (isOwnerEmail(rawEmail)) {
+      res.status(403).json({
+        error: 'Owner accounts use Google/Microsoft Authenticator (TOTP), not email OTP.',
+      });
+      return;
+    }
+
+    try {
+      const tier = await resolveEmailTier(rawEmail);
+      const role: 'staff' | 'user' = tier.role === 'staff' ? 'staff' : 'user';
+      const result = await issueTierEmailOtp({
+        email: rawEmail,
+        role,
+        displayName,
+      });
+
+      if (!result.ok) {
+        res.status(result.statusCode).json({
+          error: result.error,
+          ...(result.code ? { code: result.code } : {}),
+        });
+        return;
+      }
+
+      res.json({
+        ok: true,
+        method: 'email_otp',
+        role,
+        email: rawEmail,
+        codeLength: result.codeLength,
+        expiresInSeconds: result.expiresInSeconds,
+        cooldownSeconds: result.cooldownSeconds,
+      });
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Unable to resend code right now.';
+      console.error('[ThreeTierAuth] resend-otp failed:', msg);
+      res.status(500).json({ error: 'Unable to resend verification code right now.' });
+    }
+  });
+
+  app.post('/api/auth/verify-email-otp', async (req, res) => {
+    const rawEmail = typeof req.body?.email === 'string' ? req.body.email.trim().toLowerCase() : '';
+    const code = typeof req.body?.code === 'string' ? req.body.code.trim() : '';
+    const displayName =
+      typeof req.body?.displayName === 'string' ? req.body.displayName.trim().slice(0, 100) : '';
+    const username =
+      typeof req.body?.username === 'string' ? req.body.username.trim().slice(0, 30) : '';
+
+    if (!isValidEmailAddress(rawEmail)) {
+      res.status(400).json({ error: 'Please provide a valid email address.' });
+      return;
+    }
+
+    if (isOwnerEmail(rawEmail)) {
+      res.status(403).json({
+        error: 'Owner accounts must authenticate with Google/Microsoft Authenticator (TOTP).',
+      });
+      return;
+    }
+
+    try {
+      const result = await verifyTierEmailOtp({
+        email: rawEmail,
+        code,
+        displayName,
+        username,
+      });
+
+      if (!result.ok) {
+        res.status(result.statusCode).json({ error: result.error });
+        return;
+      }
+
+      res.json({
+        ok: true,
+        role: result.role,
+        uid: result.uid,
+        email: result.email,
+        customToken: result.customToken,
+      });
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Unable to verify email code.';
+      console.error('[ThreeTierAuth] verify-email-otp failed:', msg);
+      res.status(500).json({ error: 'Unable to verify code right now. Please try again.' });
+    }
+  });
+
+  app.get('/api/auth/owner/totp-status', async (req, res) => {
+    const authUser = await verifyFirebaseBearerToken(req);
+    if (!authUser || !isOwnerEmail(authUser.email)) {
+      res.status(403).json({ error: 'Forbidden: Owner authentication required.' });
+      return;
+    }
+
+    try {
+      const status = await getOwnerTotpStatus(authUser.uid);
+      res.json({
+        ok: true,
+        totpEnabled: status.totpEnabled,
+        remainingBackupCodes: status.remainingBackupCodes,
+        lockedUntilMs: status.lockedUntilMs,
+        sessionTotpVerified: authUser.totpVerified,
+        adminReady: isAdminFirestoreConfigured(),
+      });
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Unable to read TOTP status.';
+      console.error('[ThreeTierAuth] owner/totp-status failed:', msg);
+      res.status(500).json({ error: 'Unable to check Owner Authenticator status.' });
+    }
+  });
+
+  app.post('/api/auth/owner/setup-totp', async (req, res) => {
+    const authUser = await verifyFirebaseBearerToken(req);
+    if (!authUser || !isOwnerEmail(authUser.email)) {
+      res.status(403).json({ error: 'Forbidden: Owner authentication required.' });
+      return;
+    }
+
+    if (!isAdminFirestoreConfigured()) {
+      res.status(503).json({
+        error: 'Server security store (FIREBASE_SERVICE_ACCOUNT) is not configured yet.',
+      });
+      return;
+    }
+
+    try {
+      const existingStatus = await getOwnerTotpStatus(authUser.uid);
+      // If TOTP is already enrolled, only an already TOTP-verified Owner session may rotate it
+      if (existingStatus.totpEnabled && !authUser.totpVerified) {
+        res.status(403).json({
+          error:
+            'Authenticator is already active on this Owner account. Verify with your current Authenticator or a backup code first.',
+        });
+        return;
+      }
+
+      const code = typeof req.body?.code === 'string' ? req.body.code.trim() : '';
+      const action = typeof req.body?.action === 'string' ? req.body.action.trim() : '';
+
+      if (action === 'confirm' || code.length > 0) {
+        const confirmed = await confirmOwnerTotpSetup({
+          ownerUid: authUser.uid,
+          ownerEmail: authUser.email,
+          code,
+        });
+        res.json({
+          ok: true,
+          totpEnabled: true,
+          backupCodes: confirmed.backupCodes,
+          customToken: confirmed.customToken,
+        });
+        return;
+      }
+
+      const setup = await beginOwnerTotpSetup(authUser.uid, authUser.email);
+      res.json({
+        ok: true,
+        qrCodeDataUrl: setup.qrCodeDataUrl,
+        manualSecret: setup.manualSecret,
+        issuer: setup.issuer,
+        accountName: setup.accountName,
+      });
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Unable to configure Authenticator.';
+      const status = /invalid|enter the 6-digit|not found|pending/i.test(msg) ? 400 : 500;
+      res.status(status).json({ error: msg });
+    }
+  });
+
+  app.post('/api/auth/verify-totp', async (req, res) => {
+    const authUser = await verifyFirebaseBearerToken(req);
+    if (!authUser || !isOwnerEmail(authUser.email)) {
+      res.status(401).json({
+        error: 'Owner password authentication is required before verifying TOTP.',
+      });
+      return;
+    }
+
+    const code = typeof req.body?.code === 'string' ? req.body.code.trim() : '';
+    const isBackupCode = req.body?.isBackupCode === true;
+
+    try {
+      const result = await verifyOwnerTotpOrBackup({
+        ownerUid: authUser.uid,
+        ownerEmail: authUser.email,
+        code,
+        isBackupCode,
+      });
+
+      if (!result.ok) {
+        res.status(result.statusCode).json({ error: result.error });
+        return;
+      }
+
+      res.json({
+        ok: true,
+        role: 'owner',
+        customToken: result.customToken,
+        usedBackupCode: result.usedBackupCode,
+        remainingBackupCodes: result.remainingBackupCodes,
+      });
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Unable to verify Authenticator code.';
+      console.error('[ThreeTierAuth] verify-totp failed:', msg);
+      res.status(500).json({ error: 'Unable to verify Authenticator code right now.' });
+    }
+  });
+
+  // =========================================================================
+  // Owner-Only Protected Admin Endpoints (strict verifyOwner middleware)
+  // =========================================================================
+  const handleOwnerPricingUpdate = async (req: express.Request, res: express.Response) => {
+    const ownerUser = res.locals.ownerUser as VerifiedAdminToken;
+    const exchangeRateNgn = Math.round(Number(req.body?.exchangeRateNgn));
+    const markupNgn = Math.round(Number(req.body?.markupNgn));
+    const bankName = req.body?.bankName;
+    const smsProvider = req.body?.smsProvider;
+
+    if (!Number.isFinite(exchangeRateNgn) || exchangeRateNgn < 100 || exchangeRateNgn > 10000) {
+      res.status(400).json({ error: 'exchangeRateNgn must be between 100 and 10000.' });
+      return;
+    }
+    if (!Number.isFinite(markupNgn) || markupNgn < 0 || markupNgn > 50000) {
+      res.status(400).json({ error: 'markupNgn must be between 0 and 50000.' });
+      return;
+    }
+    if (bankName !== 'Wema Bank' && bankName !== 'Moniepoint') {
+      res.status(400).json({ error: 'Invalid bankName.' });
+      return;
+    }
+    if (
+      smsProvider !== '5sim' &&
+      smsProvider !== 'sms-activate' &&
+      smsProvider !== 'daisysms' &&
+      smsProvider !== 'smspool'
+    ) {
+      res.status(400).json({ error: 'Invalid smsProvider.' });
+      return;
+    }
+
+    try {
+      await savePlatformPricingAdmin(ownerUser.uid, {
+        exchangeRateNgn,
+        markupNgn,
+        bankName,
+        smsProvider,
+      });
+      res.json({
+        ok: true,
+        settings: {
+          exchangeRateNgn,
+          markupNgn,
+          bankName,
+          smsProvider,
+          updatedBy: ownerUser.uid,
+          updatedAt: new Date().toISOString(),
+        },
+      });
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Unable to save pricing settings.';
+      res.status(500).json({ error: msg });
+    }
+  };
+
+  app.post('/api/admin/pricing', verifyOwner, handleOwnerPricingUpdate);
+  app.put('/api/admin/pricing', verifyOwner, handleOwnerPricingUpdate);
+
+  app.post('/api/admin/staff/invite', verifyOwner, async (req, res) => {
+    const ownerUser = res.locals.ownerUser as VerifiedAdminToken;
+    const targetEmail =
+      typeof req.body?.email === 'string' ? req.body.email.trim().toLowerCase() : '';
+
+    if (!isValidEmailAddress(targetEmail)) {
+      res.status(400).json({ error: 'Please provide a valid staff email address.' });
+      return;
+    }
+    if (isOwnerEmail(targetEmail)) {
+      res.status(400).json({ error: 'That email already belongs to the platform Owner.' });
+      return;
+    }
+
+    try {
+      const invite = await createStaffInviteAdmin(ownerUser.uid, targetEmail);
+      res.status(201).json({ ok: true, invite });
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Unable to create staff invite.';
+      res.status(500).json({ error: msg });
+    }
+  });
+
+  app.post('/api/admin/staff/revoke', verifyOwner, async (req, res) => {
+    const token = typeof req.body?.token === 'string' ? req.body.token.trim() : '';
+    if (!/^[a-zA-Z0-9_-]{16,128}$/.test(token)) {
+      res.status(400).json({ error: 'Invalid invite token.' });
+      return;
+    }
+    try {
+      await revokeStaffInviteAdmin(token);
+      res.json({ ok: true, token });
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Unable to revoke invite.';
+      res.status(500).json({ error: msg });
+    }
+  });
+
+  app.delete('/api/admin/staff/:uid', verifyOwner, async (req, res) => {
+    const ownerUser = res.locals.ownerUser as VerifiedAdminToken;
+    const targetUid = String(req.params.uid || '').trim();
+    if (!/^[a-zA-Z0-9_-]{1,128}$/.test(targetUid)) {
+      res.status(400).json({ error: 'Invalid staff UID.' });
+      return;
+    }
+    if (targetUid === ownerUser.uid) {
+      res.status(400).json({ error: 'Owner account cannot be removed.' });
+      return;
+    }
+    try {
+      await removeStaffAccountAdmin(targetUid);
+      res.json({ ok: true, uid: targetUid });
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Unable to remove staff account.';
+      res.status(500).json({ error: msg });
+    }
   });
 
   // Profile picture upload & serving
@@ -2277,9 +2829,25 @@ async function startServer() {
   if (process.env.NODE_ENV !== 'production') {
     const { createServer: createViteServer } = await import('vite');
     const vite = await createViteServer({
+      plugins: [
+        {
+          name: 'silence-disabled-hmr-ws',
+          transform(code, id) {
+            if (id.includes('@vite/client') || id.endsWith('dist/client/client.mjs')) {
+              return code
+                .replace(
+                  'transport.connect(createHMRHandler(handleMessage));',
+                  '/* HMR WebSocket disabled */'
+                )
+                .replace('wsTransport.send(data);', '/* HMR send disabled */');
+            }
+          },
+        },
+      ],
       server: {
         middlewareMode: true,
-        hmr: { server: httpServer },
+        hmr: false,
+        ws: false,
         watch: null,
       },
       appType: 'spa',

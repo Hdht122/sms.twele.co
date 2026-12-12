@@ -7,6 +7,7 @@ import {
   ChevronRight,
   Coins,
   Copy,
+  KeyRound,
   Link2,
   Mail,
   MessageSquareReply,
@@ -24,6 +25,7 @@ import {
   Wallet,
   X,
 } from 'lucide-react';
+import { auth } from '../firebase';
 import { formatNaira } from '../lib/catalog';
 import {
   BOOTSTRAP_ADMIN_EMAIL,
@@ -62,6 +64,7 @@ interface AdminDashboardViewProps {
   currentAdminEmail: string;
   platformSettings: PlatformSettings;
   onSavePlatformSettings: (next: PlatformSettings) => Promise<void>;
+  onOpenOwnerTotpSetup?: () => void;
   onBackHome: () => void;
   onCopyToast: (msg: string) => void;
 }
@@ -86,6 +89,7 @@ export function AdminDashboardView({
   currentAdminEmail,
   platformSettings,
   onSavePlatformSettings,
+  onOpenOwnerTotpSetup,
   onBackHome,
   onCopyToast,
 }: AdminDashboardViewProps) {
@@ -138,9 +142,9 @@ export function AdminDashboardView({
   const [isSavingPricing, setIsSavingPricing] = useState(false);
   const [pricingSavedAt, setPricingSavedAt] = useState<string | null>(null);
 
-  // Guard: Staff can never enter the Pricing tab
+  // Guard: Staff can strictly access Tickets & Orders only (never Pricing or User/Role management)
   useEffect(() => {
-    if (!isOwner && activeTab === 'pricing') {
+    if (!isOwner && (activeTab === 'pricing' || activeTab === 'users')) {
       setActiveTab('tickets');
     }
   }, [isOwner, activeTab]);
@@ -328,7 +332,7 @@ export function AdminDashboardView({
   };
 
   const jumpToUser = (targetUser: UserProfile | undefined) => {
-    if (!targetUser) return;
+    if (!isOwner || !targetUser) return;
     setUserSort('newest');
     setUserSearch(targetUser.email);
     setExpandedUserUid(targetUser.uid);
@@ -379,7 +383,38 @@ export function AdminDashboardView({
     }
     setIsCreatingInvite(true);
     try {
-      const invite = await createStaffInvite(currentAdminUid, cleanEmail);
+      const idToken = await auth.currentUser?.getIdToken();
+      let invite: StaffInvite;
+      if (idToken) {
+        const res = await fetch('/api/admin/staff/invite', {
+          method: 'POST',
+          headers: {
+            Authorization: `Bearer ${idToken}`,
+            'Content-Type': 'application/json',
+          },
+          body: JSON.stringify({ email: cleanEmail }),
+        });
+        if (res.status === 503) {
+          invite = await createStaffInvite(currentAdminUid, cleanEmail);
+        } else {
+          const data = (await res.json().catch(() => ({}))) as {
+            ok?: boolean;
+            invite?: StaffInvite;
+            error?: string;
+          };
+          if (!res.ok || !data.ok || !data.invite) {
+            throw new Error(data.error || 'Could not create staff invite.');
+          }
+          invite = {
+            ...data.invite,
+            acceptedByUid: null,
+            acceptedAt: null,
+          };
+        }
+      } else {
+        invite = await createStaffInvite(currentAdminUid, cleanEmail);
+      }
+
       setStaffInvites((prev) => [invite, ...prev]);
       setLatestInvite(invite);
       setInviteEmail('');
@@ -402,7 +437,25 @@ export function AdminDashboardView({
     if (!isOwner) return;
     setBusyUid(invite.token);
     try {
-      await revokeStaffInvite(invite.token);
+      const idToken = await auth.currentUser?.getIdToken();
+      if (idToken) {
+        const res = await fetch('/api/admin/staff/revoke', {
+          method: 'POST',
+          headers: {
+            Authorization: `Bearer ${idToken}`,
+            'Content-Type': 'application/json',
+          },
+          body: JSON.stringify({ token: invite.token }),
+        });
+        if (res.status === 503) {
+          await revokeStaffInvite(invite.token);
+        } else if (!res.ok) {
+          const data = (await res.json().catch(() => ({}))) as { error?: string };
+          throw new Error(data.error || 'Could not revoke invite.');
+        }
+      } else {
+        await revokeStaffInvite(invite.token);
+      }
       setStaffInvites((prev) =>
         prev.map((i) => (i.token === invite.token ? { ...i, status: 'revoked' } : i))
       );
@@ -425,7 +478,21 @@ export function AdminDashboardView({
     }
     setBusyUid(record.uid);
     try {
-      await ownerRemoveStaffAccount(record.uid);
+      const idToken = await auth.currentUser?.getIdToken();
+      if (idToken) {
+        const res = await fetch(`/api/admin/staff/${encodeURIComponent(record.uid)}`, {
+          method: 'DELETE',
+          headers: { Authorization: `Bearer ${idToken}` },
+        });
+        if (res.status === 503) {
+          await ownerRemoveStaffAccount(record.uid);
+        } else if (!res.ok) {
+          const data = (await res.json().catch(() => ({}))) as { error?: string };
+          throw new Error(data.error || 'Could not remove staff member.');
+        }
+      } else {
+        await ownerRemoveStaffAccount(record.uid);
+      }
       setStaffRecords((prev) => prev.filter((a) => a.uid !== record.uid));
       onCopyToast(`Removed ${record.email} from Staff`);
     } catch (err) {
@@ -503,7 +570,6 @@ export function AdminDashboardView({
       ]
     : [
         { id: 'tickets', label: 'Tickets', icon: Ticket, badge: openTicketsCount },
-        { id: 'users', label: 'Users', icon: Users },
         { id: 'orders', label: 'Orders', icon: ShoppingBag },
       ];
 
@@ -513,7 +579,7 @@ export function AdminDashboardView({
   return (
     <div className="max-w-xl mx-auto px-4 pt-4 pb-24 space-y-4">
       {/* Header Bar */}
-      <div className="flex items-center justify-between gap-3">
+      <div className="flex items-center justify-between gap-2">
         <div className="flex items-center gap-2.5 min-w-0">
           <button
             type="button"
@@ -531,54 +597,67 @@ export function AdminDashboardView({
               </h1>
             </div>
             <p className="text-[11px] text-slate-500 truncate">
-              {isOwner ? 'Owner' : 'Staff Support'} · {currentAdminEmail}
+              {isOwner ? 'Owner · TOTP Verified' : 'Staff Support'} · {currentAdminEmail}
             </p>
           </div>
         </div>
 
-        <button
-          type="button"
-          onClick={() => void loadData()}
-          disabled={isLoading}
-          className="min-h-[40px] px-3 py-2 rounded-xl bg-white border border-purple-100 shadow-xs text-xs font-bold text-[#7C3AED] hover:bg-purple-50 disabled:opacity-60 inline-flex items-center gap-1.5 shrink-0 cursor-pointer"
-        >
-          <RefreshCw className={`w-3.5 h-3.5 ${isLoading ? 'animate-spin' : ''}`} />
-          <span>Refresh</span>
-        </button>
+        <div className="flex items-center gap-1.5 shrink-0">
+          {isOwner && onOpenOwnerTotpSetup && (
+            <button
+              type="button"
+              onClick={onOpenOwnerTotpSetup}
+              title="Reset Authenticator & Backup Codes"
+              className="min-h-[40px] px-2.5 py-2 rounded-xl bg-purple-50 border border-purple-200 text-xs font-bold text-[#7C3AED] hover:bg-purple-100 inline-flex items-center gap-1 cursor-pointer"
+            >
+              <KeyRound className="w-3.5 h-3.5" />
+              <span>2FA</span>
+            </button>
+          )}
+
+          <button
+            type="button"
+            onClick={() => void loadData()}
+            disabled={isLoading}
+            className="min-h-[40px] px-3 py-2 rounded-xl bg-white border border-purple-100 shadow-xs text-xs font-bold text-[#7C3AED] hover:bg-purple-50 disabled:opacity-60 inline-flex items-center gap-1.5 shrink-0 cursor-pointer"
+          >
+            <RefreshCw className={`w-3.5 h-3.5 ${isLoading ? 'animate-spin' : ''}`} />
+            <span>Refresh</span>
+          </button>
+        </div>
       </div>
 
-      {/* Clickable KPI Stat Cards: Owner sees full live stats; Staff sees operational counts only */}
-      <section
-        className={`grid ${isOwner ? 'grid-cols-2' : 'grid-cols-3'} gap-3`}
-        aria-label="Platform metrics"
-      >
-        <button
-          type="button"
-          onClick={() => {
-            setUserSearch('');
-            setUserSort('newest');
-            setActiveTab('users');
-          }}
-          className={`text-left bg-white border rounded-2xl p-3.5 shadow-xs space-y-1 transition-all cursor-pointer active:scale-[0.98] ${
-            activeTab === 'users' && userSort === 'newest'
-              ? 'border-[#7C3AED] ring-2 ring-purple-100'
-              : 'border-purple-100 hover:border-purple-300'
-          }`}
-        >
-          <div className="flex items-center justify-between text-slate-500">
-            <span className="text-[11px] font-semibold">Total Users</span>
-            <Users className="w-4 h-4 text-[#7C3AED]" />
-          </div>
-          <div className="text-xl font-extrabold text-slate-900 font-mono tabular-nums">
-            {totalUsersCount.toLocaleString()}
-          </div>
-          <div className="text-[10px] text-slate-400 flex items-center justify-between">
-            <span>
-              {staffRecords.length} staff member{staffRecords.length === 1 ? '' : 's'}
-            </span>
-            <ChevronRight className="w-3 h-3 text-slate-300" />
-          </div>
-        </button>
+      {/* Clickable KPI Stat Cards: Owner sees full live stats; Staff sees Tickets & Orders only */}
+      <section className="grid grid-cols-2 gap-3" aria-label="Platform metrics">
+        {isOwner && (
+          <button
+            type="button"
+            onClick={() => {
+              setUserSearch('');
+              setUserSort('newest');
+              setActiveTab('users');
+            }}
+            className={`text-left bg-white border rounded-2xl p-3.5 shadow-xs space-y-1 transition-all cursor-pointer active:scale-[0.98] ${
+              activeTab === 'users' && userSort === 'newest'
+                ? 'border-[#7C3AED] ring-2 ring-purple-100'
+                : 'border-purple-100 hover:border-purple-300'
+            }`}
+          >
+            <div className="flex items-center justify-between text-slate-500">
+              <span className="text-[11px] font-semibold">Total Users</span>
+              <Users className="w-4 h-4 text-[#7C3AED]" />
+            </div>
+            <div className="text-xl font-extrabold text-slate-900 font-mono tabular-nums">
+              {totalUsersCount.toLocaleString()}
+            </div>
+            <div className="text-[10px] text-slate-400 flex items-center justify-between">
+              <span>
+                {staffRecords.length} staff member{staffRecords.length === 1 ? '' : 's'}
+              </span>
+              <ChevronRight className="w-3 h-3 text-slate-300" />
+            </div>
+          </button>
+        )}
 
         {isOwner && (
           <button

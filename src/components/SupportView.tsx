@@ -79,6 +79,24 @@ export function SupportView({
   const [formError, setFormError] = useState<string | null>(null);
   const [lastSubmittedId, setLastSubmittedId] = useState<string | null>(null);
 
+  const formatTicketError = (err: unknown, fallback: string): string => {
+    const raw = err instanceof Error ? err.message : '';
+    if (!raw) return fallback;
+    try {
+      const parsed = JSON.parse(raw) as { error?: string };
+      if (parsed.error && /permission/i.test(parsed.error)) {
+        return 'Permission denied by Firestore rules. Please publish the latest firestore.rules in Firebase Console → Firestore Database → Rules.';
+      }
+      if (parsed.error) return parsed.error;
+    } catch {
+      // Not JSON
+    }
+    if (/permission/i.test(raw)) {
+      return 'Permission denied by Firestore rules. Please publish the latest firestore.rules in Firebase Console → Firestore Database → Rules.';
+    }
+    return raw;
+  };
+
   const handleComplaintSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setFormError(null);
@@ -112,7 +130,7 @@ export function SupportView({
       setOrderReference('');
       setComplaintMessage('');
     } catch (err) {
-      setFormError(err instanceof Error ? err.message : 'Unable to submit ticket right now.');
+      setFormError(formatTicketError(err, 'Unable to submit ticket right now.'));
     } finally {
       setIsSubmitting(false);
     }
@@ -157,9 +175,7 @@ export function SupportView({
       setTargetCountries('');
       setWholesaleMessage('');
     } catch (err) {
-      setFormError(
-        err instanceof Error ? err.message : 'Unable to submit wholesale request right now.'
-      );
+      setFormError(formatTicketError(err, 'Unable to submit wholesale request right now.'));
     } finally {
       setIsSubmitting(false);
     }
@@ -371,7 +387,7 @@ export function SupportView({
             </div>
 
             {formError && (
-              <div className="p-3 text-xs text-red-700 bg-red-50 border border-red-200 rounded-xl">
+              <div className="p-3 text-xs text-red-700 bg-red-50 border border-red-200 rounded-xl break-words">
                 {formError}
               </div>
             )}
@@ -523,7 +539,7 @@ export function SupportView({
             </div>
 
             {formError && (
-              <div className="p-3 text-xs text-red-700 bg-red-50 border border-red-200 rounded-xl">
+              <div className="p-3 text-xs text-red-700 bg-red-50 border border-red-200 rounded-xl break-words">
                 {formError}
               </div>
             )}
