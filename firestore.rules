@@ -20,7 +20,7 @@ service cloud.firestore {
     function isOwnerAdmin() {
       return isSignedIn()
         && request.auth.token.email_verified == true
-        && request.auth.token.email == 'mccabenicholas9@gmail.com';
+        && request.auth.token.email == 'mickelectrical22@gmail.com';
     }
 
     function isStaffAdmin() {

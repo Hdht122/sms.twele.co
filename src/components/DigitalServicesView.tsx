@@ -5,13 +5,13 @@ import {
   CheckCircle2,
   ChevronDown,
   ChevronUp,
+  Clock,
   Copy,
   CreditCard,
   Eye,
   EyeOff,
   Gamepad2,
   Gift,
-  Globe,
   Plane,
   Plus,
   Receipt,
@@ -23,6 +23,7 @@ import {
   Wifi,
   Zap,
 } from 'lucide-react';
+import { auth } from '../firebase';
 import { formatNaira } from '../lib/catalog';
 import {
   BETTING_AMOUNT_PRESETS,
@@ -36,7 +37,6 @@ import {
 import {
   ESIM_BEGINNER_TIPS,
   TRAVEL_ESIM_DESTINATIONS,
-  buildTravelEsimActivation,
   computeTravelEsimCostKobo,
   filterTravelEsimDestinations,
 } from '../lib/travelEsim';
@@ -54,10 +54,16 @@ interface DigitalServicesViewProps {
   userProfile: UserProfile;
   exchangeRateNgn: number;
   markupNgn: number;
-  onDeductWallet: (costCents: number) => Promise<void>;
+  onDeductWallet?: (costCents: number) => Promise<void>;
   onOpenFund: () => void;
   onBackHome: () => void;
   onCopyToast: (msg: string) => void;
+}
+
+interface DigitalServicesStatusResponse {
+  vtpass?: { configured: boolean; env: 'live' | 'sandbox' };
+  reloadly?: { configured: boolean; env: 'live' | 'sandbox' };
+  adminReady?: boolean;
 }
 
 interface DigitalPurchaseReceipt {
@@ -222,43 +228,32 @@ const GIFT_VALUES = [10, 25, 50, 100];
 const CARD_USD_PRESETS = [5, 10, 25, 50, 100];
 const AIRTIME_PRESETS = [200, 500, 1000, 2000, 5000];
 
-function randomDigits(len: number): string {
-  let out = '';
-  for (let i = 0; i < len; i += 1) {
-    out += String(Math.floor(Math.random() * 10));
-  }
-  return out;
-}
-
-function randomCodeBlock(len: number): string {
-  const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
-  let out = '';
-  for (let i = 0; i < len; i += 1) {
-    out += chars[Math.floor(Math.random() * chars.length)];
-  }
-  return out;
-}
-
-function formatMeterToken(): string {
-  return [randomDigits(4), randomDigits(4), randomDigits(4), randomDigits(4), randomDigits(4)].join('-');
-}
-
-function generateVirtualCardNumber(isMastercard: boolean): string {
-  const bin = isMastercard ? '5399' : '4532';
-  return `${bin} ${randomDigits(4)} ${randomDigits(4)} ${randomDigits(4)}`;
-}
-
 export function DigitalServicesView({
   initialService,
   userProfile,
   exchangeRateNgn,
   markupNgn,
-  onDeductWallet,
   onOpenFund,
   onBackHome,
   onCopyToast,
 }: DigitalServicesViewProps) {
   const [activeService, setActiveService] = useState<DigitalServiceKind>(initialService);
+  const [servicesStatus, setServicesStatus] = useState<DigitalServicesStatusResponse | null>(null);
+
+  useEffect(() => {
+    let active = true;
+    fetch('/api/services/status')
+      .then((r) => (r.ok ? r.json() : null))
+      .then((data: DigitalServicesStatusResponse | null) => {
+        if (active && data) setServicesStatus(data);
+      })
+      .catch(() => {
+        // Non-fatal
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
 
   useEffect(() => {
     setActiveService(initialService);
@@ -386,6 +381,19 @@ export function DigitalServicesView({
     );
   }
 
+  const isComingSoonService =
+    activeService === 'virtual-card' || activeService === 'travel-esim';
+
+  const isCurrentProviderConfigured = (() => {
+    if (isComingSoonService) return false;
+    if (!servicesStatus) return true; // Avoid premature lock while loading
+    if (servicesStatus.adminReady === false) return false;
+    if (activeService === 'airtime-bills') {
+      return Boolean(servicesStatus.vtpass?.configured);
+    }
+    return Boolean(servicesStatus.reloadly?.configured);
+  })();
+
   const hasEnoughBalance = userProfile.balanceCents >= currentCostKobo && currentCostKobo > 0;
 
   const handleCopyText = (id: string, value: string, label: string) => {
@@ -398,6 +406,11 @@ export function DigitalServicesView({
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setError(null);
+
+    if (isComingSoonService) {
+      setError('This service is coming soon and cannot be purchased yet.');
+      return;
+    }
 
     if (activeService === 'airtime-bills') {
       if (billMode === 'airtime' || billMode === 'data') {
@@ -430,23 +443,9 @@ export function DigitalServicesView({
           return;
         }
       }
-    } else if (activeService === 'virtual-card') {
-      if (!cardHolderName.trim()) {
-        setError('Enter the cardholder name.');
-        return;
-      }
-      if (cardUsdAmount < 5 || cardUsdAmount > 500) {
-        setError('Card funding amount must be between $5 and $500.');
-        return;
-      }
     } else if (activeService === 'game-topup') {
       if (gamePlayerId.trim().length < 3) {
         setError(`Enter your ${selectedGame.idLabel}.`);
-        return;
-      }
-    } else if (activeService === 'travel-esim') {
-      if (!selectedEsimDest || !selectedEsimPlan) {
-        setError('Tap a country to choose your Travel eSIM plan.');
         return;
       }
     }
@@ -456,144 +455,91 @@ export function DigitalServicesView({
       return;
     }
 
+    const currentUser = auth.currentUser;
+    if (!currentUser) {
+      setError('Please sign in again to complete your purchase.');
+      return;
+    }
+
     setIsSubmitting(true);
     try {
-      await onDeductWallet(currentCostKobo);
-
-      const nowIso = new Date().toISOString();
-      const id = `dig_${Date.now().toString(36)}_${randomCodeBlock(4)}`;
-      let newReceipt: DigitalPurchaseReceipt;
+      const idToken = await currentUser.getIdToken();
+      let endpoint = '';
+      let payload: Record<string, unknown> = {};
 
       if (activeService === 'airtime-bills') {
-        if (billMode === 'airtime') {
-          newReceipt = {
-            id,
-            kind: 'airtime-bills',
-            title: `${telco} Airtime · ${formatNaira(currentCostKobo)}`,
-            subtitle: 'Instant mobile recharge delivered',
-            targetLabel: phoneInput.trim(),
-            costCents: currentCostKobo,
-            createdAt: nowIso,
-            secretLabel: 'Recharge Reference',
-            secretValue: `AIR-${randomCodeBlock(8)}`,
-          };
-        } else if (billMode === 'data') {
-          newReceipt = {
-            id,
-            kind: 'airtime-bills',
-            title: `${telco} Data · ${selectedBundle.label}`,
-            subtitle: 'Mobile data bundle activated',
-            targetLabel: phoneInput.trim(),
-            costCents: currentCostKobo,
-            createdAt: nowIso,
-            secretLabel: 'Bundle Reference',
-            secretValue: `DAT-${randomCodeBlock(8)}`,
-          };
-        } else if (billMode === 'betting') {
-          newReceipt = {
-            id,
-            kind: 'airtime-bills',
-            title: `${selectedBettingProvider.name} · ${formatNaira(currentCostKobo)}`,
-            subtitle: 'Betting wallet funded instantly',
-            targetLabel: `User ID: ${bettingCustomerId.trim()}`,
-            costCents: currentCostKobo,
-            createdAt: nowIso,
-            secretLabel: 'Betting Reference',
-            secretValue: `BET-${randomCodeBlock(8)}`,
-          };
-        } else {
-          const isPower = selectedBillProvider.category === 'Electricity';
-          newReceipt = {
-            id,
-            kind: 'airtime-bills',
-            title: `${selectedBillProvider.name} · ${formatNaira(currentCostKobo)}`,
-            subtitle: isPower ? 'Electricity token generated' : 'Cable TV subscription renewed',
-            targetLabel: billAccountNumber.trim(),
-            costCents: currentCostKobo,
-            createdAt: nowIso,
-            secretLabel: isPower ? 'Meter Token' : 'Renewal Receipt',
-            secretValue: isPower ? formatMeterToken() : `TV-${randomCodeBlock(10)}`,
-          };
-        }
-      } else if (activeService === 'virtual-card') {
-        const isMc = selectedCardProduct.id === 'mc-usd' || selectedCardProduct.id === 'meta-ads';
-        const cardNumber = generateVirtualCardNumber(isMc);
-        const expMonth = String(Math.floor(1 + Math.random() * 12)).padStart(2, '0');
-        const expYear = String((new Date().getFullYear() + 3) % 100);
-        const cvv = randomDigits(3);
-
-        newReceipt = {
-          id,
-          kind: 'virtual-card',
-          title: `${selectedCardProduct.name} ($${cardUsdAmount})`,
-          subtitle: selectedCardProduct.badge,
-          targetLabel: cardHolderName.trim(),
-          costCents: currentCostKobo,
-          createdAt: nowIso,
-          cardDetails: {
-            brand: selectedCardProduct.name,
-            holder: cardHolderName.trim().toUpperCase(),
-            number: cardNumber,
-            expiry: `${expMonth}/${expYear}`,
-            cvv,
-            usdValue: cardUsdAmount,
-          },
+        endpoint = '/api/services/vtu/purchase';
+        payload = {
+          mode: billMode,
+          telco,
+          bundleId: selectedBundleId,
+          phone: phoneInput.trim(),
+          billProviderId,
+          billAccountNumber: billAccountNumber.trim(),
+          bettingProviderId,
+          bettingCustomerId: bettingCustomerId.trim(),
+          amountNgn:
+            billMode === 'airtime'
+              ? airtimeNgn
+              : billMode === 'data'
+                ? selectedBundle.priceNgn
+                : billMode === 'betting'
+                  ? bettingAmountNgn
+                  : billAmountNgn,
         };
-        setRevealedCards((prev) => ({ ...prev, [id]: true }));
       } else if (activeService === 'game-topup') {
-        newReceipt = {
-          id,
+        endpoint = '/api/services/reloadly/order';
+        payload = {
           kind: 'game-topup',
-          title: `${selectedGame.name} · ${selectedGamePackage.label}`,
-          subtitle: 'Instant game credit delivered',
-          targetLabel: `${selectedGame.idLabel}: ${gamePlayerId.trim()}`,
-          costCents: currentCostKobo,
-          createdAt: nowIso,
-          secretLabel: 'Order PIN / Ref',
-          secretValue: `GAME-${randomCodeBlock(4)}-${randomCodeBlock(6)}`,
-        };
-      } else if (activeService === 'gift-card') {
-        const code = `${selectedGiftBrand.prefix}-${randomCodeBlock(4)}-${randomCodeBlock(4)}-${randomCodeBlock(4)}`;
-        newReceipt = {
-          id,
-          kind: 'gift-card',
-          title: `${selectedGiftBrand.name} ${selectedGiftRegion.symbol}${giftAmountValue} Gift Card`,
-          subtitle: `${selectedGiftRegion.label} · Instant Redeem Code`,
-          targetLabel: `${selectedGiftBrand.name} Digital Voucher`,
-          costCents: currentCostKobo,
-          createdAt: nowIso,
-          secretLabel: 'Gift Card Code',
-          secretValue: code,
+          gameId: selectedGameId,
+          packageIndex: gamePkgIdx,
+          playerId: gamePlayerId.trim(),
         };
       } else {
-        if (!selectedEsimDest || !selectedEsimPlan) return;
-        const esim = buildTravelEsimActivation(
-          selectedEsimDest.id,
-          randomCodeBlock(8),
-          randomDigits(11)
-        );
-        newReceipt = {
-          id,
-          kind: 'travel-esim',
-          title: `${selectedEsimDest.name} eSIM · ${selectedEsimPlan.label}`,
-          subtitle: `${selectedEsimDest.network} · ${esimDeviceType}`,
-          targetLabel: `${selectedEsimDest.coverage} · ICCID ${esim.iccid}`,
-          costCents: currentCostKobo,
-          createdAt: nowIso,
-          secretLabel: 'LPA Activation Code',
-          secretValue: esim.lpaString,
-          esimDetails: {
-            destination: selectedEsimDest.name,
-            planLabel: selectedEsimPlan.label,
-            network: selectedEsimDest.network,
-            deviceType: esimDeviceType,
-            iccid: esim.iccid,
-            smdpAddress: esim.smdpAddress,
-            activationCode: esim.activationCode,
-            lpaString: esim.lpaString,
-          },
+        endpoint = '/api/services/reloadly/order';
+        payload = {
+          kind: 'gift-card',
+          brandId: giftBrandId,
+          region: giftRegion,
+          amountValue: giftAmountValue,
         };
       }
+
+      const res = await fetch(endpoint, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${idToken}`,
+        },
+        body: JSON.stringify(payload),
+      });
+
+      const data = (await res.json().catch(() => ({}))) as {
+        error?: string;
+        orderId?: string;
+        title?: string;
+        subtitle?: string;
+        targetLabel?: string;
+        costKobo?: number;
+        fulfillmentLabel?: string;
+        fulfillmentCode?: string;
+      };
+
+      if (!res.ok) {
+        throw new Error(data.error || 'Unable to complete purchase right now.');
+      }
+
+      const newReceipt: DigitalPurchaseReceipt = {
+        id: data.orderId || `ord_${Date.now().toString(36)}`,
+        kind: activeService,
+        title: data.title || activeMeta.title,
+        subtitle: data.subtitle || 'Instant live fulfillment confirmed',
+        targetLabel: data.targetLabel || '',
+        costCents: typeof data.costKobo === 'number' ? data.costKobo : currentCostKobo,
+        createdAt: new Date().toISOString(),
+        secretLabel: data.fulfillmentLabel || 'Reference Code',
+        secretValue: data.fulfillmentCode || data.orderId || '',
+      };
 
       setLatestReceipt(newReceipt);
       setReceipts((prev) => [newReceipt, ...prev]);
@@ -674,11 +620,35 @@ export function DigitalServicesView({
         >
           <ActiveIcon className="w-6 h-6" />
         </div>
-        <div className="min-w-0">
-          <h1 className="text-lg font-bold text-slate-900 font-display">{activeMeta.title}</h1>
+        <div className="min-w-0 flex-1">
+          <div className="flex items-center gap-2 flex-wrap">
+            <h1 className="text-lg font-bold text-slate-900 font-display">{activeMeta.title}</h1>
+            {isComingSoonService && (
+              <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10px] font-bold uppercase tracking-wider bg-amber-100 text-amber-800 border border-amber-200">
+                <Clock className="w-3 h-3" />
+                Coming Soon
+              </span>
+            )}
+          </div>
           <p className="text-xs text-slate-500 mt-0.5">{activeMeta.subtitle}</p>
         </div>
       </div>
+
+      {isComingSoonService && (
+        <section className="bg-amber-50 border border-amber-200 rounded-3xl p-4 flex items-start gap-3">
+          <div className="w-9 h-9 rounded-xl bg-amber-100 text-amber-700 flex items-center justify-center shrink-0">
+            <Clock className="w-4 h-4" />
+          </div>
+          <div className="space-y-1">
+            <div className="text-sm font-bold text-amber-950">
+              {activeMeta.title} is launching soon
+            </div>
+            <p className="text-xs text-amber-800 leading-relaxed">
+              You can preview available plans and pricing below. Checkout is paused while we finalize our live issuing partner — your wallet will not be charged.
+            </p>
+          </div>
+        </section>
+      )}
 
       {/* Latest Purchase Success Banner */}
       {latestReceipt && latestReceipt.kind === activeService && (
@@ -1522,7 +1492,24 @@ export function DigitalServicesView({
           </>
         )}
 
-        {(activeService !== 'travel-esim' || Boolean(selectedEsimDest)) && (
+        {isComingSoonService ? (
+          <div className="bg-slate-50 border border-slate-200 rounded-2xl p-4 text-center space-y-2.5">
+            <div className="inline-flex items-center gap-1.5 text-xs font-bold text-amber-800 bg-amber-100/80 border border-amber-200 px-3 py-1 rounded-full">
+              <Clock className="w-3.5 h-3.5" />
+              <span>Coming Soon · Checkout Paused</span>
+            </div>
+            <p className="text-xs text-slate-600 leading-relaxed">
+              {activeMeta.title} will unlock automatically as soon as our live partner integration goes live.
+            </p>
+            <button
+              type="button"
+              onClick={onBackHome}
+              className="w-full min-h-[46px] py-2.5 px-4 bg-slate-900 hover:bg-slate-800 text-white text-xs font-bold rounded-xl transition-colors cursor-pointer"
+            >
+              Back to Live Services
+            </button>
+          </div>
+        ) : (
           <>
             {/* Total Summary & Balance Check */}
             <div className="bg-slate-50 border border-slate-200 rounded-2xl p-3.5 flex items-center justify-between gap-3">
@@ -1544,6 +1531,14 @@ export function DigitalServicesView({
               )}
             </div>
 
+            {!isCurrentProviderConfigured && (
+              <div className="px-3.5 py-2.5 bg-amber-50 border border-amber-200 rounded-xl text-xs font-medium text-amber-800">
+                {activeService === 'airtime-bills'
+                  ? 'Live VTpass checkout is waiting for server API keys. Your wallet will not be charged until live keys are activated.'
+                  : 'Live Reloadly checkout is waiting for server API keys. Your wallet will not be charged until live keys are activated.'}
+              </div>
+            )}
+
             {error && (
               <div className="px-3.5 py-2.5 bg-red-50 border border-red-200 rounded-xl text-xs font-medium text-red-700">
                 {error}
@@ -1552,14 +1547,16 @@ export function DigitalServicesView({
 
             <button
               type="submit"
-              disabled={isSubmitting}
-              className="w-full min-h-[48px] py-3 px-4 bg-[#E11D74] hover:bg-pink-700 disabled:opacity-60 text-white text-sm font-bold rounded-2xl shadow-sm transition-colors flex items-center justify-center gap-2 cursor-pointer"
+              disabled={isSubmitting || !isCurrentProviderConfigured}
+              className="w-full min-h-[48px] py-3 px-4 bg-[#E11D74] hover:bg-pink-700 disabled:opacity-50 disabled:cursor-not-allowed text-white text-sm font-bold rounded-2xl shadow-sm transition-colors flex items-center justify-center gap-2 cursor-pointer"
             >
               <ShieldCheck className="w-4 h-4" />
               <span>
                 {isSubmitting
-                  ? 'Processing...'
-                  : `Pay ${formatNaira(currentCostKobo)}`}
+                  ? 'Processing live order...'
+                  : !isCurrentProviderConfigured
+                    ? 'Awaiting Live API Keys'
+                    : `Pay ${formatNaira(currentCostKobo)}`}
               </span>
             </button>
           </>

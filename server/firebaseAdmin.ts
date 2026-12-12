@@ -661,3 +661,161 @@ export async function settleCryptoTransactionAtomically(
     };
   });
 }
+
+export async function getPlatformPricingAdmin(): Promise<{
+  exchangeRateNgn: number;
+  markupNgn: number;
+}> {
+  if (!isAdminFirestoreConfigured()) {
+    return { exchangeRateNgn: 1650, markupNgn: 350 };
+  }
+  try {
+    const db = getAdminDb();
+    const snap = await db.collection('settings').doc('pricing').get();
+    const data = snap.data();
+    const exchangeRateNgn =
+      typeof data?.exchangeRateNgn === 'number' && data.exchangeRateNgn >= 100
+        ? data.exchangeRateNgn
+        : 1650;
+    const markupNgn =
+      typeof data?.markupNgn === 'number' && data.markupNgn >= 0 ? data.markupNgn : 350;
+    return { exchangeRateNgn, markupNgn };
+  } catch {
+    return { exchangeRateNgn: 1650, markupNgn: 350 };
+  }
+}
+
+export interface ServiceOrderHoldInput {
+  orderId: string;
+  userId: string;
+  provider: 'vtpass' | 'reloadly';
+  serviceKind: 'airtime-bills' | 'game-topup' | 'gift-card';
+  title: string;
+  targetLabel: string;
+  costKobo: number;
+}
+
+export async function holdWalletForServiceOrder(
+  input: ServiceOrderHoldInput
+): Promise<{ previousBalanceKobo: number; newBalanceKobo: number }> {
+  if (!isAdminFirestoreConfigured()) {
+    throw new Error(
+      'Firebase Admin credentials (FIREBASE_SERVICE_ACCOUNT) are not configured on the server.'
+    );
+  }
+  const db = getAdminDb();
+  const userRef = db.collection('users').doc(input.userId);
+  const orderRef = db.collection('serviceOrders').doc(input.orderId);
+  const costKobo = Math.round(input.costKobo);
+
+  if (!Number.isFinite(costKobo) || costKobo <= 0) {
+    throw new Error('Invalid order cost.');
+  }
+
+  return db.runTransaction(async (tx) => {
+    const [userSnap, existingOrderSnap] = await Promise.all([
+      tx.get(userRef),
+      tx.get(orderRef),
+    ]);
+
+    if (existingOrderSnap.exists) {
+      throw new Error('Duplicate service order reference.');
+    }
+
+    if (!userSnap.exists) {
+      throw new Error('User wallet profile not found.');
+    }
+
+    const previousBalanceKobo = Number(userSnap.data()?.balanceCents ?? 0);
+    if (previousBalanceKobo < costKobo) {
+      throw new Error('Insufficient wallet balance. Please tap Add Money to top up.');
+    }
+
+    const newBalanceKobo = previousBalanceKobo - costKobo;
+
+    tx.update(userRef, {
+      balanceCents: FieldValue.increment(-costKobo),
+      updatedAt: FieldValue.serverTimestamp(),
+    });
+
+    tx.set(orderRef, {
+      orderId: input.orderId,
+      userId: input.userId,
+      provider: input.provider,
+      serviceKind: input.serviceKind,
+      title: input.title.slice(0, 140),
+      targetLabel: input.targetLabel.slice(0, 160),
+      costKobo,
+      status: 'processing',
+      createdAt: FieldValue.serverTimestamp(),
+      updatedAt: FieldValue.serverTimestamp(),
+    });
+
+    return { previousBalanceKobo, newBalanceKobo };
+  });
+}
+
+export async function completeServiceOrder(input: {
+  orderId: string;
+  providerRef: string;
+  fulfillmentLabel: string;
+  fulfillmentCode: string;
+}): Promise<void> {
+  if (!isAdminFirestoreConfigured()) return;
+  const db = getAdminDb();
+  await db
+    .collection('serviceOrders')
+    .doc(input.orderId)
+    .update({
+      status: 'completed',
+      providerRef: input.providerRef.slice(0, 128),
+      fulfillmentLabel: input.fulfillmentLabel.slice(0, 80),
+      fulfillmentCode: input.fulfillmentCode.slice(0, 240),
+      completedAt: FieldValue.serverTimestamp(),
+      updatedAt: FieldValue.serverTimestamp(),
+    });
+}
+
+export async function refundFailedServiceOrder(input: {
+  orderId: string;
+  userId: string;
+  reason: string;
+}): Promise<{ refunded: boolean }> {
+  if (!isAdminFirestoreConfigured()) {
+    return { refunded: false };
+  }
+  const db = getAdminDb();
+  const orderRef = db.collection('serviceOrders').doc(input.orderId);
+  const userRef = db.collection('users').doc(input.userId);
+
+  return db.runTransaction(async (tx) => {
+    const orderSnap = await tx.get(orderRef);
+    if (!orderSnap.exists) {
+      return { refunded: false };
+    }
+    const orderData = orderSnap.data() || {};
+    if (String(orderData.status || '') !== 'processing') {
+      return { refunded: false };
+    }
+
+    const costKobo = Math.round(Number(orderData.costKobo ?? 0));
+    if (!Number.isFinite(costKobo) || costKobo <= 0) {
+      return { refunded: false };
+    }
+
+    tx.update(orderRef, {
+      status: 'refunded',
+      failureReason: input.reason.slice(0, 240),
+      refundedAt: FieldValue.serverTimestamp(),
+      updatedAt: FieldValue.serverTimestamp(),
+    });
+
+    tx.update(userRef, {
+      balanceCents: FieldValue.increment(costKobo),
+      updatedAt: FieldValue.serverTimestamp(),
+    });
+
+    return { refunded: true };
+  });
+}
+

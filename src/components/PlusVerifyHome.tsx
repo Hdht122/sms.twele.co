@@ -169,8 +169,11 @@ export function PlusVerifyHome({
           <button
             type="button"
             onClick={() => onOpenDigitalService('virtual-card')}
-            className="flex flex-col items-center text-center gap-2 p-2.5 rounded-2xl hover:bg-slate-50 active:bg-slate-100 transition-colors cursor-pointer"
+            className="relative flex flex-col items-center text-center gap-2 p-2.5 rounded-2xl hover:bg-slate-50 active:bg-slate-100 transition-colors cursor-pointer"
           >
+            <span className="absolute top-1.5 right-1.5 px-1.5 py-0.5 rounded-md text-[9px] font-bold uppercase tracking-wide bg-amber-100 text-amber-800">
+              Soon
+            </span>
             <div className="w-12 h-12 rounded-2xl bg-[#EFF6FF] text-[#2563EB] flex items-center justify-center">
               <CreditCard className="w-5 h-5" />
             </div>
@@ -208,8 +211,11 @@ export function PlusVerifyHome({
           <button
             type="button"
             onClick={() => onOpenDigitalService('travel-esim')}
-            className="flex flex-col items-center text-center gap-2 p-2.5 rounded-2xl hover:bg-slate-50 active:bg-slate-100 transition-colors cursor-pointer"
+            className="relative flex flex-col items-center text-center gap-2 p-2.5 rounded-2xl hover:bg-slate-50 active:bg-slate-100 transition-colors cursor-pointer"
           >
+            <span className="absolute top-1.5 right-1.5 px-1.5 py-0.5 rounded-md text-[9px] font-bold uppercase tracking-wide bg-amber-100 text-amber-800">
+              Soon
+            </span>
             <div className="w-12 h-12 rounded-2xl bg-[#ECFEFF] text-[#0891B2] flex items-center justify-center">
               <Plane className="w-5 h-5" />
             </div>

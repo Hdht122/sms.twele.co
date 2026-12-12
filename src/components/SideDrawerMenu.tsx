@@ -62,7 +62,8 @@ export function SideDrawerMenu({
     label: string,
     Icon: typeof LayoutGrid,
     onClick: () => void,
-    badge?: number
+    badge?: number,
+    tag?: string
   ) => (
     <button
       key={label}
@@ -80,6 +81,11 @@ export function SideDrawerMenu({
       {badge !== undefined && badge > 0 && (
         <span className="px-2 py-0.5 text-[10px] font-mono font-bold bg-[#E11D74] text-white rounded-full">
           {badge}
+        </span>
+      )}
+      {tag && (
+        <span className="px-1.5 py-0.5 text-[9px] font-bold uppercase tracking-wide bg-amber-100 text-amber-800 rounded-md">
+          {tag}
         </span>
       )}
     </button>
@@ -116,10 +122,10 @@ export function SideDrawerMenu({
             {navItem('Rent 30-Day Number', CalendarClock, onOpenRent30Day)}
             {navItem('Active Inbox', Smartphone, onOpenActiveInbox, activeNumbersCount)}
             {navItem('Airtime, Data & Bills', Receipt, () => onOpenDigitalService('airtime-bills'))}
-            {navItem('Virtual & Brand Card', CreditCard, () => onOpenDigitalService('virtual-card'))}
+            {navItem('Virtual & Brand Card', CreditCard, () => onOpenDigitalService('virtual-card'), undefined, 'Soon')}
             {navItem('Game Top Up', Gamepad2, () => onOpenDigitalService('game-topup'))}
             {navItem('Gift Card', Gift, () => onOpenDigitalService('gift-card'))}
-            {navItem('Travel eSIM', Plane, () => onOpenDigitalService('travel-esim'))}
+            {navItem('Travel eSIM', Plane, () => onOpenDigitalService('travel-esim'), undefined, 'Soon')}
             {navItem('Number History', FileText, onGoHistory)}
             {navItem('Tutorial', PlaySquare, onGoTutorial)}
             {navItem('Support', Headphones, onGoSupport)}

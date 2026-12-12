@@ -5,12 +5,16 @@ import path from 'path';
 import crypto from 'crypto';
 import dotenv from 'dotenv';
 import {
+  completeServiceOrder,
   createPendingCryptoTransaction,
   createPendingPaystackTransaction,
+  getPlatformPricingAdmin,
   getStoredMoniepointAccount,
+  holdWalletForServiceOrder,
   isAdminFirestoreConfigured,
   markCryptoTransactionFailed,
   markPaystackTransactionFailed,
+  refundFailedServiceOrder,
   saveMoniepointVirtualAccount,
   settleCryptoTransactionAtomically,
   settleMonnifyDepositAtomically,
@@ -59,6 +63,17 @@ import {
   orderLiveNumber,
   type LiveSmsProvider,
 } from './server/smsProvider.ts';
+import {
+  buildVtpassRequestId,
+  executeVtpassPurchase,
+  getVtpassConfigStatus,
+  normalizeNigerianPhone,
+  type VtpassBillMode,
+} from './server/vtpass.ts';
+import {
+  executeReloadlyOrder,
+  getReloadlyConfigStatus,
+} from './server/reloadly.ts';
 
 dotenv.config();
 
@@ -1526,6 +1541,526 @@ async function startServer() {
       res.json({ ok: true });
     } catch {
       res.json({ ok: false });
+    }
+  });
+
+  // Live Digital Services Routes: #1 VTpass (Airtime, Data, Bills, Betting) + #3/#4 Reloadly (Game Top Up & Gift Cards)
+  // Server-authoritative pricing + atomic wallet debit + automatic refund if provider rejects the order.
+  const VTPASS_NETWORKS = new Set(['MTN', 'Airtel', 'Glo', '9mobile']);
+  const VTPASS_DATA_BUNDLES: Record<string, { label: string; priceNgn: number }> = {
+    '500mb': { label: '500MB · 30 Days', priceNgn: 220 },
+    '1gb': { label: '1GB · 30 Days', priceNgn: 380 },
+    '2gb': { label: '2GB · 30 Days', priceNgn: 740 },
+    '5gb': { label: '5GB · 30 Days', priceNgn: 1750 },
+    '10gb': { label: '10GB · 30 Days', priceNgn: 3400 },
+    '20gb': { label: '20GB · 30 Days', priceNgn: 6500 },
+  };
+  const VTPASS_BILLERS: Record<string, string> = {
+    dstv: 'DSTV',
+    gotv: 'GOtv',
+    startimes: 'Startimes',
+    ekedc: 'EKEDC Prepaid',
+    ikedc: 'IKEDC Prepaid',
+    aedc: 'AEDC Prepaid',
+  };
+  const VTPASS_BETTING_NAMES: Record<string, string> = {
+    bet9ja: 'Bet9ja',
+    sportybet: 'SportyBet',
+    '1xbet': '1xBet',
+    betking: 'BetKing',
+    msport: 'MSport',
+    betway: 'Betway',
+    nairabet: 'NairaBet',
+    merrybet: 'MerryBet',
+    bangbet: 'BangBet',
+    paripesa: 'PariPesa',
+  };
+
+  const RELOADLY_GAME_CATALOG: Record<
+    string,
+    { name: string; idLabel: string; packages: Array<{ label: string; usd: number }> }
+  > = {
+    pubg: {
+      name: 'PUBG Mobile',
+      idLabel: 'Character ID (UID)',
+      packages: [
+        { label: '60 UC', usd: 0.99 },
+        { label: '325 UC', usd: 4.99 },
+        { label: '660 UC', usd: 9.99 },
+        { label: '1,800 UC', usd: 24.99 },
+      ],
+    },
+    freefire: {
+      name: 'Free Fire',
+      idLabel: 'Player ID',
+      packages: [
+        { label: '100 Diamonds', usd: 1.1 },
+        { label: '310 Diamonds', usd: 3.1 },
+        { label: '520 Diamonds', usd: 5.2 },
+        { label: '1,060 Diamonds', usd: 10.2 },
+      ],
+    },
+    codm: {
+      name: 'Call of Duty Mobile',
+      idLabel: 'OpenID / Player UID',
+      packages: [
+        { label: '80 CP', usd: 1.0 },
+        { label: '420 CP', usd: 5.0 },
+        { label: '880 CP', usd: 10.0 },
+        { label: '2,400 CP', usd: 25.0 },
+      ],
+    },
+    mlbb: {
+      name: 'Mobile Legends',
+      idLabel: 'User ID (Zone ID)',
+      packages: [
+        { label: '86 Diamonds', usd: 1.5 },
+        { label: '257 Diamonds', usd: 4.5 },
+        { label: '706 Diamonds', usd: 11.5 },
+        { label: '2,195 Diamonds', usd: 33.0 },
+      ],
+    },
+    roblox: {
+      name: 'Roblox',
+      idLabel: 'Roblox Username',
+      packages: [
+        { label: '400 Robux', usd: 4.99 },
+        { label: '800 Robux', usd: 9.99 },
+        { label: '1,700 Robux', usd: 19.99 },
+        { label: '4,500 Robux', usd: 49.99 },
+      ],
+    },
+    valorant: {
+      name: 'Valorant',
+      idLabel: 'Riot ID (Name#Tag)',
+      packages: [
+        { label: '475 VP', usd: 4.99 },
+        { label: '1,000 VP', usd: 9.99 },
+        { label: '2,050 VP', usd: 19.99 },
+        { label: '5,350 VP', usd: 49.99 },
+      ],
+    },
+  };
+
+  const RELOADLY_GIFT_BRANDS: Record<string, string> = {
+    amazon: 'Amazon',
+    apple: 'Apple / iTunes',
+    steam: 'Steam Wallet',
+    'google-play': 'Google Play',
+    playstation: 'PlayStation Store',
+    xbox: 'Xbox Live',
+    netflix: 'Netflix',
+    sephora: 'Sephora',
+    razer: 'Razer Gold',
+    uber: 'Uber / Eats',
+  };
+  const RELOADLY_GIFT_REGIONS: Record<string, { label: string; symbol: string }> = {
+    US: { label: 'United States (USD)', symbol: '$' },
+    UK: { label: 'United Kingdom (GBP)', symbol: '£' },
+    GLOBAL: { label: 'Global (USD)', symbol: '$' },
+  };
+  const RELOADLY_GIFT_VALUES = new Set([10, 25, 50, 100]);
+
+  app.get('/api/services/status', (_req, res) => {
+    res.json({
+      vtpass: getVtpassConfigStatus(),
+      reloadly: getReloadlyConfigStatus(),
+      adminReady: isAdminFirestoreConfigured(),
+    });
+  });
+
+  app.post('/api/services/vtu/purchase', async (req, res) => {
+    const authUser = await verifyFirebaseBearerToken(req);
+    if (!authUser) {
+      res.status(401).json({ error: 'Please sign in to make a purchase.' });
+      return;
+    }
+
+    const vtpassStatus = getVtpassConfigStatus();
+    if (!vtpassStatus.configured) {
+      res.status(503).json({
+        error:
+          'Airtime, Data, Bills & Betting API is not connected yet. Add VTPASS_API_KEY and VTPASS_SECRET_KEY in Render Environment to go live.',
+      });
+      return;
+    }
+
+    if (!isAdminFirestoreConfigured()) {
+      res.status(503).json({
+        error: 'Server wallet database credentials are not configured yet.',
+      });
+      return;
+    }
+
+    const rawMode = String(req.body?.mode || '').trim().toLowerCase();
+    if (
+      rawMode !== 'airtime' &&
+      rawMode !== 'data' &&
+      rawMode !== 'bills' &&
+      rawMode !== 'betting'
+    ) {
+      res.status(400).json({ error: 'Invalid service mode selected.' });
+      return;
+    }
+    const mode = rawMode as VtpassBillMode;
+
+    let amountNgn = 0;
+    let title = '';
+    let targetLabel = '';
+    const telco = typeof req.body?.telco === 'string' ? req.body.telco.trim() : 'MTN';
+    const bundleId = typeof req.body?.bundleId === 'string' ? req.body.bundleId.trim().toLowerCase() : '';
+    const rawPhone = typeof req.body?.phone === 'string' ? req.body.phone.trim() : '';
+    const normalizedPhone = rawPhone ? normalizeNigerianPhone(rawPhone) : '08011111111';
+    const billProviderId =
+      typeof req.body?.billProviderId === 'string'
+        ? req.body.billProviderId.trim().toLowerCase()
+        : '';
+    const billAccountNumber =
+      typeof req.body?.billAccountNumber === 'string'
+        ? req.body.billAccountNumber.trim().slice(0, 40)
+        : '';
+    const bettingProviderId =
+      typeof req.body?.bettingProviderId === 'string'
+        ? req.body.bettingProviderId.trim().toLowerCase()
+        : '';
+    const bettingCustomerId =
+      typeof req.body?.bettingCustomerId === 'string'
+        ? req.body.bettingCustomerId.trim().slice(0, 40)
+        : '';
+
+    if (mode === 'airtime') {
+      if (!VTPASS_NETWORKS.has(telco)) {
+        res.status(400).json({ error: 'Select a supported Nigerian mobile network.' });
+        return;
+      }
+      if (rawPhone.replace(/\D/g, '').length < 10) {
+        res.status(400).json({ error: 'Enter a valid Nigerian phone number (e.g. 08031234567).' });
+        return;
+      }
+      amountNgn = Math.round(Number(req.body?.amountNgn));
+      if (!Number.isFinite(amountNgn) || amountNgn < 50 || amountNgn > 50000) {
+        res.status(400).json({ error: 'Airtime amount must be between ₦50 and ₦50,000.' });
+        return;
+      }
+      title = `${telco} Airtime · ₦${amountNgn.toLocaleString('en-NG')}`;
+      targetLabel = normalizedPhone;
+    } else if (mode === 'data') {
+      if (!VTPASS_NETWORKS.has(telco)) {
+        res.status(400).json({ error: 'Select a supported Nigerian mobile network.' });
+        return;
+      }
+      if (rawPhone.replace(/\D/g, '').length < 10) {
+        res.status(400).json({ error: 'Enter a valid Nigerian phone number (e.g. 08031234567).' });
+        return;
+      }
+      const bundle = VTPASS_DATA_BUNDLES[bundleId];
+      if (!bundle) {
+        res.status(400).json({ error: 'Select a valid data bundle plan.' });
+        return;
+      }
+      amountNgn = bundle.priceNgn;
+      title = `${telco} Data · ${bundle.label}`;
+      targetLabel = normalizedPhone;
+    } else if (mode === 'betting') {
+      const providerName = VTPASS_BETTING_NAMES[bettingProviderId];
+      if (!providerName) {
+        res.status(400).json({ error: 'Select a supported betting platform.' });
+        return;
+      }
+      if (bettingCustomerId.length < 3 || !/^[a-zA-Z0-9._@-]{3,40}$/.test(bettingCustomerId)) {
+        res.status(400).json({ error: 'Enter a valid betting account ID.' });
+        return;
+      }
+      amountNgn = Math.round(Number(req.body?.amountNgn));
+      if (!Number.isFinite(amountNgn) || amountNgn < 100 || amountNgn > 500000) {
+        res.status(400).json({ error: 'Betting top-up amount must be between ₦100 and ₦500,000.' });
+        return;
+      }
+      title = `${providerName} · ₦${amountNgn.toLocaleString('en-NG')}`;
+      targetLabel = `User ID: ${bettingCustomerId}`;
+    } else {
+      const billerName = VTPASS_BILLERS[billProviderId];
+      if (!billerName) {
+        res.status(400).json({ error: 'Select a supported Cable TV or Electricity biller.' });
+        return;
+      }
+      if (billAccountNumber.length < 8 || !/^[a-zA-Z0-9-]{8,40}$/.test(billAccountNumber)) {
+        res.status(400).json({ error: `Enter a valid ${billerName} meter or smartcard number.` });
+        return;
+      }
+      amountNgn = Math.round(Number(req.body?.amountNgn));
+      if (!Number.isFinite(amountNgn) || amountNgn < 500 || amountNgn > 200000) {
+        res.status(400).json({ error: 'Bill amount must be between ₦500 and ₦200,000.' });
+        return;
+      }
+      title = `${billerName} · ₦${amountNgn.toLocaleString('en-NG')}`;
+      targetLabel = billAccountNumber;
+    }
+
+    const costKobo = amountNgn * 100;
+    const requestId = buildVtpassRequestId();
+
+    let holdResult: { previousBalanceKobo: number; newBalanceKobo: number };
+    try {
+      holdResult = await holdWalletForServiceOrder({
+        orderId: requestId,
+        userId: authUser.uid,
+        provider: 'vtpass',
+        serviceKind: 'airtime-bills',
+        title,
+        targetLabel,
+        costKobo,
+      });
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Unable to debit wallet.';
+      res.status(400).json({ error: msg });
+      return;
+    }
+
+    try {
+      const result = await executeVtpassPurchase({
+        mode,
+        requestId,
+        telco,
+        bundleId,
+        phone: normalizedPhone,
+        billProviderId,
+        billAccountNumber,
+        bettingProviderId,
+        bettingCustomerId,
+        amountNgn,
+      });
+
+      try {
+        await completeServiceOrder({
+          orderId: requestId,
+          providerRef: result.providerRef,
+          fulfillmentLabel: result.fulfillmentLabel,
+          fulfillmentCode: result.fulfillmentCode,
+        });
+      } catch (completeErr) {
+        console.error(`[VTpass] Order ${requestId} delivered but Firestore update failed:`, completeErr);
+      }
+
+      console.log(
+        `[VTpass] Delivered ${mode} order ${requestId} (₦${amountNgn}) for user ${authUser.uid}.`
+      );
+      res.status(201).json({
+        orderId: requestId,
+        provider: 'vtpass',
+        providerRef: result.providerRef,
+        status: result.status,
+        title,
+        subtitle: result.subtitle,
+        targetLabel,
+        costKobo,
+        fulfillmentLabel: result.fulfillmentLabel,
+        fulfillmentCode: result.fulfillmentCode,
+        newBalanceKobo: holdResult.newBalanceKobo,
+      });
+    } catch (err) {
+      const reason = err instanceof Error ? err.message : 'VTpass fulfillment failed.';
+      console.error(`[VTpass] Order ${requestId} failed for user ${authUser.uid}:`, reason);
+      let refunded = false;
+      try {
+        const refRes = await refundFailedServiceOrder({
+          orderId: requestId,
+          userId: authUser.uid,
+          reason,
+        });
+        refunded = refRes.refunded;
+      } catch (refundErr) {
+        console.error(`[VTpass] CRITICAL: Auto-refund failed for ${requestId}:`, refundErr);
+      }
+      res.status(502).json({
+        error: refunded
+          ? `${reason} Your wallet has been automatically refunded.`
+          : reason,
+        refunded,
+      });
+    }
+  });
+
+  app.post('/api/services/reloadly/order', async (req, res) => {
+    const authUser = await verifyFirebaseBearerToken(req);
+    if (!authUser) {
+      res.status(401).json({ error: 'Please sign in to make a purchase.' });
+      return;
+    }
+
+    const reloadlyStatus = getReloadlyConfigStatus();
+    if (!reloadlyStatus.configured) {
+      res.status(503).json({
+        error:
+          'Game Top Up & Gift Card API is not connected yet. Add RELOADLY_CLIENT_ID and RELOADLY_CLIENT_SECRET in Render Environment to go live.',
+      });
+      return;
+    }
+
+    if (!isAdminFirestoreConfigured()) {
+      res.status(503).json({
+        error: 'Server wallet database credentials are not configured yet.',
+      });
+      return;
+    }
+
+    const kind = req.body?.kind === 'game-topup' || req.body?.kind === 'gift-card'
+      ? (req.body.kind as 'game-topup' | 'gift-card')
+      : null;
+    if (!kind) {
+      res.status(400).json({ error: 'Invalid digital order type.' });
+      return;
+    }
+
+    const pricing = await getPlatformPricingAdmin();
+    let brandId = '';
+    let brandName = '';
+    let region: string | undefined;
+    let unitPriceUsd = 0;
+    let costKobo = 0;
+    let title = '';
+    let targetLabel = '';
+    let playerId: string | undefined;
+
+    if (kind === 'game-topup') {
+      const gameId = typeof req.body?.gameId === 'string' ? req.body.gameId.trim().toLowerCase() : '';
+      const game = RELOADLY_GAME_CATALOG[gameId];
+      if (!game) {
+        res.status(400).json({ error: 'Select a supported game title.' });
+        return;
+      }
+      const pkgIdx = Number(req.body?.packageIndex);
+      if (!Number.isInteger(pkgIdx) || pkgIdx < 0 || pkgIdx >= game.packages.length) {
+        res.status(400).json({ error: 'Select a valid top-up package.' });
+        return;
+      }
+      const rawPlayerId = typeof req.body?.playerId === 'string' ? req.body.playerId.trim() : '';
+      if (rawPlayerId.length < 3 || rawPlayerId.length > 64) {
+        res.status(400).json({ error: `Enter a valid ${game.idLabel}.` });
+        return;
+      }
+      const pkg = game.packages[pkgIdx];
+      brandId = gameId;
+      brandName = game.name;
+      region = 'GLOBAL';
+      unitPriceUsd = pkg.usd;
+      playerId = rawPlayerId;
+      costKobo = Math.round(pkg.usd * pricing.exchangeRateNgn + pricing.markupNgn) * 100;
+      title = `${game.name} · ${pkg.label}`;
+      targetLabel = `${game.idLabel}: ${rawPlayerId}`;
+    } else {
+      const rawBrandId =
+        typeof req.body?.brandId === 'string' ? req.body.brandId.trim().toLowerCase() : '';
+      const resolvedBrandName = RELOADLY_GIFT_BRANDS[rawBrandId];
+      if (!resolvedBrandName) {
+        res.status(400).json({ error: 'Select a supported gift card brand.' });
+        return;
+      }
+      const rawRegion =
+        typeof req.body?.region === 'string' ? req.body.region.trim().toUpperCase() : 'US';
+      const regionMeta = RELOADLY_GIFT_REGIONS[rawRegion];
+      if (!regionMeta) {
+        res.status(400).json({ error: 'Select a valid gift card region.' });
+        return;
+      }
+      const amountValue = Number(req.body?.amountValue);
+      if (!RELOADLY_GIFT_VALUES.has(amountValue)) {
+        res.status(400).json({ error: 'Select a valid gift card denomination.' });
+        return;
+      }
+      const rate =
+        rawRegion === 'UK'
+          ? Math.round(pricing.exchangeRateNgn * 1.24)
+          : pricing.exchangeRateNgn;
+      brandId = rawBrandId;
+      brandName = resolvedBrandName;
+      region = rawRegion;
+      unitPriceUsd = amountValue;
+      costKobo = Math.round(amountValue * rate + pricing.markupNgn) * 100;
+      title = `${resolvedBrandName} ${regionMeta.symbol}${amountValue} Gift Card`;
+      targetLabel = `${resolvedBrandName} · ${regionMeta.label}`;
+    }
+
+    const orderId = `rld_${Date.now().toString(36)}_${crypto.randomBytes(4).toString('hex')}`;
+    const recipientEmail = authUser.email || `${authUser.uid}@sms.twele.co`;
+
+    let holdResult: { previousBalanceKobo: number; newBalanceKobo: number };
+    try {
+      holdResult = await holdWalletForServiceOrder({
+        orderId,
+        userId: authUser.uid,
+        provider: 'reloadly',
+        serviceKind: kind,
+        title,
+        targetLabel,
+        costKobo,
+      });
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Unable to debit wallet.';
+      res.status(400).json({ error: msg });
+      return;
+    }
+
+    try {
+      const result = await executeReloadlyOrder({
+        orderId,
+        kind,
+        brandId,
+        brandName,
+        region,
+        unitPriceUsd,
+        recipientEmail,
+        playerId,
+      });
+
+      try {
+        await completeServiceOrder({
+          orderId,
+          providerRef: result.providerRef,
+          fulfillmentLabel: result.fulfillmentLabel,
+          fulfillmentCode: result.fulfillmentCode,
+        });
+      } catch (completeErr) {
+        console.error(`[Reloadly] Order ${orderId} delivered but Firestore update failed:`, completeErr);
+      }
+
+      console.log(
+        `[Reloadly] Delivered ${kind} order ${orderId} (${title}) for user ${authUser.uid}.`
+      );
+      res.status(201).json({
+        orderId,
+        provider: 'reloadly',
+        providerRef: result.providerRef,
+        productName: result.productName,
+        title,
+        subtitle: result.subtitle,
+        targetLabel,
+        costKobo,
+        fulfillmentLabel: result.fulfillmentLabel,
+        fulfillmentCode: result.fulfillmentCode,
+        pinCode: result.pinCode,
+        newBalanceKobo: holdResult.newBalanceKobo,
+      });
+    } catch (err) {
+      const reason = err instanceof Error ? err.message : 'Reloadly fulfillment failed.';
+      console.error(`[Reloadly] Order ${orderId} failed for user ${authUser.uid}:`, reason);
+      let refunded = false;
+      try {
+        const refRes = await refundFailedServiceOrder({
+          orderId,
+          userId: authUser.uid,
+          reason,
+        });
+        refunded = refRes.refunded;
+      } catch (refundErr) {
+        console.error(`[Reloadly] CRITICAL: Auto-refund failed for ${orderId}:`, refundErr);
+      }
+      res.status(502).json({
+        error: refunded
+          ? `${reason} Your wallet has been automatically refunded.`
+          : reason,
+        refunded,
+      });
     }
   });
 

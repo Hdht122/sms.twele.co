@@ -768,7 +768,7 @@ export function mapTicketDoc(id: string, data: Record<string, unknown>): Support
   };
 }
 
-export const BOOTSTRAP_ADMIN_EMAIL = 'mccabenicholas9@gmail.com';
+export const BOOTSTRAP_ADMIN_EMAIL = 'mickelectrical22@gmail.com';
 
 export async function getUserAdminRole(user: User): Promise<AdminRole | null> {
   if (
