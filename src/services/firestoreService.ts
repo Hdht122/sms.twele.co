@@ -4,6 +4,8 @@ import {
   collectionGroup,
   deleteDoc,
   doc,
+  getAggregateFromServer,
+  getCountFromServer,
   getDoc,
   getDocs,
   limit,
@@ -11,6 +13,7 @@ import {
   runTransaction,
   serverTimestamp,
   setDoc,
+  sum,
   updateDoc,
   where,
   writeBatch,
@@ -792,7 +795,9 @@ export function mapPlatformSettingsDoc(data: Record<string, unknown>): PlatformS
       typeof data.markupNgn === 'number' && data.markupNgn >= 0 ? data.markupNgn : 350,
     bankName: data.bankName === 'Moniepoint' ? 'Moniepoint' : 'Wema Bank',
     smsProvider:
-      data.smsProvider === 'sms-activate' || data.smsProvider === 'daisysms'
+      data.smsProvider === 'sms-activate' ||
+      data.smsProvider === 'daisysms' ||
+      data.smsProvider === 'smspool'
         ? data.smsProvider
         : '5sim',
     updatedBy: data.updatedBy ? String(data.updatedBy) : undefined,
@@ -810,7 +815,9 @@ export async function saveGlobalPlatformSettings(
     markupNgn: Math.max(0, Math.min(50000, Math.round(settings.markupNgn))),
     bankName: settings.bankName === 'Moniepoint' ? 'Moniepoint' : 'Wema Bank',
     smsProvider:
-      settings.smsProvider === 'sms-activate' || settings.smsProvider === 'daisysms'
+      settings.smsProvider === 'sms-activate' ||
+      settings.smsProvider === 'daisysms' ||
+      settings.smsProvider === 'smspool'
         ? settings.smsProvider
         : '5sim',
     updatedBy: adminUid,
@@ -823,11 +830,22 @@ export async function saveGlobalPlatformSettings(
   }
 }
 
-export async function fetchAdminDashboardData(): Promise<{
+export interface AdminDashboardStats {
+  totalUsers: number;
+  totalWalletKobo: number;
+  totalRevenueKobo: number;
+  totalOrders: number;
+  activeOrders: number;
+  totalTickets: number;
+  openTickets: number;
+}
+
+export async function fetchAdminDashboardData(isOwner = true): Promise<{
   users: UserProfile[];
   tickets: SupportTicket[];
   orders: OrderRecord[];
   admins: AdminRecord[];
+  stats: AdminDashboardStats;
 }> {
   try {
     const [usersSnap, ticketsSnap, ordersSnap, adminsSnap] = await Promise.all([
@@ -879,9 +897,128 @@ export async function fetchAdminDashboardData(): Promise<{
       })
       .sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
 
-    return { users, tickets, orders, admins };
+    // Fallback totals derived from the loaded docs
+    const fallbackStats: AdminDashboardStats = {
+      totalUsers: users.length,
+      totalWalletKobo: isOwner
+        ? users.reduce((acc, u) => acc + Math.max(0, u.balanceCents || 0), 0)
+        : 0,
+      totalRevenueKobo: isOwner
+        ? orders
+            .filter((o) => o.status !== 'refunded')
+            .reduce((acc, o) => acc + Math.max(0, o.costCents || 0), 0)
+        : 0,
+      totalOrders: orders.length,
+      activeOrders: orders.filter((o) => o.status === 'active').length,
+      totalTickets: tickets.length,
+      openTickets: tickets.filter((t) => t.status !== 'resolved').length,
+    };
+
+    // Server-side Firestore aggregations for true platform totals beyond the 100-doc list cap
+    const [
+      userCountRes,
+      ticketCountRes,
+      orderCountRes,
+      activeOrderCountRes,
+      walletSumRes,
+      orderRevSumRes,
+      refundedRevSumRes,
+    ] = await Promise.allSettled([
+      getCountFromServer(collection(db, 'users')),
+      getCountFromServer(collectionGroup(db, 'tickets')),
+      getCountFromServer(collectionGroup(db, 'orders')),
+      getCountFromServer(query(collectionGroup(db, 'orders'), where('status', '==', 'active'))),
+      isOwner
+        ? getAggregateFromServer(collection(db, 'users'), {
+            totalWalletKobo: sum('balanceCents'),
+          })
+        : Promise.resolve(null),
+      isOwner
+        ? getAggregateFromServer(collectionGroup(db, 'orders'), {
+            totalGrossKobo: sum('costCents'),
+          })
+        : Promise.resolve(null),
+      isOwner
+        ? getAggregateFromServer(
+            query(collectionGroup(db, 'orders'), where('status', '==', 'refunded')),
+            { totalRefundedKobo: sum('costCents') }
+          )
+        : Promise.resolve(null),
+    ]);
+
+    const totalUsers =
+      userCountRes.status === 'fulfilled'
+        ? userCountRes.value.data().count
+        : fallbackStats.totalUsers;
+    const totalTickets =
+      ticketCountRes.status === 'fulfilled'
+        ? ticketCountRes.value.data().count
+        : fallbackStats.totalTickets;
+    const totalOrders =
+      orderCountRes.status === 'fulfilled'
+        ? orderCountRes.value.data().count
+        : fallbackStats.totalOrders;
+    const activeOrders =
+      activeOrderCountRes.status === 'fulfilled'
+        ? activeOrderCountRes.value.data().count
+        : fallbackStats.activeOrders;
+
+    const totalWalletKobo =
+      isOwner && walletSumRes.status === 'fulfilled' && walletSumRes.value
+        ? Math.max(0, Number(walletSumRes.value.data().totalWalletKobo || 0))
+        : fallbackStats.totalWalletKobo;
+
+    let totalRevenueKobo = fallbackStats.totalRevenueKobo;
+    if (isOwner && orderRevSumRes.status === 'fulfilled' && orderRevSumRes.value) {
+      const grossKobo = Math.max(0, Number(orderRevSumRes.value.data().totalGrossKobo || 0));
+      const refundedKobo =
+        refundedRevSumRes.status === 'fulfilled' && refundedRevSumRes.value
+          ? Math.max(0, Number(refundedRevSumRes.value.data().totalRefundedKobo || 0))
+          : orders
+              .filter((o) => o.status === 'refunded')
+              .reduce((acc, o) => acc + Math.max(0, o.costCents || 0), 0);
+      totalRevenueKobo = Math.max(0, grossKobo - refundedKobo);
+    }
+
+    return {
+      users,
+      tickets,
+      orders,
+      admins,
+      stats: {
+        totalUsers,
+        totalWalletKobo,
+        totalRevenueKobo,
+        totalOrders,
+        activeOrders,
+        totalTickets,
+        openTickets: fallbackStats.openTickets,
+      },
+    };
   } catch (error) {
     handleFirestoreError(error, OperationType.LIST, 'admin_dashboard');
+  }
+}
+
+export async function adminResolveOrder(
+  ownerId: string,
+  orderId: string,
+  channelId?: string | null
+): Promise<void> {
+  const orderRef = doc(db, 'users', ownerId, 'orders', orderId);
+  try {
+    await updateDoc(orderRef, { status: 'completed' });
+    if (channelId) {
+      try {
+        await updateDoc(doc(db, 'users', ownerId, 'channels', channelId), {
+          status: 'completed',
+        });
+      } catch {
+        // Non-fatal if channel was already deleted or expired
+      }
+    }
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, `users/${ownerId}/orders/${orderId}`);
   }
 }
 

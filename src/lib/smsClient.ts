@@ -39,8 +39,13 @@ async function getAuthHeaders(): Promise<Record<string, string>> {
 
 export function isLiveSmsProvider(
   provider?: SmsProviderId | null
-): provider is '5sim' | 'sms-activate' | 'daisysms' {
-  return provider === '5sim' || provider === 'sms-activate' || provider === 'daisysms';
+): provider is '5sim' | 'sms-activate' | 'daisysms' | 'smspool' {
+  return (
+    provider === '5sim' ||
+    provider === 'sms-activate' ||
+    provider === 'daisysms' ||
+    provider === 'smspool'
+  );
 }
 
 export async function requestNumberFromBackend(input: {
@@ -70,7 +75,7 @@ export async function requestNumberFromBackend(input: {
 }
 
 export async function pollLiveOrderMessages(
-  provider: '5sim' | 'sms-activate' | 'daisysms',
+  provider: '5sim' | 'sms-activate' | 'daisysms' | 'smspool',
   providerOrderId: string
 ): Promise<LiveOrderPollResponse> {
   const headers = await getAuthHeaders();
@@ -93,7 +98,7 @@ export async function pollLiveOrderMessages(
 }
 
 export async function cancelLiveProviderOrder(
-  provider: '5sim' | 'sms-activate' | 'daisysms',
+  provider: '5sim' | 'sms-activate' | 'daisysms' | 'smspool',
   providerOrderId: string
 ): Promise<{ ok: boolean; status: string }> {
   const headers = await getAuthHeaders();
@@ -106,7 +111,7 @@ export async function cancelLiveProviderOrder(
 }
 
 export async function finishLiveProviderOrder(
-  provider: '5sim' | 'sms-activate' | 'daisysms',
+  provider: '5sim' | 'sms-activate' | 'daisysms' | 'smspool',
   providerOrderId: string
 ): Promise<void> {
   try {

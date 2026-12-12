@@ -3,28 +3,51 @@ import {
   ArrowLeft,
   Check,
   CheckCircle2,
+  ChevronDown,
+  ChevronUp,
   Copy,
   CreditCard,
   Eye,
   EyeOff,
   Gamepad2,
   Gift,
+  Globe,
+  Plane,
   Plus,
   Receipt,
+  Search,
   ShieldCheck,
   Smartphone,
+  Trophy,
   Tv,
   Wifi,
   Zap,
 } from 'lucide-react';
 import { formatNaira } from '../lib/catalog';
+import {
+  BETTING_AMOUNT_PRESETS,
+  BETTING_MAX_NGN,
+  BETTING_MIN_NGN,
+  BETTING_PROVIDERS,
+  computeBettingCostKobo,
+  getBettingProvider,
+  validateBettingOrder,
+} from '../lib/bettingProviders';
+import {
+  ESIM_BEGINNER_TIPS,
+  TRAVEL_ESIM_DESTINATIONS,
+  buildTravelEsimActivation,
+  computeTravelEsimCostKobo,
+  filterTravelEsimDestinations,
+} from '../lib/travelEsim';
 import type { UserProfile } from '../types';
 
 export type DigitalServiceKind =
   | 'airtime-bills'
   | 'virtual-card'
   | 'game-topup'
-  | 'gift-card';
+  | 'gift-card'
+  | 'travel-esim';
 
 interface DigitalServicesViewProps {
   initialService: DigitalServiceKind;
@@ -54,6 +77,16 @@ interface DigitalPurchaseReceipt {
     expiry: string;
     cvv: string;
     usdValue: number;
+  };
+  esimDetails?: {
+    destination: string;
+    planLabel: string;
+    network: string;
+    deviceType: string;
+    iccid: string;
+    smdpAddress: string;
+    activationCode: string;
+    lpaString: string;
   };
 }
 
@@ -229,6 +262,12 @@ export function DigitalServicesView({
 
   useEffect(() => {
     setActiveService(initialService);
+    setError(null);
+    setLatestReceipt(null);
+    if (initialService === 'travel-esim') {
+      setEsimDestId(null);
+      setEsimSearch('');
+    }
   }, [initialService]);
 
   const storageKey = `twelesms_digital_orders_${userProfile.uid}`;
@@ -249,8 +288,8 @@ export function DigitalServicesView({
     }
   }, [receipts, storageKey]);
 
-  // Airtime, Data & Bills state
-  const [billMode, setBillMode] = useState<'airtime' | 'data' | 'bills'>('airtime');
+  // Airtime, Data, Bills & Betting state
+  const [billMode, setBillMode] = useState<'airtime' | 'data' | 'bills' | 'betting'>('airtime');
   const [telco, setTelco] = useState('MTN');
   const [phoneInput, setPhoneInput] = useState('');
   const [airtimeNgn, setAirtimeNgn] = useState<number>(1000);
@@ -258,6 +297,9 @@ export function DigitalServicesView({
   const [billProviderId, setBillProviderId] = useState(BILL_PROVIDERS[0].id);
   const [billAccountNumber, setBillAccountNumber] = useState('');
   const [billAmountNgn, setBillAmountNgn] = useState<number>(BILL_PROVIDERS[0].presets[1]);
+  const [bettingProviderId, setBettingProviderId] = useState(BETTING_PROVIDERS[0].id);
+  const [bettingCustomerId, setBettingCustomerId] = useState('');
+  const [bettingAmountNgn, setBettingAmountNgn] = useState<number>(1000);
 
   // Virtual & Brand Card state
   const [cardProductId, setCardProductId] = useState(CARD_PRODUCTS[0].id);
@@ -274,6 +316,13 @@ export function DigitalServicesView({
   const [giftRegion, setGiftRegion] = useState(GIFT_REGIONS[0].id);
   const [giftAmountValue, setGiftAmountValue] = useState<number>(25);
 
+  // Travel eSIM state
+  const [esimDestId, setEsimDestId] = useState<string | null>(null);
+  const [esimSearch, setEsimSearch] = useState('');
+  const [isEsimTipsOpen, setIsEsimTipsOpen] = useState(false);
+  const [esimPlanIdx, setEsimPlanIdx] = useState<number>(0);
+  const [esimDeviceType, setEsimDeviceType] = useState<'iPhone / iPad' | 'Android'>('iPhone / iPad');
+
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [latestReceipt, setLatestReceipt] = useState<DigitalPurchaseReceipt | null>(null);
@@ -283,6 +332,7 @@ export function DigitalServicesView({
   const selectedBundle = DATA_BUNDLES.find((b) => b.id === selectedBundleId) || DATA_BUNDLES[0];
   const selectedBillProvider =
     BILL_PROVIDERS.find((p) => p.id === billProviderId) || BILL_PROVIDERS[0];
+  const selectedBettingProvider = getBettingProvider(bettingProviderId);
   const selectedCardProduct =
     CARD_PRODUCTS.find((c) => c.id === cardProductId) || CARD_PRODUCTS[0];
   const selectedGame = GAME_TITLES.find((g) => g.id === selectedGameId) || GAME_TITLES[0];
@@ -291,6 +341,16 @@ export function DigitalServicesView({
     GIFT_CARD_BRANDS.find((b) => b.id === giftBrandId) || GIFT_CARD_BRANDS[0];
   const selectedGiftRegion =
     GIFT_REGIONS.find((r) => r.id === giftRegion) || GIFT_REGIONS[0];
+  const filteredEsimDestinations = filterTravelEsimDestinations(
+    TRAVEL_ESIM_DESTINATIONS,
+    esimSearch
+  );
+  const selectedEsimDest = esimDestId
+    ? TRAVEL_ESIM_DESTINATIONS.find((d) => d.id === esimDestId) || null
+    : null;
+  const selectedEsimPlan = selectedEsimDest
+    ? selectedEsimDest.plans[esimPlanIdx] || selectedEsimDest.plans[0]
+    : null;
 
   const computeUsdToKobo = (usd: number) => {
     const rate = selectedGiftRegion.id === 'UK' && activeService === 'gift-card'
@@ -306,6 +366,8 @@ export function DigitalServicesView({
       currentCostKobo = Math.max(0, Math.round(airtimeNgn || 0)) * 100;
     } else if (billMode === 'data') {
       currentCostKobo = selectedBundle.priceNgn * 100;
+    } else if (billMode === 'betting') {
+      currentCostKobo = computeBettingCostKobo(bettingAmountNgn);
     } else {
       currentCostKobo = Math.max(0, Math.round(billAmountNgn || 0)) * 100;
     }
@@ -316,6 +378,12 @@ export function DigitalServicesView({
     currentCostKobo = Math.round(selectedGamePackage.usd * exchangeRateNgn + markupNgn) * 100;
   } else if (activeService === 'gift-card') {
     currentCostKobo = computeUsdToKobo(giftAmountValue);
+  } else if (activeService === 'travel-esim' && selectedEsimPlan) {
+    currentCostKobo = computeTravelEsimCostKobo(
+      selectedEsimPlan.usd,
+      exchangeRateNgn,
+      markupNgn
+    );
   }
 
   const hasEnoughBalance = userProfile.balanceCents >= currentCostKobo && currentCostKobo > 0;
@@ -342,6 +410,16 @@ export function DigitalServicesView({
           setError('Airtime amount must be between ₦50 and ₦50,000.');
           return;
         }
+      } else if (billMode === 'betting') {
+        const bettingErr = validateBettingOrder({
+          providerId: bettingProviderId,
+          customerId: bettingCustomerId,
+          amountNgn: bettingAmountNgn,
+        });
+        if (bettingErr) {
+          setError(bettingErr);
+          return;
+        }
       } else {
         if (billAccountNumber.trim().length < 8) {
           setError(`Enter a valid ${selectedBillProvider.name} meter or smartcard number.`);
@@ -364,6 +442,11 @@ export function DigitalServicesView({
     } else if (activeService === 'game-topup') {
       if (gamePlayerId.trim().length < 3) {
         setError(`Enter your ${selectedGame.idLabel}.`);
+        return;
+      }
+    } else if (activeService === 'travel-esim') {
+      if (!selectedEsimDest || !selectedEsimPlan) {
+        setError('Tap a country to choose your Travel eSIM plan.');
         return;
       }
     }
@@ -405,6 +488,18 @@ export function DigitalServicesView({
             createdAt: nowIso,
             secretLabel: 'Bundle Reference',
             secretValue: `DAT-${randomCodeBlock(8)}`,
+          };
+        } else if (billMode === 'betting') {
+          newReceipt = {
+            id,
+            kind: 'airtime-bills',
+            title: `${selectedBettingProvider.name} · ${formatNaira(currentCostKobo)}`,
+            subtitle: 'Betting wallet funded instantly',
+            targetLabel: `User ID: ${bettingCustomerId.trim()}`,
+            costCents: currentCostKobo,
+            createdAt: nowIso,
+            secretLabel: 'Betting Reference',
+            secretValue: `BET-${randomCodeBlock(8)}`,
           };
         } else {
           const isPower = selectedBillProvider.category === 'Electricity';
@@ -457,7 +552,7 @@ export function DigitalServicesView({
           secretLabel: 'Order PIN / Ref',
           secretValue: `GAME-${randomCodeBlock(4)}-${randomCodeBlock(6)}`,
         };
-      } else {
+      } else if (activeService === 'gift-card') {
         const code = `${selectedGiftBrand.prefix}-${randomCodeBlock(4)}-${randomCodeBlock(4)}-${randomCodeBlock(4)}`;
         newReceipt = {
           id,
@@ -469,6 +564,34 @@ export function DigitalServicesView({
           createdAt: nowIso,
           secretLabel: 'Gift Card Code',
           secretValue: code,
+        };
+      } else {
+        if (!selectedEsimDest || !selectedEsimPlan) return;
+        const esim = buildTravelEsimActivation(
+          selectedEsimDest.id,
+          randomCodeBlock(8),
+          randomDigits(11)
+        );
+        newReceipt = {
+          id,
+          kind: 'travel-esim',
+          title: `${selectedEsimDest.name} eSIM · ${selectedEsimPlan.label}`,
+          subtitle: `${selectedEsimDest.network} · ${esimDeviceType}`,
+          targetLabel: `${selectedEsimDest.coverage} · ICCID ${esim.iccid}`,
+          costCents: currentCostKobo,
+          createdAt: nowIso,
+          secretLabel: 'LPA Activation Code',
+          secretValue: esim.lpaString,
+          esimDetails: {
+            destination: selectedEsimDest.name,
+            planLabel: selectedEsimPlan.label,
+            network: selectedEsimDest.network,
+            deviceType: esimDeviceType,
+            iccid: esim.iccid,
+            smdpAddress: esim.smdpAddress,
+            activationCode: esim.activationCode,
+            lpaString: esim.lpaString,
+          },
         };
       }
 
@@ -482,24 +605,13 @@ export function DigitalServicesView({
     }
   };
 
-  const serviceTabs: Array<{
-    id: DigitalServiceKind;
-    label: string;
-    icon: typeof Smartphone;
-  }> = [
-    { id: 'airtime-bills', label: 'Airtime & Bills', icon: Smartphone },
-    { id: 'virtual-card', label: 'Virtual Card', icon: CreditCard },
-    { id: 'game-topup', label: 'Game Top Up', icon: Gamepad2 },
-    { id: 'gift-card', label: 'Gift Card', icon: Gift },
-  ];
-
   const metaByService: Record<
     DigitalServiceKind,
     { title: string; subtitle: string; icon: typeof Smartphone; tint: string }
   > = {
     'airtime-bills': {
       title: 'Airtime, Data & Bills',
-      subtitle: 'Instant airtime recharge, mobile data, cable TV & prepaid electricity.',
+      subtitle: 'Instant airtime, mobile data, cable TV, electricity & betting wallet top-up.',
       icon: Smartphone,
       tint: 'bg-[#FFF7ED] text-[#EA580C]',
     },
@@ -520,6 +632,12 @@ export function DigitalServicesView({
       subtitle: 'Buy instant digital gift cards with redeemable PINs in seconds.',
       icon: Gift,
       tint: 'bg-[#FDF4FF] text-[#C026D3]',
+    },
+    'travel-esim': {
+      title: 'Travel eSIM',
+      subtitle: 'High-speed 4G/5G international travel data eSIMs with instant activation.',
+      icon: Plane,
+      tint: 'bg-[#ECFEFF] text-[#0891B2]',
     },
   };
 
@@ -547,33 +665,6 @@ export function DigitalServicesView({
             {formatNaira(userProfile.balanceCents)}
           </div>
         </div>
-      </div>
-
-      {/* Switcher across the 4 services */}
-      <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
-        {serviceTabs.map((tab) => {
-          const Icon = tab.icon;
-          const isActive = activeService === tab.id;
-          return (
-            <button
-              key={tab.id}
-              type="button"
-              onClick={() => {
-                setActiveService(tab.id);
-                setError(null);
-                setLatestReceipt(null);
-              }}
-              className={`min-h-[44px] px-3 py-2 rounded-2xl border text-xs font-bold flex items-center justify-center gap-1.5 transition-colors cursor-pointer ${
-                isActive
-                  ? 'bg-[#E11D74] text-white border-[#E11D74] shadow-sm'
-                  : 'bg-white text-slate-700 border-slate-200 hover:border-pink-200'
-              }`}
-            >
-              <Icon className="w-3.5 h-3.5 shrink-0" />
-              <span className="truncate">{tab.label}</span>
-            </button>
-          );
-        })}
       </div>
 
       {/* Header Card */}
@@ -666,6 +757,32 @@ export function DigitalServicesView({
               </div>
             </div>
           )}
+          {latestReceipt.esimDetails && (
+            <div className="bg-white border border-emerald-200 rounded-2xl p-3.5 space-y-2 text-xs text-slate-700">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                <div>
+                  <span className="block text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                    SM-DP+ Address
+                  </span>
+                  <span className="font-mono font-semibold text-slate-900 break-all">
+                    {latestReceipt.esimDetails.smdpAddress}
+                  </span>
+                </div>
+                <div>
+                  <span className="block text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                    Activation Code
+                  </span>
+                  <span className="font-mono font-semibold text-slate-900 break-all">
+                    {latestReceipt.esimDetails.activationCode}
+                  </span>
+                </div>
+              </div>
+              <p className="text-[11px] text-slate-500 leading-relaxed">
+                Install on {latestReceipt.esimDetails.deviceType}: open Settings → Cellular / SIMs →
+                Add eSIM → Enter Details Manually, and paste the SM-DP+ Address and Activation Code.
+              </p>
+            </div>
+          )}
         </section>
       )}
 
@@ -676,12 +793,13 @@ export function DigitalServicesView({
       >
         {activeService === 'airtime-bills' && (
           <>
-            <div className="grid grid-cols-3 gap-2 bg-slate-50 p-1 rounded-2xl border border-slate-100">
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 bg-slate-50 p-1 rounded-2xl border border-slate-100">
               {(
                 [
                   { id: 'airtime', label: 'Airtime', icon: Smartphone },
                   { id: 'data', label: 'Data', icon: Wifi },
                   { id: 'bills', label: 'Bills & TV', icon: Tv },
+                  { id: 'betting', label: 'Betting', icon: Trophy },
                 ] as const
               ).map((m) => {
                 const MIcon = m.icon;
@@ -888,6 +1006,94 @@ export function DigitalServicesView({
                     max={200000}
                     value={billAmountNgn || ''}
                     onChange={(e) => setBillAmountNgn(Number(e.target.value))}
+                    className="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-base text-slate-900 font-mono focus:outline-none focus:border-[#E11D74]"
+                  />
+                </div>
+              </>
+            )}
+
+            {billMode === 'betting' && (
+              <>
+                <div>
+                  <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-400 mb-2">
+                    Select Betting Platform
+                  </label>
+                  <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
+                    {BETTING_PROVIDERS.map((prov) => {
+                      const active = prov.id === bettingProviderId;
+                      return (
+                        <button
+                          key={prov.id}
+                          type="button"
+                          onClick={() => {
+                            setBettingProviderId(prov.id);
+                            setError(null);
+                          }}
+                          className={`min-h-[44px] p-2.5 rounded-xl border text-left transition-colors cursor-pointer ${
+                            active
+                              ? 'border-[#E11D74] bg-pink-50 text-[#E11D74]'
+                              : 'border-slate-200 bg-slate-50 text-slate-700 hover:border-pink-200'
+                          }`}
+                        >
+                          <div className="text-xs font-bold flex items-center gap-1.5">
+                            <Trophy className="w-3.5 h-3.5 shrink-0" />
+                            <span className="truncate">{prov.name}</span>
+                          </div>
+                          <div className="text-[10px] text-slate-500 mt-0.5">Instant Wallet Top-Up</div>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                <div>
+                  <label
+                    htmlFor="betting-customer-id"
+                    className="block text-[11px] font-bold uppercase tracking-wider text-slate-400 mb-1.5"
+                  >
+                    {selectedBettingProvider.idLabel}
+                  </label>
+                  <input
+                    id="betting-customer-id"
+                    type="text"
+                    value={bettingCustomerId}
+                    onChange={(e) => setBettingCustomerId(e.target.value)}
+                    placeholder={selectedBettingProvider.placeholder}
+                    className="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-base text-slate-900 font-mono focus:outline-none focus:border-[#E11D74]"
+                  />
+                </div>
+
+                <div className="space-y-2.5">
+                  <label
+                    htmlFor="betting-amount-ngn"
+                    className="block text-[11px] font-bold uppercase tracking-wider text-slate-400"
+                  >
+                    Amount (₦)
+                  </label>
+                  <div className="flex flex-wrap gap-2">
+                    {BETTING_AMOUNT_PRESETS.map((amt) => (
+                      <button
+                        key={amt}
+                        type="button"
+                        onClick={() => setBettingAmountNgn(amt)}
+                        className={`min-h-[44px] px-3 rounded-xl border text-xs font-bold font-mono tabular-nums cursor-pointer ${
+                          bettingAmountNgn === amt
+                            ? 'bg-[#E11D74] text-white border-[#E11D74]'
+                            : 'bg-slate-50 text-slate-700 border-slate-200'
+                        }`}
+                      >
+                        ₦{amt.toLocaleString('en-NG')}
+                      </button>
+                    ))}
+                  </div>
+                  <input
+                    id="betting-amount-ngn"
+                    type="number"
+                    min={BETTING_MIN_NGN}
+                    max={BETTING_MAX_NGN}
+                    value={bettingAmountNgn || ''}
+                    onChange={(e) => setBettingAmountNgn(Number(e.target.value))}
+                    placeholder={`₦${BETTING_MIN_NGN.toLocaleString('en-NG')} - ₦${BETTING_MAX_NGN.toLocaleString('en-NG')}`}
                     className="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-base text-slate-900 font-mono focus:outline-none focus:border-[#E11D74]"
                   />
                 </div>
@@ -1130,44 +1336,234 @@ export function DigitalServicesView({
           </>
         )}
 
-        {/* Total Summary & Balance Check */}
-        <div className="bg-slate-50 border border-slate-200 rounded-2xl p-3.5 flex items-center justify-between gap-3">
-          <div>
-            <div className="text-[11px] font-semibold text-slate-500">Total Payable</div>
-            <div className="text-xl font-bold font-mono tabular-nums text-slate-900">
-              {formatNaira(currentCostKobo)}
-            </div>
-          </div>
-          {!hasEnoughBalance && (
-            <button
-              type="button"
-              onClick={onOpenFund}
-              className="min-h-[44px] px-3.5 py-2 bg-[#FDF2F8] text-[#E11D74] border border-pink-200 rounded-xl text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer"
-            >
-              <Plus className="w-3.5 h-3.5" />
-              <span>Add Money</span>
-            </button>
-          )}
-        </div>
+        {activeService === 'travel-esim' && (
+          <>
+            {/* Beginner eSIM Tips Accordion */}
+            <div className="bg-slate-50 border border-slate-200 rounded-2xl overflow-hidden">
+              <button
+                type="button"
+                aria-expanded={isEsimTipsOpen}
+                onClick={() => setIsEsimTipsOpen((prev) => !prev)}
+                className="w-full min-h-[46px] px-3.5 py-2.5 flex items-center justify-between gap-2 text-left hover:bg-slate-100/70 transition-colors cursor-pointer"
+              >
+                <span className="flex items-center gap-2 text-xs font-bold text-slate-900">
+                  <Smartphone className="w-4 h-4 text-[#0891B2] shrink-0" />
+                  <span>New to eSIM? Read this first</span>
+                </span>
+                {isEsimTipsOpen ? (
+                  <ChevronUp className="w-4 h-4 text-slate-500 shrink-0" />
+                ) : (
+                  <ChevronDown className="w-4 h-4 text-slate-500 shrink-0" />
+                )}
+              </button>
 
-        {error && (
-          <div className="px-3.5 py-2.5 bg-red-50 border border-red-200 rounded-xl text-xs font-medium text-red-700">
-            {error}
-          </div>
+              {isEsimTipsOpen && (
+                <div className="px-3.5 pb-3.5 pt-1 space-y-2 border-t border-slate-200 bg-white">
+                  {ESIM_BEGINNER_TIPS.map((tip) => (
+                    <div
+                      key={tip.title}
+                      className="rounded-xl bg-slate-50 border border-slate-100 p-2.5 space-y-0.5"
+                    >
+                      <div className="text-xs font-bold text-slate-900">{tip.title}</div>
+                      <p className="text-[11px] text-slate-600 leading-relaxed">{tip.body}</p>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+
+            {!selectedEsimDest ? (
+              <div className="space-y-3">
+                <div className="relative">
+                  <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                  <input
+                    type="search"
+                    value={esimSearch}
+                    onChange={(e) => setEsimSearch(e.target.value)}
+                    placeholder="Search a country — United States, Nigeria..."
+                    aria-label="Search a country for Travel eSIM"
+                    className="w-full pl-10 pr-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-2xl text-sm text-slate-900 placeholder:text-slate-400 focus:outline-none focus:border-[#E11D74]"
+                  />
+                </div>
+
+                {filteredEsimDestinations.length === 0 ? (
+                  <div className="rounded-2xl border border-slate-200 bg-slate-50 p-6 text-center space-y-2">
+                    <p className="text-xs font-semibold text-slate-700">
+                      No country matched &ldquo;{esimSearch.trim()}&rdquo;
+                    </p>
+                    <button
+                      type="button"
+                      onClick={() => setEsimSearch('')}
+                      className="text-xs font-bold text-[#E11D74] hover:underline cursor-pointer"
+                    >
+                      Show all countries
+                    </button>
+                  </div>
+                ) : (
+                  <div className="max-h-[400px] overflow-y-auto space-y-2 pr-0.5">
+                    {filteredEsimDestinations.map((dest) => {
+                      const startingKobo = computeTravelEsimCostKobo(
+                        dest.plans[0].usd,
+                        exchangeRateNgn,
+                        markupNgn
+                      );
+                      return (
+                        <button
+                          key={dest.id}
+                          type="button"
+                          onClick={() => {
+                            setEsimDestId(dest.id);
+                            setEsimPlanIdx(0);
+                            setError(null);
+                          }}
+                          className="w-full min-h-[50px] px-4 py-3 bg-white hover:bg-pink-50/40 border border-slate-200 hover:border-pink-200 rounded-2xl flex items-center justify-between gap-3 text-left transition-colors cursor-pointer"
+                        >
+                          <span className="flex items-center gap-2.5 min-w-0">
+                            <span className="text-base leading-none shrink-0" aria-hidden="true">
+                              {dest.flag}
+                            </span>
+                            <span className="text-sm font-bold text-slate-900 truncate">
+                              {dest.name}
+                            </span>
+                          </span>
+                          <span className="text-xs font-semibold font-mono text-slate-600 tabular-nums shrink-0">
+                            from {formatNaira(startingKobo)}
+                          </span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+            ) : (
+              <div className="space-y-4">
+                <div className="flex items-center justify-between gap-2 bg-slate-50 border border-slate-200 rounded-2xl p-3">
+                  <div className="flex items-center gap-2.5 min-w-0">
+                    <span className="text-xl leading-none shrink-0" aria-hidden="true">
+                      {selectedEsimDest.flag}
+                    </span>
+                    <div className="min-w-0">
+                      <div className="text-sm font-bold text-slate-900 truncate">
+                        {selectedEsimDest.name}
+                      </div>
+                      <div className="text-[11px] text-slate-500 truncate">
+                        {selectedEsimDest.coverage} · {selectedEsimDest.network}
+                      </div>
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setEsimDestId(null);
+                      setError(null);
+                    }}
+                    className="px-3 py-1.5 rounded-xl bg-white border border-slate-200 hover:border-pink-200 text-xs font-bold text-[#E11D74] shrink-0 cursor-pointer"
+                  >
+                    Change Country
+                  </button>
+                </div>
+
+                <div>
+                  <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-400 mb-2">
+                    Device Type
+                  </label>
+                  <div className="grid grid-cols-2 gap-2">
+                    {(['iPhone / iPad', 'Android'] as const).map((device) => (
+                      <button
+                        key={device}
+                        type="button"
+                        onClick={() => setEsimDeviceType(device)}
+                        className={`min-h-[44px] px-3 py-2 rounded-xl border text-xs font-bold cursor-pointer ${
+                          esimDeviceType === device
+                            ? 'border-[#E11D74] bg-pink-50 text-[#E11D74]'
+                            : 'border-slate-200 bg-slate-50 text-slate-700'
+                        }`}
+                      >
+                        {device}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                <div>
+                  <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-400 mb-2">
+                    Select Data Plan · {selectedEsimDest.network}
+                  </label>
+                  <div className="grid grid-cols-2 gap-2">
+                    {selectedEsimDest.plans.map((plan, idx) => {
+                      const active = idx === esimPlanIdx;
+                      const priceKobo = computeTravelEsimCostKobo(
+                        plan.usd,
+                        exchangeRateNgn,
+                        markupNgn
+                      );
+                      return (
+                        <button
+                          key={plan.id}
+                          type="button"
+                          onClick={() => setEsimPlanIdx(idx)}
+                          className={`p-3 rounded-2xl border text-left transition-colors cursor-pointer ${
+                            active
+                              ? 'border-[#E11D74] bg-pink-50'
+                              : 'border-slate-200 bg-slate-50 hover:border-pink-200'
+                          }`}
+                        >
+                          <div className="text-xs font-bold text-slate-900">{plan.label}</div>
+                          <div className="text-xs font-mono font-bold text-[#E11D74] tabular-nums mt-0.5">
+                            {formatNaira(priceKobo)}
+                          </div>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              </div>
+            )}
+          </>
         )}
 
-        <button
-          type="submit"
-          disabled={isSubmitting}
-          className="w-full min-h-[48px] py-3 px-4 bg-[#E11D74] hover:bg-pink-700 disabled:opacity-60 text-white text-sm font-bold rounded-2xl shadow-sm transition-colors flex items-center justify-center gap-2 cursor-pointer"
-        >
-          <ShieldCheck className="w-4 h-4" />
-          <span>
-            {isSubmitting
-              ? 'Processing...'
-              : `Pay ${formatNaira(currentCostKobo)}`}
-          </span>
-        </button>
+        {(activeService !== 'travel-esim' || Boolean(selectedEsimDest)) && (
+          <>
+            {/* Total Summary & Balance Check */}
+            <div className="bg-slate-50 border border-slate-200 rounded-2xl p-3.5 flex items-center justify-between gap-3">
+              <div>
+                <div className="text-[11px] font-semibold text-slate-500">Total Payable</div>
+                <div className="text-xl font-bold font-mono tabular-nums text-slate-900">
+                  {formatNaira(currentCostKobo)}
+                </div>
+              </div>
+              {!hasEnoughBalance && (
+                <button
+                  type="button"
+                  onClick={onOpenFund}
+                  className="min-h-[44px] px-3.5 py-2 bg-[#FDF2F8] text-[#E11D74] border border-pink-200 rounded-xl text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer"
+                >
+                  <Plus className="w-3.5 h-3.5" />
+                  <span>Add Money</span>
+                </button>
+              )}
+            </div>
+
+            {error && (
+              <div className="px-3.5 py-2.5 bg-red-50 border border-red-200 rounded-xl text-xs font-medium text-red-700">
+                {error}
+              </div>
+            )}
+
+            <button
+              type="submit"
+              disabled={isSubmitting}
+              className="w-full min-h-[48px] py-3 px-4 bg-[#E11D74] hover:bg-pink-700 disabled:opacity-60 text-white text-sm font-bold rounded-2xl shadow-sm transition-colors flex items-center justify-center gap-2 cursor-pointer"
+            >
+              <ShieldCheck className="w-4 h-4" />
+              <span>
+                {isSubmitting
+                  ? 'Processing...'
+                  : `Pay ${formatNaira(currentCostKobo)}`}
+              </span>
+            </button>
+          </>
+        )}
       </form>
 
       {/* Saved Receipts / Issued Cards & Codes for this service */}

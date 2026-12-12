@@ -65,7 +65,6 @@ export function BuyNumberHome({
   onOpenRent30Day,
 }: BuyNumberHomeProps) {
   const [serviceSearch, setServiceSearch] = useState('');
-  const [selectedCategory, setSelectedCategory] = useState('All');
   const [showAllServices, setShowAllServices] = useState(false);
   const [selectedServiceId, setSelectedServiceId] = useState('whatsapp');
   const [customAppName, setCustomAppName] = useState('');
@@ -78,27 +77,20 @@ export function BuyNumberHome({
   const [isPurchasing, setIsPurchasing] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  const serviceCategories = useMemo(
-    () => ['All', ...Array.from(new Set(SERVICE_OPTIONS.map((s) => s.category)))],
-    []
-  );
-
   const filteredServices = useMemo(() => {
     const q = serviceSearch.trim().toLowerCase();
-    return SERVICE_OPTIONS.filter((s) => {
-      const catMatch = selectedCategory === 'All' || s.category === selectedCategory;
-      if (!catMatch) return false;
-      if (!q) return true;
-      return s.name.toLowerCase().includes(q) || s.category.toLowerCase().includes(q);
-    });
-  }, [serviceSearch, selectedCategory]);
+    if (!q) return SERVICE_OPTIONS;
+    return SERVICE_OPTIONS.filter(
+      (s) => s.name.toLowerCase().includes(q) || s.category.toLowerCase().includes(q)
+    );
+  }, [serviceSearch]);
 
   const displayedServices = useMemo(() => {
-    if (showAllServices || serviceSearch.trim() || selectedCategory !== 'All') {
+    if (showAllServices || serviceSearch.trim()) {
       return filteredServices;
     }
     return filteredServices.slice(0, 150);
-  }, [filteredServices, showAllServices, serviceSearch, selectedCategory]);
+  }, [filteredServices, showAllServices, serviceSearch]);
 
   const filteredCountries = useMemo(() => {
     const q = countrySearch.trim().toLowerCase();
@@ -341,30 +333,6 @@ export function BuyNumberHome({
                 placeholder={`Search ${SERVICE_OPTIONS.length.toLocaleString()} apps (WhatsApp, Cash App, Binance...)`}
                 className="w-full pl-8 pr-3 py-2 text-xs bg-slate-50 border border-slate-200 rounded-lg text-slate-900 placeholder:text-slate-400 focus:outline-none focus:border-[#E11D74]"
               />
-            </div>
-
-            {/* Category Filter Strip */}
-            <div className="flex flex-wrap gap-1.5 pb-1">
-              {serviceCategories.map((cat) => {
-                const active = cat === selectedCategory;
-                return (
-                  <button
-                    key={cat}
-                    type="button"
-                    onClick={() => {
-                      setSelectedCategory(cat);
-                      setShowAllServices(false);
-                    }}
-                    className={`px-2.5 py-1 text-[11px] font-semibold rounded-lg whitespace-nowrap border cursor-pointer transition-colors ${
-                      active
-                        ? 'bg-[#E11D74] border-[#E11D74] text-white'
-                        : 'bg-slate-50 border-slate-200 text-slate-600 hover:border-slate-300'
-                    }`}
-                  >
-                    {cat}
-                  </button>
-                );
-              })}
             </div>
 
             <div className="max-h-64 overflow-y-auto divide-y divide-slate-100">

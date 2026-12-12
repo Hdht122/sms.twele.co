@@ -84,7 +84,7 @@ service cloud.firestore {
         && (!('voiceRouting' in data) || data.voiceRouting == null || data.voiceRouting in ['webphone', 'forwarding'])
         && (!('forwardingNumber' in data) || data.forwardingNumber == null || (data.forwardingNumber is string && data.forwardingNumber.size() <= 40))
         && (!('expiresAtMs' in data) || data.expiresAtMs == null || (data.expiresAtMs is number && data.expiresAtMs > 0))
-        && (!('provider' in data) || data.provider == null || data.provider in ['5sim', 'sms-activate', 'daisysms', 'simulation'])
+        && (!('provider' in data) || data.provider == null || data.provider in ['5sim', 'sms-activate', 'daisysms', 'smspool', 'simulation'])
         && (!('providerOrderId' in data) || data.providerOrderId == null || (data.providerOrderId is string && data.providerOrderId.size() <= 128))
         && data.status in ['active', 'completed', 'expired']
         && data.createdAt is timestamp;
@@ -149,7 +149,7 @@ service cloud.firestore {
         && data.exchangeRateNgn is number && data.exchangeRateNgn >= 100 && data.exchangeRateNgn <= 10000
         && data.markupNgn is number && data.markupNgn >= 0 && data.markupNgn <= 50000
         && data.bankName in ['Wema Bank', 'Moniepoint']
-        && data.smsProvider in ['5sim', 'sms-activate', 'daisysms']
+        && data.smsProvider in ['5sim', 'sms-activate', 'daisysms', 'smspool']
         && isValidId(data.updatedBy)
         && data.updatedBy == request.auth.uid
         && data.updatedAt is timestamp;
@@ -374,11 +374,12 @@ service cloud.firestore {
           && isValidId(userId)
           && isValidId(orderId)
           && isValidOrder(incoming(), userId)
-          && (existing().status == 'active' || isAdmin())
+          && (existing().status == 'active' || isOwnerAdmin())
           && incoming().ownerId == existing().ownerId
           && incoming().channelId == existing().channelId
           && incoming().createdAt == existing().createdAt
-          && incoming().diff(existing()).affectedKeys().hasOnly(['status']);
+          && incoming().diff(existing()).affectedKeys().hasOnly(['status'])
+          && (isOwner(userId) || isOwnerAdmin() || incoming().status == 'completed');
 
         allow delete: if false;
       }

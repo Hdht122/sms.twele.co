@@ -8,7 +8,7 @@ export type ServiceScope = 'single' | 'multiple' | 'worldwide';
 
 export type VoiceRouting = 'webphone' | 'forwarding';
 
-export type SmsProviderId = '5sim' | 'sms-activate' | 'daisysms' | 'simulation';
+export type SmsProviderId = '5sim' | 'sms-activate' | 'daisysms' | 'smspool' | 'simulation';
 
 export interface UserProfile {
   uid: string;
@@ -95,7 +95,7 @@ export interface PlatformSettings {
   exchangeRateNgn: number;
   markupNgn: number;
   bankName: 'Wema Bank' | 'Moniepoint';
-  smsProvider: '5sim' | 'sms-activate' | 'daisysms';
+  smsProvider: '5sim' | 'sms-activate' | 'daisysms' | 'smspool';
   updatedBy?: string;
   updatedAt?: string;
 }

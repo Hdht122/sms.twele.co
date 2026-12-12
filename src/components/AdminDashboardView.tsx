@@ -27,12 +27,14 @@ import {
 import { formatNaira } from '../lib/catalog';
 import {
   BOOTSTRAP_ADMIN_EMAIL,
+  adminResolveOrder,
   adminUpdateSupportTicket,
   createStaffInvite,
   fetchAdminDashboardData,
   fetchOwnerStaffInvites,
   ownerRemoveStaffAccount,
   revokeStaffInvite,
+  type AdminDashboardStats,
 } from '../services/firestoreService';
 import type {
   AdminRecord,
@@ -98,6 +100,7 @@ export function AdminDashboardView({
   const [orders, setOrders] = useState<OrderRecord[]>([]);
   const [staffRecords, setStaffRecords] = useState<AdminRecord[]>([]);
   const [staffInvites, setStaffInvites] = useState<StaffInvite[]>([]);
+  const [liveStats, setLiveStats] = useState<AdminDashboardStats | null>(null);
   const [smsStatus, setSmsStatus] = useState<SmsGatewayStatus | null>(null);
 
   // Tickets state
@@ -123,6 +126,7 @@ export function AdminDashboardView({
   const [orderFilter, setOrderFilter] = useState<OrderFilter>('all');
   const [orderSearch, setOrderSearch] = useState('');
   const [orderOwnerFilter, setOrderOwnerFilter] = useState<string | null>(null);
+  const [resolvingOrderId, setResolvingOrderId] = useState<string | null>(null);
 
   // Pricing form state (Owner only)
   const [exchangeRateNgn, setExchangeRateNgn] = useState(String(platformSettings.exchangeRateNgn));
@@ -132,6 +136,7 @@ export function AdminDashboardView({
     platformSettings.smsProvider
   );
   const [isSavingPricing, setIsSavingPricing] = useState(false);
+  const [pricingSavedAt, setPricingSavedAt] = useState<string | null>(null);
 
   // Guard: Staff can never enter the Pricing tab
   useEffect(() => {
@@ -152,7 +157,7 @@ export function AdminDashboardView({
     setLoadError(null);
     try {
       const [dashboardData, invitesList, statusRes] = await Promise.all([
-        fetchAdminDashboardData(),
+        fetchAdminDashboardData(isOwner),
         isOwner ? fetchOwnerStaffInvites() : Promise.resolve<StaffInvite[]>([]),
         isOwner
           ? fetch('/api/sms/status')
@@ -165,6 +170,7 @@ export function AdminDashboardView({
       setTickets(dashboardData.tickets);
       setOrders(dashboardData.orders);
       setStaffRecords(dashboardData.admins);
+      setLiveStats(dashboardData.stats);
       setStaffInvites(invitesList);
 
       const nextReplies: Record<string, string> = {};
@@ -210,29 +216,36 @@ export function AdminDashboardView({
     [staffInvites]
   );
 
-  // KPI calculations
-  const totalWalletKobo = useMemo(
-    () => users.reduce((sum, u) => sum + Math.max(0, u.balanceCents || 0), 0),
-    [users]
-  );
+  // Live Firestore KPI calculations (server-aggregated totals with instant client updates)
+  const totalUsersCount = liveStats?.totalUsers ?? users.length;
+  const totalWalletKobo =
+    liveStats?.totalWalletKobo ??
+    users.reduce((sum, u) => sum + Math.max(0, u.balanceCents || 0), 0);
 
   const openTicketsCount = useMemo(
     () => tickets.filter((t) => t.status !== 'resolved').length,
     [tickets]
   );
 
+  const totalTicketsCount = Math.max(liveStats?.totalTickets ?? 0, tickets.length);
+
   const wholesaleCount = useMemo(
     () => tickets.filter((t) => t.ticketType === 'wholesale' && t.status !== 'resolved').length,
     [tickets]
   );
 
-  const totalRevenueKobo = useMemo(
-    () =>
-      orders
-        .filter((o) => o.status !== 'refunded')
-        .reduce((sum, o) => sum + Math.max(0, o.costCents || 0), 0),
-    [orders]
-  );
+  const activeOrdersCount = useMemo(() => {
+    const loadedActive = orders.filter((o) => o.status === 'active').length;
+    return liveStats ? Math.max(liveStats.activeOrders, loadedActive) : loadedActive;
+  }, [orders, liveStats]);
+
+  const totalOrdersCount = Math.max(liveStats?.totalOrders ?? 0, orders.length);
+
+  const totalRevenueKobo =
+    liveStats?.totalRevenueKobo ??
+    orders
+      .filter((o) => o.status !== 'refunded')
+      .reduce((sum, o) => sum + Math.max(0, o.costCents || 0), 0);
 
   const orderCountByUser = useMemo(() => {
     const map = new Map<string, number>();
@@ -422,11 +435,40 @@ export function AdminDashboardView({
     }
   };
 
+  const handleResolveOrder = async (ord: OrderRecord) => {
+    if (ord.status !== 'active') return;
+    setResolvingOrderId(ord.id);
+    try {
+      await adminResolveOrder(ord.ownerId, ord.id, ord.channelId);
+      setOrders((prev) =>
+        prev.map((item) => (item.id === ord.id ? { ...item, status: 'completed' } : item))
+      );
+      setLiveStats((prev) =>
+        prev ? { ...prev, activeOrders: Math.max(0, prev.activeOrders - 1) } : prev
+      );
+      onCopyToast(`Order ${ord.id} marked as completed`);
+    } catch (err) {
+      onCopyToast(err instanceof Error ? err.message : 'Failed to resolve order');
+    } finally {
+      setResolvingOrderId(null);
+    }
+  };
+
   const handleSavePricingForm = async (e: FormEvent) => {
     e.preventDefault();
     if (!isOwner) return;
-    const rate = Math.max(100, Math.min(10000, Math.round(Number(exchangeRateNgn) || 1650)));
-    const markup = Math.max(0, Math.min(50000, Math.round(Number(markupNgn) || 0)));
+    const rawRate = Number(exchangeRateNgn);
+    const rawMarkup = Number(markupNgn);
+    if (!Number.isFinite(rawRate) || rawRate < 100 || rawRate > 10000) {
+      onCopyToast('USD to NGN rate must be between ₦100 and ₦10,000');
+      return;
+    }
+    if (!Number.isFinite(rawMarkup) || rawMarkup < 0 || rawMarkup > 50000) {
+      onCopyToast('Markup must be between ₦0 and ₦50,000');
+      return;
+    }
+    const rate = Math.round(rawRate);
+    const markup = Math.round(rawMarkup);
     setIsSavingPricing(true);
     try {
       await onSavePlatformSettings({
@@ -435,6 +477,7 @@ export function AdminDashboardView({
         bankName,
         smsProvider,
       });
+      setPricingSavedAt(new Date().toISOString());
     } catch (err) {
       onCopyToast(err instanceof Error ? err.message : 'Could not save pricing settings');
     } finally {
@@ -504,8 +547,11 @@ export function AdminDashboardView({
         </button>
       </div>
 
-      {/* Clickable KPI Stat Cards: Owner sees all 4; Staff sees ONLY Registered Users & Open Tickets */}
-      <section className="grid grid-cols-2 gap-3" aria-label="Platform metrics">
+      {/* Clickable KPI Stat Cards: Owner sees full live stats; Staff sees operational counts only */}
+      <section
+        className={`grid ${isOwner ? 'grid-cols-2' : 'grid-cols-3'} gap-3`}
+        aria-label="Platform metrics"
+      >
         <button
           type="button"
           onClick={() => {
@@ -520,11 +566,11 @@ export function AdminDashboardView({
           }`}
         >
           <div className="flex items-center justify-between text-slate-500">
-            <span className="text-[11px] font-semibold">Registered Users</span>
+            <span className="text-[11px] font-semibold">Total Users</span>
             <Users className="w-4 h-4 text-[#7C3AED]" />
           </div>
           <div className="text-xl font-extrabold text-slate-900 font-mono tabular-nums">
-            {users.length}
+            {totalUsersCount.toLocaleString()}
           </div>
           <div className="text-[10px] text-slate-400 flex items-center justify-between">
             <span>
@@ -580,23 +626,23 @@ export function AdminDashboardView({
             <Ticket className="w-4 h-4 text-amber-500" />
           </div>
           <div className="text-xl font-extrabold text-slate-900 font-mono tabular-nums">
-            {openTicketsCount}
+            {openTicketsCount.toLocaleString()}
           </div>
           <div className="text-[10px] text-slate-400 flex items-center justify-between">
             <span>
-              {wholesaleCount} wholesale · {tickets.length} total
+              {wholesaleCount} wholesale · {totalTicketsCount} total
             </span>
             <ChevronRight className="w-3 h-3 text-slate-300" />
           </div>
         </button>
 
-        {isOwner && (
+        {isOwner ? (
           <button
             type="button"
             onClick={() => {
               setOrderOwnerFilter(null);
               setOrderSearch('');
-              setOrderFilter('all');
+              setOrderFilter('active');
               setActiveTab('orders');
             }}
             className={`text-left bg-white border rounded-2xl p-3.5 shadow-xs space-y-1 transition-all cursor-pointer active:scale-[0.98] ${
@@ -613,7 +659,36 @@ export function AdminDashboardView({
               {formatNaira(totalRevenueKobo)}
             </div>
             <div className="text-[10px] text-slate-400 flex items-center justify-between">
-              <span>{orders.length} total orders</span>
+              <span>
+                {activeOrdersCount} active · {totalOrdersCount} total
+              </span>
+              <ChevronRight className="w-3 h-3 text-slate-300" />
+            </div>
+          </button>
+        ) : (
+          <button
+            type="button"
+            onClick={() => {
+              setOrderOwnerFilter(null);
+              setOrderSearch('');
+              setOrderFilter('active');
+              setActiveTab('orders');
+            }}
+            className={`text-left bg-white border rounded-2xl p-3.5 shadow-xs space-y-1 transition-all cursor-pointer active:scale-[0.98] ${
+              activeTab === 'orders'
+                ? 'border-emerald-400 ring-2 ring-emerald-100'
+                : 'border-purple-100 hover:border-emerald-300'
+            }`}
+          >
+            <div className="flex items-center justify-between text-slate-500">
+              <span className="text-[11px] font-semibold">Active Orders</span>
+              <ShoppingBag className="w-4 h-4 text-emerald-600" />
+            </div>
+            <div className="text-xl font-extrabold text-slate-900 font-mono tabular-nums">
+              {activeOrdersCount.toLocaleString()}
+            </div>
+            <div className="text-[10px] text-slate-400 flex items-center justify-between">
+              <span>{totalOrdersCount} total</span>
               <ChevronRight className="w-3 h-3 text-slate-300" />
             </div>
           </button>
@@ -1348,19 +1423,32 @@ export function AdminDashboardView({
                       </button>
                     </div>
 
-                    <div className="text-right shrink-0 space-y-0.5">
+                    <div className="text-right shrink-0 space-y-1">
                       {isOwner && (
                         <div className="text-xs font-extrabold font-mono text-slate-900 tabular-nums">
                           {formatNaira(ord.costCents)}
                         </div>
                       )}
-                      <button
-                        type="button"
-                        onClick={() => copyText(ord.id, `Copied Order ID ${ord.id}`)}
-                        className="text-[10px] font-mono text-slate-400 hover:text-[#7C3AED] cursor-pointer"
-                      >
-                        {ord.id}
-                      </button>
+                      <div>
+                        <button
+                          type="button"
+                          onClick={() => copyText(ord.id, `Copied Order ID ${ord.id}`)}
+                          className="text-[10px] font-mono text-slate-400 hover:text-[#7C3AED] cursor-pointer"
+                        >
+                          {ord.id}
+                        </button>
+                      </div>
+                      {ord.status === 'active' && (
+                        <button
+                          type="button"
+                          disabled={resolvingOrderId === ord.id}
+                          onClick={() => void handleResolveOrder(ord)}
+                          className="px-2.5 py-1 rounded-lg bg-emerald-50 hover:bg-emerald-100 text-emerald-700 border border-emerald-200 text-[10px] font-bold inline-flex items-center gap-1 cursor-pointer disabled:opacity-60"
+                        >
+                          <CheckCircle2 className="w-3 h-3" />
+                          <span>{resolvingOrderId === ord.id ? 'Saving...' : 'Mark Resolved'}</span>
+                        </button>
+                      )}
                     </div>
                   </div>
                 );
@@ -1451,8 +1539,8 @@ export function AdminDashboardView({
                   onChange={(e) => setBankName(e.target.value as PlatformSettings['bankName'])}
                   className="w-full px-3 py-2.5 text-xs font-semibold bg-slate-50 border border-slate-200 rounded-xl text-slate-900 focus:outline-none focus:border-[#7C3AED] cursor-pointer"
                 >
-                  <option value="Wema Bank">Wema Bank</option>
                   <option value="Moniepoint">Moniepoint</option>
+                  <option value="Wema Bank">Wema Bank</option>
                 </select>
               </div>
 
@@ -1471,12 +1559,28 @@ export function AdminDashboardView({
                   }
                   className="w-full px-3 py-2.5 text-xs font-semibold bg-slate-50 border border-slate-200 rounded-xl text-slate-900 focus:outline-none focus:border-[#7C3AED] cursor-pointer"
                 >
+                  <option value="smspool">SMSPool</option>
                   <option value="5sim">5sim.net</option>
                   <option value="sms-activate">SMS-Activate</option>
                   <option value="daisysms">DaisySMS</option>
                 </select>
               </div>
             </div>
+
+            {(pricingSavedAt || platformSettings.updatedAt) && (
+              <div className="text-[11px] text-emerald-700 bg-emerald-50 border border-emerald-200 rounded-xl px-3 py-2 flex items-center gap-1.5">
+                <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
+                <span>
+                  Synced live via Firestore · Last updated{' '}
+                  {new Date(pricingSavedAt || platformSettings.updatedAt || '').toLocaleString([], {
+                    month: 'short',
+                    day: 'numeric',
+                    hour: '2-digit',
+                    minute: '2-digit',
+                  })}
+                </span>
+              </div>
+            )}
 
             <button
               type="submit"

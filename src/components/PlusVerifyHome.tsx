@@ -4,6 +4,7 @@ import {
   CalendarClock,
   Clock,
   CreditCard,
+  Download,
   Eye,
   EyeOff,
   FilePlus2,
@@ -11,6 +12,7 @@ import {
   Gift,
   LayoutGrid,
   MessageSquareText,
+  Plane,
   Plus,
   ReceiptText,
   Smartphone,
@@ -22,23 +24,27 @@ import type { DigitalServiceKind } from './DigitalServicesView';
 interface PlusVerifyHomeProps {
   userProfile: UserProfile;
   activeChannels: Channel[];
+  showGetApp?: boolean;
   onOpenFund: () => void;
   onGoBuyNumber: () => void;
   onOpenRent30Day: () => void;
   onGoHistory: () => void;
   onOpenActiveInbox: (channelId?: string) => void;
   onOpenDigitalService: (service: DigitalServiceKind) => void;
+  onGetApp: () => void;
 }
 
 export function PlusVerifyHome({
   userProfile,
   activeChannels,
+  showGetApp = true,
   onOpenFund,
   onGoBuyNumber,
   onOpenRent30Day,
   onGoHistory,
   onOpenActiveInbox,
   onOpenDigitalService,
+  onGetApp,
 }: PlusVerifyHomeProps) {
   const [hideBalance, setHideBalance] = useState(false);
 
@@ -198,6 +204,34 @@ export function PlusVerifyHome({
               Gift Card
             </span>
           </button>
+
+          <button
+            type="button"
+            onClick={() => onOpenDigitalService('travel-esim')}
+            className="flex flex-col items-center text-center gap-2 p-2.5 rounded-2xl hover:bg-slate-50 active:bg-slate-100 transition-colors cursor-pointer"
+          >
+            <div className="w-12 h-12 rounded-2xl bg-[#ECFEFF] text-[#0891B2] flex items-center justify-center">
+              <Plane className="w-5 h-5" />
+            </div>
+            <span className="text-[11px] font-semibold text-slate-800 leading-tight">
+              Travel eSIM
+            </span>
+          </button>
+
+          {showGetApp && (
+            <button
+              type="button"
+              onClick={onGetApp}
+              className="flex flex-col items-center text-center gap-2 p-2.5 rounded-2xl hover:bg-slate-50 active:bg-slate-100 transition-colors cursor-pointer"
+            >
+              <div className="w-12 h-12 rounded-2xl bg-[#EEF2FF] text-[#4F46E5] flex items-center justify-center">
+                <Download className="w-5 h-5" />
+              </div>
+              <span className="text-[11px] font-semibold text-slate-800 leading-tight">
+                Get App
+              </span>
+            </button>
+          )}
         </div>
       </section>
 

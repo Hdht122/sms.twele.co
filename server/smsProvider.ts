@@ -1,4 +1,4 @@
-export type LiveSmsProvider = '5sim' | 'sms-activate' | 'daisysms';
+export type LiveSmsProvider = '5sim' | 'sms-activate' | 'daisysms' | 'smspool';
 export type SmsProviderMode = LiveSmsProvider | 'simulation';
 
 export interface SmsProviderConfig {
@@ -42,6 +42,9 @@ export function getSmsProviderConfig(): SmsProviderConfig {
     return { configured: false, provider: 'simulation' };
   }
 
+  if (rawProvider === 'smspool' || rawProvider === 'sms-pool') {
+    return { configured: true, provider: 'smspool' };
+  }
   if (rawProvider === 'sms-activate' || rawProvider === 'smsactivate') {
     return { configured: true, provider: 'sms-activate' };
   }
@@ -254,6 +257,89 @@ function mapSmsActivateService(platformName: string): string {
   return 'ot';
 }
 
+const SMSPOOL_API_BASE = 'https://api.smspool.net';
+
+const SMSPOOL_COUNTRY_OVERRIDES: Record<string, string> = {
+  UK: 'GB',
+  USA: 'US',
+};
+
+const SMSPOOL_SERVICES: Record<string, string> = {
+  whatsapp: 'WhatsApp',
+  telegram: 'Telegram',
+  tiktok: 'TikTok',
+  instagram: 'Instagram',
+  google: 'Google',
+  gmail: 'Google',
+  facebook: 'Facebook',
+  twitter: 'Twitter',
+  x: 'Twitter',
+  openai: 'OpenAI',
+  chatgpt: 'OpenAI',
+  paypal: 'PayPal',
+  amazon: 'Amazon',
+  discord: 'Discord',
+  uber: 'Uber',
+  microsoft: 'Microsoft',
+  apple: 'Apple',
+  snapchat: 'Snapchat',
+  tinder: 'Tinder',
+  signal: 'Signal',
+  viber: 'Viber',
+  cashapp: 'Cash App',
+  'cash app': 'Cash App',
+  binance: 'Binance',
+  coinbase: 'Coinbase',
+  netflix: 'Netflix',
+  spotify: 'Spotify',
+  linkedin: 'LinkedIn',
+  steam: 'Steam',
+  ebay: 'eBay',
+  airbnb: 'Airbnb',
+  yahoo: 'Yahoo',
+  venmo: 'Venmo',
+  wise: 'Wise',
+  revolut: 'Revolut',
+};
+
+function mapSmsPoolCountry(region: string): string {
+  const code = region.trim().toUpperCase();
+  if (SMSPOOL_COUNTRY_OVERRIDES[code]) return SMSPOOL_COUNTRY_OVERRIDES[code];
+  if (/^[A-Z]{2}$/.test(code)) return code;
+  return 'US';
+}
+
+function mapSmsPoolService(platformName: string): string {
+  const cleaned = platformName
+    .replace(/\(30d\)/gi, '')
+    .split('/')[0]
+    .trim();
+  const lower = cleaned.toLowerCase();
+  if (SMSPOOL_SERVICES[lower]) return SMSPOOL_SERVICES[lower];
+  for (const [key, val] of Object.entries(SMSPOOL_SERVICES)) {
+    if (lower.includes(key)) return val;
+  }
+  const safeName = cleaned.replace(/[^a-zA-Z0-9 ._-]/g, '').trim().slice(0, 48);
+  return safeName || 'Other';
+}
+
+function extractSmsPoolErrorMessage(payload: {
+  message?: unknown;
+  errors?: Array<{ message?: unknown }> | unknown;
+}): string {
+  if (typeof payload.message === 'string' && payload.message.trim()) {
+    return payload.message.trim();
+  }
+  if (Array.isArray(payload.errors)) {
+    const first = payload.errors.find(
+      (item): item is { message: string } =>
+        Boolean(item) && typeof item === 'object' && typeof (item as { message?: unknown }).message === 'string'
+    );
+    if (first?.message.trim()) return first.message.trim();
+  }
+  return '';
+}
+
 function formatPhone(raw: string): string {
   const trimmed = raw.trim();
   if (!trimmed) return trimmed;
@@ -270,6 +356,97 @@ export async function orderLiveNumber(input: {
     throw new Error('Live SMS provider is not configured.');
   }
   const apiKey = getApiKey();
+
+  if (config.provider === 'smspool') {
+    const country = mapSmsPoolCountry(input.region);
+    const service = mapSmsPoolService(input.platformName);
+
+    const body = new URLSearchParams({
+      key: apiKey,
+      country,
+      service,
+    });
+
+    const res = await fetch(`${SMSPOOL_API_BASE}/purchase/sms`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/x-www-form-urlencoded',
+        Accept: 'application/json',
+      },
+      body: body.toString(),
+      signal: AbortSignal.timeout(15000),
+    });
+
+    const rawText = await res.text();
+    let data: {
+      success?: number | string | boolean;
+      order_id?: string | number;
+      orderid?: string | number;
+      number?: string | number;
+      phonenumber?: string | number;
+      cc?: string | number;
+      expires_in?: number | string;
+      message?: string;
+      errors?: Array<{ message?: string }>;
+    } = {};
+
+    try {
+      data = JSON.parse(rawText);
+    } catch {
+      throw new Error(`SMSPool returned an unexpected response (${res.status}).`);
+    }
+
+    const isSuccess = data.success === 1 || data.success === '1' || data.success === true;
+    const orderId = String(data.order_id ?? data.orderid ?? '').trim();
+    const rawNumber = data.number !== undefined && data.number !== null ? String(data.number).trim() : '';
+    const rawLocal = data.phonenumber !== undefined && data.phonenumber !== null ? String(data.phonenumber).trim() : '';
+    const rawCc = data.cc !== undefined && data.cc !== null ? String(data.cc).replace(/^\+/, '').trim() : '';
+
+    let combinedPhone = '';
+    if (rawNumber) {
+      const digitsOnly = rawNumber.replace(/^\+/, '');
+      combinedPhone = rawCc && !digitsOnly.startsWith(rawCc) ? `${rawCc}${digitsOnly}` : digitsOnly;
+    } else if (rawLocal) {
+      const digitsOnly = rawLocal.replace(/^\+/, '');
+      combinedPhone = rawCc && !digitsOnly.startsWith(rawCc) ? `${rawCc}${digitsOnly}` : digitsOnly;
+    }
+
+    if (!res.ok || !isSuccess || !orderId || !combinedPhone) {
+      const providerMsg = extractSmsPoolErrorMessage(data);
+      const lowerMsg = providerMsg.toLowerCase();
+      if (lowerMsg.includes('balance') || lowerMsg.includes('fund')) {
+        throw new Error('Live SMS provider balance is low. Please top up your SMSPool account.');
+      }
+      if (
+        lowerMsg.includes('stock') ||
+        lowerMsg.includes('pool') ||
+        lowerMsg.includes('available') ||
+        lowerMsg.includes('no number')
+      ) {
+        throw new Error(
+          `No live ${input.region} numbers currently in stock for ${input.platformName}. Try another country.`
+        );
+      }
+      throw new Error(
+        providerMsg
+          ? `SMSPool rejected the order: ${providerMsg.slice(0, 140)}`
+          : `SMSPool could not fulfill this ${input.region} ${input.platformName} order right now.`
+      );
+    }
+
+    const expiresInSec = Number(data.expires_in);
+    const expiresAtMs =
+      Number.isFinite(expiresInSec) && expiresInSec > 0
+        ? Date.now() + Math.round(expiresInSec * 1000)
+        : null;
+
+    return {
+      provider: 'smspool',
+      providerOrderId: orderId,
+      phoneNumber: formatPhone(combinedPhone),
+      expiresAtMs,
+    };
+  }
 
   if (config.provider === '5sim') {
     const country = encodeURIComponent(mapFiveSimCountry(input.region));
@@ -392,6 +569,70 @@ export async function checkLiveOrderStatus(
 ): Promise<ProviderOrderStatus> {
   const apiKey = getApiKey();
 
+  if (provider === 'smspool') {
+    const body = new URLSearchParams({
+      key: apiKey,
+      orderid: providerOrderId,
+    });
+
+    const res = await fetch(`${SMSPOOL_API_BASE}/sms/check`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/x-www-form-urlencoded',
+        Accept: 'application/json',
+      },
+      body: body.toString(),
+      signal: AbortSignal.timeout(12000),
+    });
+
+    if (!res.ok) {
+      throw new Error(`Unable to check SMSPool order (${res.status}).`);
+    }
+
+    const data = (await res.json()) as {
+      status?: number | string;
+      sms?: string | number | null;
+      full_sms?: string | null;
+      timestamp?: string | number;
+    };
+
+    const statusNum = Number(data.status);
+    const rawCode =
+      data.sms !== undefined && data.sms !== null && String(data.sms).trim()
+        ? String(data.sms).trim()
+        : null;
+    const rawFullSms =
+      typeof data.full_sms === 'string' && data.full_sms.trim() ? data.full_sms.trim() : null;
+
+    const messages: ProviderSmsItem[] =
+      rawCode || rawFullSms
+        ? [
+            {
+              from: 'Verification SMS',
+              body: rawFullSms || `Your verification code is ${rawCode}`,
+              code: rawCode,
+              receivedAt: new Date().toISOString(),
+            },
+          ]
+        : [];
+
+    let mappedStatus: ProviderOrderStatus['status'] = 'pending';
+    if (statusNum === 3 || messages.length > 0) {
+      mappedStatus = 'received';
+    } else if (statusNum === 2) {
+      mappedStatus = 'expired';
+    } else if (statusNum === 5 || statusNum === 6) {
+      mappedStatus = 'canceled';
+    }
+
+    return {
+      provider: 'smspool',
+      providerOrderId,
+      status: mappedStatus,
+      messages,
+    };
+  }
+
   if (provider === '5sim') {
     const safeId = encodeURIComponent(providerOrderId);
     const res = await fetch(`https://5sim.net/v1/user/check/${safeId}`, {
@@ -512,6 +753,38 @@ export async function cancelLiveOrder(
 ): Promise<{ ok: boolean; status: string }> {
   const apiKey = getApiKey();
 
+  if (provider === 'smspool') {
+    const body = new URLSearchParams({
+      key: apiKey,
+      orderid: providerOrderId,
+    });
+
+    const res = await fetch(`${SMSPOOL_API_BASE}/sms/cancel`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/x-www-form-urlencoded',
+        Accept: 'application/json',
+      },
+      body: body.toString(),
+      signal: AbortSignal.timeout(12000),
+    });
+
+    const rawText = await res.text();
+    try {
+      const data = JSON.parse(rawText) as {
+        success?: number | string | boolean;
+        message?: string;
+      };
+      const ok = res.ok && (data.success === 1 || data.success === '1' || data.success === true);
+      return {
+        ok,
+        status: ok ? 'canceled' : String(data.message || `http_${res.status}`).slice(0, 120),
+      };
+    } catch {
+      return { ok: false, status: `http_${res.status}` };
+    }
+  }
+
   if (provider === '5sim') {
     const safeId = encodeURIComponent(providerOrderId);
     const res = await fetch(`https://5sim.net/v1/user/cancel/${safeId}`, {
@@ -560,6 +833,11 @@ export async function finishLiveOrder(
   providerOrderId: string
 ): Promise<void> {
   const apiKey = getApiKey();
+
+  if (provider === 'smspool') {
+    // SMSPool automatically completes orders upon SMS receipt.
+    return;
+  }
 
   if (provider === '5sim') {
     const safeId = encodeURIComponent(providerOrderId);

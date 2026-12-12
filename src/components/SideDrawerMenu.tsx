@@ -1,12 +1,14 @@
 import {
   CalendarClock,
   CreditCard,
+  Download,
   FileText,
   Gamepad2,
   Gift,
   Headphones,
   LayoutGrid,
   MessageSquareText,
+  Plane,
   PlaySquare,
   Receipt,
   ShieldCheck,
@@ -21,6 +23,7 @@ interface SideDrawerMenuProps {
   isOpen: boolean;
   activeNumbersCount: number;
   adminRole?: AdminRole | null;
+  showGetApp?: boolean;
   onClose: () => void;
   onGoHome: () => void;
   onGoBuyNumber: () => void;
@@ -32,12 +35,14 @@ interface SideDrawerMenuProps {
   onGoProfile: () => void;
   onGoAdmin?: () => void;
   onOpenDigitalService: (service: DigitalServiceKind) => void;
+  onGetApp?: () => void;
 }
 
 export function SideDrawerMenu({
   isOpen,
   activeNumbersCount,
   adminRole = null,
+  showGetApp = false,
   onClose,
   onGoHome,
   onGoBuyNumber,
@@ -49,6 +54,7 @@ export function SideDrawerMenu({
   onGoProfile,
   onGoAdmin,
   onOpenDigitalService,
+  onGetApp,
 }: SideDrawerMenuProps) {
   if (!isOpen) return null;
 
@@ -113,10 +119,12 @@ export function SideDrawerMenu({
             {navItem('Virtual & Brand Card', CreditCard, () => onOpenDigitalService('virtual-card'))}
             {navItem('Game Top Up', Gamepad2, () => onOpenDigitalService('game-topup'))}
             {navItem('Gift Card', Gift, () => onOpenDigitalService('gift-card'))}
+            {navItem('Travel eSIM', Plane, () => onOpenDigitalService('travel-esim'))}
             {navItem('Number History', FileText, onGoHistory)}
             {navItem('Tutorial', PlaySquare, onGoTutorial)}
             {navItem('Support', Headphones, onGoSupport)}
             {navItem('Profile', User, onGoProfile)}
+            {showGetApp && onGetApp && navItem('Get App', Download, onGetApp)}
           </div>
         </div>
 

@@ -15,6 +15,10 @@
     overflow-x: clip;
     overscroll-behavior-x: none;
     -webkit-text-size-adjust: 100%;
+    -webkit-user-select: none;
+    user-select: none;
+    -webkit-touch-callout: none;
+    -webkit-tap-highlight-color: transparent;
   }
 
   html {
@@ -28,6 +32,25 @@
   select,
   textarea {
     touch-action: manipulation;
+  }
+
+  button,
+  a,
+  img,
+  svg {
+    -webkit-user-select: none;
+    user-select: none;
+    -webkit-touch-callout: none;
+    -webkit-user-drag: none;
+  }
+
+  input,
+  textarea,
+  [contenteditable="true"],
+  .select-text {
+    -webkit-user-select: text;
+    user-select: text;
+    -webkit-touch-callout: default;
   }
 
   input:not([type="checkbox"]):not([type="radio"]),

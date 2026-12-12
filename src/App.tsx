@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { onAuthStateChanged, signOut, type User } from 'firebase/auth';
+import { onAuthStateChanged, sendEmailVerification, signOut, type User } from 'firebase/auth';
 import {
   collection,
   doc,
@@ -26,7 +26,9 @@ import { AppBackground } from './components/AppBackground';
 import { BuyNumberHome } from './components/BuyNumberHome';
 import { DigitalServicesView, type DigitalServiceKind } from './components/DigitalServicesView';
 import { FundWalletModal } from './components/FundWalletModal';
+import { GetAppModal } from './components/GetAppModal';
 import { LoginPortal } from './components/LoginPortal';
+import { OfflineIndicator } from './components/OfflineIndicator';
 import { OrderHistoryView } from './components/OrderHistoryView';
 import { PlusVerifyHome } from './components/PlusVerifyHome';
 import { ProfileView } from './components/ProfileView';
@@ -34,6 +36,7 @@ import { SideDrawerMenu } from './components/SideDrawerMenu';
 import { StaffInvitePortal } from './components/StaffInvitePortal';
 import { SupportView } from './components/SupportView';
 import { TutorialView } from './components/TutorialView';
+import { usePWAInstall } from './hooks/usePWAInstall';
 import { OperationType, auth, db, handleFirestoreError } from './firebase';
 import { SERVICE_OPTIONS, formatNaira, normalizeAddress } from './lib/catalog';
 import {
@@ -45,6 +48,7 @@ import {
 } from './lib/smsClient';
 import { buildDefaultUsername } from './lib/usernameAuth';
 import {
+  BOOTSTRAP_ADMIN_EMAIL,
   completeOrder,
   createSupportTicket,
   deductWalletBalance,
@@ -89,9 +93,17 @@ type HomeSection = 'dashboard' | 'inbox' | 'services';
 const DEFAULT_PLATFORM_SETTINGS: PlatformSettings = {
   exchangeRateNgn: 1650,
   markupNgn: 350,
-  bankName: 'Wema Bank',
-  smsProvider: '5sim',
+  bankName: 'Moniepoint',
+  smsProvider: 'smspool',
 };
+
+function isAdminPath(): boolean {
+  try {
+    return window.location.pathname.replace(/\/+$/, '') === '/admin';
+  } catch {
+    return false;
+  }
+}
 
 function readStaffInviteFromUrl(): { token: string; email: string } | null {
   try {
@@ -133,7 +145,17 @@ export default function App() {
     }
   });
   const [isFundModalOpen, setIsFundModalOpen] = useState(false);
+  const [isGetAppModalOpen, setIsGetAppModalOpen] = useState(false);
+  const {
+    isInstallable: isPwaInstallable,
+    isInstalled: isPwaInstalled,
+    platform: pwaPlatform,
+    install: promptPwaInstall,
+  } = usePWAInstall();
   const [adminRole, setAdminRole] = useState<AdminRole | null>(null);
+  const [wantsAdminRoute, setWantsAdminRoute] = useState<boolean>(() => isAdminPath());
+  const [isSendingOwnerVerify, setIsSendingOwnerVerify] = useState(false);
+  const [isRefreshingOwnerVerify, setIsRefreshingOwnerVerify] = useState(false);
   const [pendingStaffInvite, setPendingStaffInvite] = useState<{
     token: string;
     email: string;
@@ -182,6 +204,9 @@ export default function App() {
       ]);
       setUserProfile(profile);
       setAdminRole(role);
+      if (role && isAdminPath()) {
+        setActiveTab('admin');
+      }
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Unable to reach database.';
       setProfileLoadError(
@@ -217,6 +242,33 @@ export default function App() {
 
   const uid = user?.uid ?? null;
   const isProfileReady = Boolean(uid && userProfile && userProfile.uid === uid);
+
+  useEffect(() => {
+    const onPopState = () => {
+      const onAdmin = isAdminPath();
+      setWantsAdminRoute(onAdmin);
+      if (onAdmin && adminRole) {
+        setActiveTab('admin');
+      } else if (!onAdmin && activeTab === 'admin') {
+        setActiveTab('home');
+      }
+    };
+    window.addEventListener('popstate', onPopState);
+    return () => window.removeEventListener('popstate', onPopState);
+  }, [adminRole, activeTab]);
+
+  useEffect(() => {
+    try {
+      const onAdmin = isAdminPath();
+      if (activeTab === 'admin' && adminRole && !onAdmin) {
+        window.history.replaceState({}, '', '/admin');
+      } else if (activeTab !== 'admin' && onAdmin && !(!adminRole && wantsAdminRoute)) {
+        window.history.replaceState({}, '', '/');
+      }
+    } catch {
+      // Ignore history API restrictions
+    }
+  }, [activeTab, adminRole, wantsAdminRoute]);
 
   useEffect(() => {
     const resetViewportTop = () => {
@@ -447,7 +499,7 @@ export default function App() {
     if (!user || !userProfile) return;
 
     let addressOverride: string | undefined;
-    let provider: '5sim' | 'sms-activate' | 'daisysms' | 'simulation' = 'simulation';
+    let provider: '5sim' | 'sms-activate' | 'daisysms' | 'smspool' | 'simulation' = 'simulation';
     let providerOrderId: string | undefined;
     let expiresAtMsOverride: number | null | undefined;
 
@@ -729,10 +781,56 @@ export default function App() {
   );
 
   const handleSavePlatformSettings = async (next: PlatformSettings) => {
-    if (!user || adminRole !== 'owner') return;
+    if (!user || adminRole !== 'owner') {
+      throw new Error('Only the platform Owner can modify pricing and settings.');
+    }
     await saveGlobalPlatformSettings(user.uid, next);
-    setPlatformSettings(next);
-    showToast('Global pricing & settings updated');
+    setPlatformSettings({
+      ...next,
+      updatedBy: user.uid,
+      updatedAt: new Date().toISOString(),
+    });
+    showToast('Global pricing & settings saved live');
+  };
+
+  const isUnverifiedOwner = Boolean(
+    user &&
+      !user.emailVerified &&
+      user.email?.toLowerCase() === BOOTSTRAP_ADMIN_EMAIL.toLowerCase()
+  );
+
+  const handleSendOwnerVerification = async () => {
+    if (!user) return;
+    setIsSendingOwnerVerify(true);
+    try {
+      await sendEmailVerification(user);
+      showToast(`Verification email sent to ${user.email}`);
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Unable to send verification email');
+    } finally {
+      setIsSendingOwnerVerify(false);
+    }
+  };
+
+  const handleRefreshOwnerVerification = async () => {
+    if (!user) return;
+    setIsRefreshingOwnerVerify(true);
+    try {
+      await user.reload();
+      await user.getIdToken(true);
+      const nextRole = await getUserAdminRole(user);
+      setAdminRole(nextRole);
+      if (nextRole === 'owner') {
+        setActiveTab('admin');
+        showToast('Owner email verified — Admin Dashboard unlocked!');
+      } else {
+        showToast('Email not verified yet — please click the link in your inbox first.');
+      }
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Unable to refresh verification status');
+    } finally {
+      setIsRefreshingOwnerVerify(false);
+    }
   };
 
   const handleSignOut = async () => {
@@ -930,6 +1028,17 @@ export default function App() {
     navigateHomeSection('services');
   };
 
+  const handleOpenGetApp = async () => {
+    if (isPwaInstallable) {
+      const accepted = await promptPwaInstall();
+      if (accepted) {
+        showToast('TweleSMS added to your Home Screen!');
+        return;
+      }
+    }
+    setIsGetAppModalOpen(true);
+  };
+
   return (
     <div className="relative min-h-screen w-full max-w-full overflow-x-clip flex flex-col text-slate-900">
       <AppBackground />
@@ -1085,6 +1194,7 @@ export default function App() {
           <PlusVerifyHome
             userProfile={userProfile}
             activeChannels={activeChannelsList}
+            showGetApp={!isPwaInstalled}
             onOpenFund={() => setIsFundModalOpen(true)}
             onGoBuyNumber={() => setActiveTab('buy-numbers')}
             onOpenRent30Day={() => {
@@ -1102,6 +1212,7 @@ export default function App() {
               navigateHomeSection('inbox');
             }}
             onOpenDigitalService={openDigitalService}
+            onGetApp={() => void handleOpenGetApp()}
           />
         )}
 
@@ -1215,6 +1326,38 @@ export default function App() {
           />
         )}
 
+        {isUnverifiedOwner && (
+          <div className="max-w-xl mx-auto px-4 pt-3">
+            <div className="rounded-2xl bg-purple-50 border border-purple-200 p-4 space-y-2.5 shadow-xs">
+              <div className="text-xs font-bold text-[#5B21B6]">
+                Verify Owner Email to Unlock Admin Dashboard (/admin)
+              </div>
+              <p className="text-[11px] text-slate-600 leading-relaxed">
+                Your Owner account ({userProfile.email}) is signed in with Email &amp; Password.
+                Verify your email once to unlock Owner controls and live pricing updates.
+              </p>
+              <div className="flex flex-wrap gap-2">
+                <button
+                  type="button"
+                  disabled={isSendingOwnerVerify}
+                  onClick={() => void handleSendOwnerVerification()}
+                  className="px-3.5 py-2 rounded-xl bg-[#7C3AED] hover:bg-purple-700 disabled:opacity-60 text-white text-xs font-bold cursor-pointer"
+                >
+                  {isSendingOwnerVerify ? 'Sending...' : 'Send Verification Email'}
+                </button>
+                <button
+                  type="button"
+                  disabled={isRefreshingOwnerVerify}
+                  onClick={() => void handleRefreshOwnerVerification()}
+                  className="px-3.5 py-2 rounded-xl bg-white hover:bg-purple-100 border border-purple-200 text-[#7C3AED] text-xs font-bold cursor-pointer disabled:opacity-60"
+                >
+                  {isRefreshingOwnerVerify ? 'Checking...' : "I've Verified — Refresh"}
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
+
         {activeTab === 'admin' && adminRole && (
           <AdminDashboardView
             adminRole={adminRole}
@@ -1306,6 +1449,7 @@ export default function App() {
         isOpen={isDrawerOpen}
         activeNumbersCount={activeNumbersCount}
         adminRole={adminRole}
+        showGetApp={!isPwaInstalled}
         onClose={() => setIsDrawerOpen(false)}
         onGoHome={() => navigateHomeSection('dashboard')}
         onGoBuyNumber={() => setActiveTab('buy-numbers')}
@@ -1325,6 +1469,7 @@ export default function App() {
         onGoProfile={() => setActiveTab('profile')}
         onGoAdmin={() => setActiveTab('admin')}
         onOpenDigitalService={openDigitalService}
+        onGetApp={() => void handleOpenGetApp()}
       />
 
       {/* Toast Notification */}
@@ -1344,6 +1489,23 @@ export default function App() {
         onClose={() => setIsFundModalOpen(false)}
         onGoSupport={() => setActiveTab('support')}
       />
+
+      <GetAppModal
+        isOpen={isGetAppModalOpen}
+        isInstallable={isPwaInstallable}
+        isInstalled={isPwaInstalled}
+        detectedPlatform={pwaPlatform}
+        onInstallPrompt={async () => {
+          const accepted = await promptPwaInstall();
+          if (accepted) {
+            showToast('TweleSMS added to your Home Screen!');
+          }
+          return accepted;
+        }}
+        onClose={() => setIsGetAppModalOpen(false)}
+      />
+
+      <OfflineIndicator />
     </div>
   );
 }

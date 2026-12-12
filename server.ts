@@ -16,7 +16,7 @@ import {
   settleMonnifyDepositAtomically,
   settlePaystackTransactionAtomically,
   verifyAdminIdToken,
-} from './server/firebaseAdmin';
+} from './server/firebaseAdmin.ts';
 import {
   CRYPTO_MAX_DEPOSIT_USD,
   CRYPTO_MIN_DEPOSIT_USD,
@@ -27,7 +27,7 @@ import {
   isValidCryptoOrderId,
   verifyNowPaymentsPayment,
   verifyNowPaymentsSignature,
-} from './server/cryptoPayments';
+} from './server/cryptoPayments.ts';
 import {
   createMoniepointReservedAccount,
   getMonnifyConfigStatus,
@@ -35,7 +35,7 @@ import {
   isValidMonnifyTransactionRef,
   verifyMonnifyTransaction,
   verifyMonnifyWebhookSignature,
-} from './server/monnify';
+} from './server/monnify.ts';
 import {
   PAYSTACK_GH_MAX_GHS,
   PAYSTACK_GH_MIN_GHS,
@@ -50,7 +50,7 @@ import {
   isValidPaystackReference,
   verifyPaystackSignature,
   verifyPaystackTransaction,
-} from './server/paystack';
+} from './server/paystack.ts';
 import {
   cancelLiveOrder,
   checkLiveOrderStatus,
@@ -58,7 +58,7 @@ import {
   getSmsProviderConfig,
   orderLiveNumber,
   type LiveSmsProvider,
-} from './server/smsProvider';
+} from './server/smsProvider.ts';
 
 dotenv.config();
 
@@ -1360,7 +1360,12 @@ async function startServer() {
   });
 
   // Live SMS/OTP Provider Proxy Routes (server-side API key only, Firebase Auth required)
-  const VALID_LIVE_PROVIDERS = new Set<LiveSmsProvider>(['5sim', 'sms-activate', 'daisysms']);
+  const VALID_LIVE_PROVIDERS = new Set<LiveSmsProvider>([
+    '5sim',
+    'sms-activate',
+    'daisysms',
+    'smspool',
+  ]);
   const SAFE_ORDER_ID_PATTERN = /^[a-zA-Z0-9_-]{1,128}$/;
 
   app.get('/api/sms/status', (_req, res) => {
@@ -1748,7 +1753,11 @@ async function startServer() {
   } else {
     const distDir = path.resolve(process.cwd(), 'dist');
     app.use(express.static(distDir));
-    app.get('/{*splat}', (_req, res) => {
+    app.use((req, res, next) => {
+      if ((req.method !== 'GET' && req.method !== 'HEAD') || req.path.startsWith('/api/')) {
+        next();
+        return;
+      }
       res.sendFile(path.join(distDir, 'index.html'));
     });
   }
