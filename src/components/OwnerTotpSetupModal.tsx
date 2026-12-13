@@ -118,7 +118,6 @@ export function OwnerTotpSetupModal({
           return;
         }
 
-        // Upgrade current session with TOTP-verified Owner custom token
         await signInWithCustomToken(auth, data.customToken);
         setBackupCodes(data.backupCodes);
         setStep('backup_codes');
@@ -260,13 +259,13 @@ export function OwnerTotpSetupModal({
   };
 
   const cardBody = (
-    <div className="relative w-full max-w-md mx-auto bg-[#16102B] border border-purple-500/30 rounded-3xl p-6 shadow-2xl shadow-purple-950/50 text-white space-y-5">
+    <div className="relative w-full max-w-md mx-auto bg-white/95 backdrop-blur-md border border-purple-100 rounded-3xl p-6 sm:p-7 shadow-xl shadow-purple-500/10 text-slate-900 space-y-5">
       {!isMandatory && onClose && step !== 'backup_codes' && (
         <button
           type="button"
           onClick={onClose}
           aria-label="Close authenticator setup"
-          className="absolute top-4 right-4 p-2 rounded-xl text-purple-200/70 hover:text-white hover:bg-white/10 cursor-pointer"
+          className="absolute top-4 right-4 p-2 rounded-lg text-slate-500 hover:text-slate-900 hover:bg-slate-100 cursor-pointer"
         >
           <X className="w-4 h-4" />
         </button>
@@ -274,32 +273,32 @@ export function OwnerTotpSetupModal({
 
       {/* Header */}
       <div className="text-center space-y-2">
-        <div className="w-14 h-14 rounded-2xl bg-gradient-to-br from-[#7C3AED] to-[#E11D74] shadow-lg shadow-purple-600/30 mx-auto flex items-center justify-center">
+        <div className="w-12 h-12 rounded-xl bg-[#5b11ed]/10 text-[#5b11ed] mx-auto flex items-center justify-center">
           {step === 'backup_codes' ? (
-            <KeyRound className="w-7 h-7 text-white" />
+            <KeyRound className="w-6 h-6" />
           ) : (
-            <ShieldCheck className="w-7 h-7 text-white" />
+            <ShieldCheck className="w-6 h-6" />
           )}
         </div>
-        <div className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-purple-500/20 border border-purple-400/30 text-[11px] font-bold text-purple-200">
-          <span>Owner Security · RFC 6238 TOTP</span>
-        </div>
-        <h2 className="text-xl font-bold font-display tracking-tight text-white">
+        <p className="text-xs font-semibold text-[#5b11ed]">
+          Owner Security · RFC 6238 TOTP
+        </p>
+        <h2 className="text-xl font-bold font-display tracking-tight text-slate-900">
           {step === 'backup_codes'
             ? 'Save Your 8 Backup Recovery Codes'
             : 'Set Up Owner Authenticator'}
         </h2>
-        <p className="text-xs text-purple-200/80 leading-relaxed">
+        <p className="text-xs text-slate-600 leading-relaxed">
           {step === 'backup_codes'
             ? 'Each recovery code can be used once if you lose access to your Authenticator app. These codes will not be shown again.'
-            : 'Scan the QR code below with Google Authenticator or Microsoft Authenticator, then enter the 6-digit code to activate.'}
+            : 'Scan the QR code with Google Authenticator or Microsoft Authenticator, then enter the 6-digit code to activate.'}
         </p>
       </div>
 
       {step === 'loading' && (
         <div className="py-10 flex flex-col items-center justify-center gap-3 text-center">
-          <Loader2 className="w-8 h-8 text-[#A855F7] animate-spin" />
-          <p className="text-xs text-purple-200">Generating encrypted TOTP secret &amp; QR code...</p>
+          <Loader2 className="w-7 h-7 text-[#5b11ed] animate-spin" />
+          <p className="text-xs text-slate-600">Generating TOTP secret &amp; QR code...</p>
         </div>
       )}
 
@@ -313,8 +312,7 @@ export function OwnerTotpSetupModal({
         >
           {qrCodeDataUrl ? (
             <div className="space-y-3">
-              {/* White QR contrast frame */}
-              <div className="bg-white rounded-2xl p-3.5 w-fit mx-auto shadow-lg">
+              <div className="bg-white border border-slate-200 rounded-xl p-3 w-fit mx-auto">
                 <img
                   src={qrCodeDataUrl}
                   alt="TweleSMS Owner Authenticator QR Code"
@@ -322,23 +320,22 @@ export function OwnerTotpSetupModal({
                 />
               </div>
 
-              {/* Manual Secret Copy Box */}
-              <div className="rounded-2xl bg-white/5 border border-purple-400/25 p-3 space-y-1.5">
-                <div className="flex items-center justify-between text-[11px] text-purple-200/80">
+              <div className="rounded-xl bg-slate-50 border border-slate-200 p-3 space-y-1.5">
+                <div className="flex items-center justify-between text-[11px] text-slate-600">
                   <span className="inline-flex items-center gap-1 font-semibold">
-                    <Smartphone className="w-3.5 h-3.5 text-[#F472B6]" />
+                    <Smartphone className="w-3.5 h-3.5 text-[#5b11ed]" />
                     <span>Manual Setup Key</span>
                   </span>
                   <button
                     type="button"
                     onClick={() => void copyManualSecret()}
-                    className="inline-flex items-center gap-1 text-[#F472B6] hover:text-pink-300 font-bold cursor-pointer"
+                    className="inline-flex items-center gap-1 text-[#5b11ed] hover:text-[#490bc4] font-semibold cursor-pointer"
                   >
                     {copiedSecret ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
                     <span>{copiedSecret ? 'Copied' : 'Copy Key'}</span>
                   </button>
                 </div>
-                <div className="font-mono text-xs tracking-wider text-white bg-black/30 rounded-xl px-3 py-2 break-all select-all text-center">
+                <div className="font-mono text-xs tracking-wider text-slate-900 bg-white border border-slate-200 rounded-lg px-3 py-2 break-all select-all text-center">
                   {manualSecret}
                 </div>
               </div>
@@ -348,7 +345,7 @@ export function OwnerTotpSetupModal({
               <button
                 type="button"
                 onClick={() => void initSetup()}
-                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-white/10 hover:bg-white/15 text-xs font-bold text-white cursor-pointer"
+                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-xs font-semibold text-slate-800 cursor-pointer"
               >
                 <RefreshCw className="w-3.5 h-3.5" />
                 <span>Retry QR Generation</span>
@@ -358,7 +355,7 @@ export function OwnerTotpSetupModal({
 
           {/* 6-Digit Verification Boxes */}
           <div className="space-y-2">
-            <label className="block text-center text-xs font-semibold text-purple-100">
+            <label className="block text-center text-xs font-semibold text-slate-700">
               Enter the 6-digit code from your Authenticator app
             </label>
             <div className="flex items-center justify-center gap-2">
@@ -379,14 +376,14 @@ export function OwnerTotpSetupModal({
                   onKeyDown={(e) => handleDigitKeyDown(idx, e)}
                   onPaste={handlePaste}
                   onFocus={(e) => e.currentTarget.select()}
-                  className="w-11 h-14 rounded-xl border border-purple-400/35 focus:border-[#E11D74] focus:ring-2 focus:ring-pink-500/30 bg-white/10 text-center text-xl font-mono font-bold text-white outline-none transition-all disabled:opacity-50"
+                  className="w-11 h-14 rounded-xl border border-slate-300 focus:border-[#5b11ed] focus:ring-2 focus:ring-[#5b11ed]/20 bg-white text-center text-xl font-mono font-bold text-slate-900 outline-none transition-colors disabled:opacity-50"
                 />
               ))}
             </div>
           </div>
 
           {errorMessage && (
-            <div className="rounded-xl bg-red-500/15 border border-red-400/40 px-3.5 py-2.5 text-xs text-red-200 leading-relaxed break-words">
+            <div className="rounded-xl bg-red-50 border border-red-200 px-3.5 py-2.5 text-xs text-red-700 leading-relaxed break-words">
               {errorMessage}
             </div>
           )}
@@ -394,7 +391,7 @@ export function OwnerTotpSetupModal({
           <button
             type="submit"
             disabled={isSubmitting || digits.join('').length !== 6}
-            className="w-full py-3.5 px-4 rounded-2xl bg-gradient-to-r from-[#7C3AED] to-[#E11D74] hover:opacity-95 disabled:opacity-50 text-white text-sm font-bold shadow-lg shadow-pink-600/25 flex items-center justify-center gap-2 cursor-pointer transition-opacity"
+            className="w-full min-h-[46px] py-3 px-4 rounded-2xl bg-gradient-to-r from-[#7C3AED] to-[#E11D74] hover:opacity-95 disabled:opacity-50 text-white text-sm font-bold shadow-md shadow-pink-500/20 flex items-center justify-center gap-2 cursor-pointer transition-opacity"
           >
             {isSubmitting ? (
               <>
@@ -410,11 +407,11 @@ export function OwnerTotpSetupModal({
           </button>
 
           {isMandatory && onSignOut && (
-            <div className="pt-2 border-t border-white/10 flex justify-center">
+            <div className="pt-3 border-t border-slate-200 flex justify-center">
               <button
                 type="button"
                 onClick={() => void onSignOut()}
-                className="inline-flex items-center gap-1.5 text-xs font-semibold text-purple-200/75 hover:text-white cursor-pointer"
+                className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-600 hover:text-slate-900 cursor-pointer"
               >
                 <LogOut className="w-3.5 h-3.5" />
                 <span>Sign out</span>
@@ -426,16 +423,16 @@ export function OwnerTotpSetupModal({
 
       {step === 'backup_codes' && (
         <div className="space-y-4">
-          <div className="rounded-2xl bg-emerald-500/15 border border-emerald-400/30 px-3.5 py-2.5 text-xs text-emerald-200 flex items-center gap-2">
-            <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
-            <span>Owner Authenticator is now active! Store these 8 recovery codes safely.</span>
+          <div className="rounded-xl bg-emerald-50 border border-emerald-200 px-3.5 py-2.5 text-xs text-emerald-800 flex items-center gap-2">
+            <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+            <span>Owner Authenticator is active. Store these 8 single-use recovery codes safely.</span>
           </div>
 
           <div className="grid grid-cols-2 gap-2">
             {backupCodes.map((code, idx) => (
               <div
                 key={idx}
-                className="rounded-xl bg-black/40 border border-purple-400/25 px-3 py-2 text-center font-mono text-sm font-bold tracking-wider text-purple-100 select-all"
+                className="rounded-xl bg-slate-50 border border-slate-200 px-3 py-2 text-center font-mono text-sm font-bold tracking-wider text-slate-900 select-all"
               >
                 {code}
               </div>
@@ -446,27 +443,27 @@ export function OwnerTotpSetupModal({
             <button
               type="button"
               onClick={() => void copyAllBackupCodes()}
-              className="py-2.5 px-3 rounded-xl bg-white/10 hover:bg-white/15 border border-white/15 text-xs font-bold text-white inline-flex items-center justify-center gap-1.5 cursor-pointer"
+              className="min-h-[40px] py-2 px-3 rounded-xl bg-slate-100 hover:bg-slate-200 text-xs font-semibold text-slate-800 inline-flex items-center justify-center gap-1.5 cursor-pointer"
             >
-              {copiedBackups ? <Check className="w-3.5 h-3.5 text-emerald-400" /> : <Copy className="w-3.5 h-3.5" />}
+              {copiedBackups ? <Check className="w-3.5 h-3.5 text-emerald-600" /> : <Copy className="w-3.5 h-3.5" />}
               <span>{copiedBackups ? 'Copied All' : 'Copy All 8'}</span>
             </button>
             <button
               type="button"
               onClick={downloadBackupCodes}
-              className="py-2.5 px-3 rounded-xl bg-white/10 hover:bg-white/15 border border-white/15 text-xs font-bold text-white inline-flex items-center justify-center gap-1.5 cursor-pointer"
+              className="min-h-[40px] py-2 px-3 rounded-xl bg-slate-100 hover:bg-slate-200 text-xs font-semibold text-slate-800 inline-flex items-center justify-center gap-1.5 cursor-pointer"
             >
               <Download className="w-3.5 h-3.5" />
               <span>Download .txt</span>
             </button>
           </div>
 
-          <label className="flex items-start gap-2.5 text-xs text-purple-100/90 cursor-pointer select-none">
+          <label className="flex items-start gap-2.5 text-xs text-slate-700 cursor-pointer select-none">
             <input
               type="checkbox"
               checked={savedConfirmed}
               onChange={(e) => setSavedConfirmed(e.target.checked)}
-              className="mt-0.5 w-4 h-4 rounded border-purple-400/40 accent-[#E11D74]"
+              className="mt-0.5 w-4 h-4 rounded border-slate-300 accent-[#5b11ed]"
             />
             <span>I have saved my 8 single-use backup recovery codes in a safe place.</span>
           </label>
@@ -475,7 +472,7 @@ export function OwnerTotpSetupModal({
             type="button"
             disabled={!savedConfirmed}
             onClick={() => void onComplete()}
-            className="w-full py-3.5 px-4 rounded-2xl bg-gradient-to-r from-[#7C3AED] to-[#E11D74] hover:opacity-95 disabled:opacity-45 text-white text-sm font-bold shadow-lg shadow-pink-600/25 cursor-pointer transition-opacity"
+            className="w-full min-h-[46px] py-3 px-4 rounded-2xl bg-gradient-to-r from-[#7C3AED] to-[#E11D74] hover:opacity-95 disabled:opacity-45 text-white text-sm font-bold shadow-md shadow-pink-500/20 cursor-pointer transition-opacity"
           >
             Open Owner Admin Dashboard
           </button>
@@ -486,14 +483,14 @@ export function OwnerTotpSetupModal({
 
   if (!isMandatory) {
     return (
-      <div className="fixed inset-0 z-50 bg-slate-950/75 backdrop-blur-sm flex items-center justify-center p-4 overflow-y-auto">
+      <div className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-xs flex items-center justify-center p-4 overflow-y-auto">
         {cardBody}
       </div>
     );
   }
 
   return (
-    <div className="relative min-h-screen w-full max-w-full overflow-x-hidden flex flex-col justify-center px-4 py-8 bg-[#0E0A1F]">
+    <div className="relative min-h-screen w-full max-w-full overflow-x-hidden flex flex-col justify-center px-4 py-10">
       <AppBackground />
       <div className="relative z-10 w-full">{cardBody}</div>
     </div>

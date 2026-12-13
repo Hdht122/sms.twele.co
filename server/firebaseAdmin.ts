@@ -127,6 +127,7 @@ export interface VerifiedAdminToken {
   emailVerified: boolean;
   role: string | null;
   totpVerified: boolean;
+  otpVerified: boolean;
 }
 
 export async function verifyAdminIdToken(
@@ -137,13 +138,38 @@ export async function verifyAdminIdToken(
     if (!decoded.uid) return null;
     const rawRole = (decoded as Record<string, unknown>).role;
     const rawTotp = (decoded as Record<string, unknown>).totpVerified;
+    const rawOtp = (decoded as Record<string, unknown>).otpVerified;
+
+    let email = typeof decoded.email === 'string' ? decoded.email : '';
+    let name = typeof decoded.name === 'string' ? decoded.name : '';
+    let emailVerified = Boolean(decoded.email_verified);
+
+    // Custom tokens may omit email/email_verified on the JWT; enrich from Firebase Auth when Admin SDK is ready
+    if ((!email || !emailVerified) && isAdminFirestoreConfigured()) {
+      try {
+        const userRecord = await getAdminAuth().getUser(decoded.uid);
+        if (!email && userRecord.email) {
+          email = userRecord.email;
+        }
+        if (!name && userRecord.displayName) {
+          name = userRecord.displayName;
+        }
+        if (userRecord.emailVerified) {
+          emailVerified = true;
+        }
+      } catch {
+        // Proceed with decoded token claims
+      }
+    }
+
     return {
       uid: decoded.uid,
-      email: typeof decoded.email === 'string' ? decoded.email : '',
-      name: typeof decoded.name === 'string' ? decoded.name : '',
-      emailVerified: Boolean(decoded.email_verified),
+      email,
+      name,
+      emailVerified,
       role: typeof rawRole === 'string' ? rawRole : null,
       totpVerified: rawTotp === true,
+      otpVerified: rawOtp === true,
     };
   } catch {
     return null;
@@ -376,6 +402,439 @@ export async function removeStaffAccountAdmin(targetUid: string): Promise<void> 
   }
   const db = getAdminDb();
   await db.collection('admins').doc(targetUid).delete();
+}
+
+const OWNER_ADMIN_EMAIL = 'mickelectrical22@gmail.com';
+
+function tsToIsoAdmin(val: unknown): string {
+  if (!val) return new Date().toISOString();
+  if (typeof val === 'string') return val;
+  if (val instanceof Date) return val.toISOString();
+  if (
+    typeof val === 'object' &&
+    'toDate' in val &&
+    typeof (val as { toDate: () => Date }).toDate === 'function'
+  ) {
+    return (val as { toDate: () => Date }).toDate().toISOString();
+  }
+  if (
+    typeof val === 'object' &&
+    '_seconds' in val &&
+    typeof (val as { _seconds: number })._seconds === 'number'
+  ) {
+    return new Date((val as { _seconds: number })._seconds * 1000).toISOString();
+  }
+  return new Date().toISOString();
+}
+
+function defaultUsernameAdmin(displayName: string, email: string, uid: string): string {
+  const base = (displayName || email.split('@')[0] || 'user')
+    .toLowerCase()
+    .replace(/[^a-z0-9._-]/g, '')
+    .slice(0, 22);
+  if (base.length >= 3) return base;
+  return `user${uid.toLowerCase().replace(/[^a-z0-9]/g, '').slice(0, 6)}`;
+}
+
+export async function getUserRoleAdmin(
+  uid: string,
+  email: string
+): Promise<'owner' | 'staff' | 'user'> {
+  const cleanEmail = email.trim().toLowerCase();
+  if (cleanEmail === OWNER_ADMIN_EMAIL) {
+    return 'owner';
+  }
+  if (!isAdminFirestoreConfigured()) {
+    return 'user';
+  }
+  const db = getAdminDb();
+  if (uid) {
+    const byUid = await db.collection('admins').doc(uid).get();
+    if (byUid.exists) {
+      return 'staff';
+    }
+  }
+  if (cleanEmail) {
+    const byEmail = await db
+      .collection('admins')
+      .where('email', '==', cleanEmail)
+      .limit(1)
+      .get();
+    if (!byEmail.empty) {
+      return 'staff';
+    }
+  }
+  return 'user';
+}
+
+export interface AdminOverviewPayload {
+  role: 'owner' | 'staff';
+  stats: {
+    totalUsers: number;
+    totalWalletKobo: number;
+    totalRevenueKobo: number;
+    totalOrders: number;
+    activeOrders: number;
+    completedOrders: number;
+    refundedOrders: number;
+    totalTickets: number;
+    openTickets: number;
+    wholesaleTickets: number;
+  };
+  users: Array<{
+    uid: string;
+    email: string;
+    displayName: string;
+    username: string;
+    photoURL: string | null;
+    balanceCents: number;
+    createdAt: string;
+    updatedAt: string;
+  }>;
+  userDirectory: Record<
+    string,
+    { uid: string; displayName: string; username: string; email: string }
+  >;
+  orders: Array<{
+    id: string;
+    ownerId: string;
+    channelId: string;
+    platformName: string;
+    region: string;
+    address: string;
+    rentalMode: 'one_time' | 'rental_30d';
+    costCents: number;
+    status: 'active' | 'completed' | 'refunded';
+    createdAt: string;
+  }>;
+  tickets: Array<{
+    id: string;
+    ownerId: string;
+    ticketType: 'complaint' | 'wholesale';
+    category: string;
+    subject: string;
+    message: string;
+    contactInfo: string;
+    orderReference: string | null;
+    businessName: string | null;
+    estimatedVolume: string | null;
+    targetCountries: string | null;
+    status: 'open' | 'in_review' | 'resolved';
+    adminReply: string | null;
+    createdAt: string;
+  }>;
+  admins: Array<{
+    uid: string;
+    email: string;
+    role: 'staff';
+    addedBy: string;
+    createdAt: string;
+  }>;
+  staffInvites: Array<{
+    token: string;
+    email: string;
+    role: 'staff';
+    status: 'pending' | 'accepted' | 'revoked';
+    createdBy: string;
+    createdAt: string;
+    expiresAtMs: number;
+    acceptedByUid: string | null;
+    acceptedAt: string | null;
+  }>;
+  platformSettings: {
+    exchangeRateNgn: number;
+    markupNgn: number;
+    bankName: 'Wema Bank' | 'Moniepoint';
+    smsProvider: '5sim' | 'sms-activate' | 'daisysms' | 'smspool';
+    updatedBy?: string;
+    updatedAt?: string;
+  } | null;
+}
+
+export async function getAdminOverviewData(isOwner: boolean): Promise<AdminOverviewPayload> {
+  if (!isAdminFirestoreConfigured()) {
+    throw new Error(
+      'Firebase Admin credentials (FIREBASE_SERVICE_ACCOUNT) are not configured on the server.'
+    );
+  }
+
+  const db = getAdminDb();
+
+  const [usersSnap, ordersSnap, ticketsSnap, adminsSnap, invitesSnap, pricingSnap] =
+    await Promise.all([
+      db.collection('users').limit(500).get(),
+      db.collectionGroup('orders').limit(500).get(),
+      db.collectionGroup('tickets').limit(500).get(),
+      isOwner ? db.collection('admins').limit(100).get() : Promise.resolve(null),
+      isOwner ? db.collection('staffInvites').limit(100).get() : Promise.resolve(null),
+      isOwner ? db.collection('settings').doc('pricing').get() : Promise.resolve(null),
+    ]);
+
+  const userDirectory: AdminOverviewPayload['userDirectory'] = {};
+  const mappedUsers: AdminOverviewPayload['users'] = [];
+  let totalWalletKobo = 0;
+
+  for (const docSnap of usersSnap.docs) {
+    const data = docSnap.data() || {};
+    const uid = String(data.uid || docSnap.id);
+    const email = String(data.email || '');
+    const displayName = String(data.displayName || 'User');
+    const username =
+      typeof data.username === 'string' && data.username.trim()
+        ? data.username.trim()
+        : defaultUsernameAdmin(displayName, email, uid);
+    const balanceCents = Math.max(0, Number(data.balanceCents ?? 0) || 0);
+
+    userDirectory[uid] = { uid, displayName, username, email };
+
+    if (isOwner) {
+      totalWalletKobo += balanceCents;
+      mappedUsers.push({
+        uid,
+        email,
+        displayName,
+        username,
+        photoURL: typeof data.photoURL === 'string' ? data.photoURL : null,
+        balanceCents,
+        createdAt: tsToIsoAdmin(data.createdAt),
+        updatedAt: tsToIsoAdmin(data.updatedAt),
+      });
+    }
+  }
+
+  mappedUsers.sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
+
+  let totalRevenueKobo = 0;
+  let activeOrders = 0;
+  let completedOrders = 0;
+  let refundedOrders = 0;
+
+  const orders: AdminOverviewPayload['orders'] = ordersSnap.docs
+    .map((docSnap) => {
+      const data = docSnap.data() || {};
+      const parentUserId = docSnap.ref.parent.parent?.id || '';
+      const ownerId = String(data.ownerId || parentUserId);
+      const rawStatus = String(data.status || 'active');
+      const status: 'active' | 'completed' | 'refunded' =
+        rawStatus === 'completed' || rawStatus === 'refunded' ? rawStatus : 'active';
+      const costCents = Math.max(0, Number(data.costCents ?? 0) || 0);
+
+      if (status === 'active') activeOrders += 1;
+      else if (status === 'completed') completedOrders += 1;
+      else if (status === 'refunded') refundedOrders += 1;
+
+      if (isOwner && status !== 'refunded') {
+        totalRevenueKobo += costCents;
+      }
+
+      return {
+        id: docSnap.id,
+        ownerId,
+        channelId: String(data.channelId || ''),
+        platformName: String(data.platformName || ''),
+        region: String(data.region || ''),
+        address: String(data.address || ''),
+        rentalMode:
+          data.rentalMode === 'rental_30d' ? ('rental_30d' as const) : ('one_time' as const),
+        // Never expose financial cost amounts to Staff
+        costCents: isOwner ? costCents : 0,
+        status,
+        createdAt: tsToIsoAdmin(data.createdAt),
+      };
+    })
+    .sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
+
+  let openTickets = 0;
+  let wholesaleTickets = 0;
+
+  const tickets: AdminOverviewPayload['tickets'] = ticketsSnap.docs
+    .map((docSnap) => {
+      const data = docSnap.data() || {};
+      const parentUserId = docSnap.ref.parent.parent?.id || '';
+      const ownerId = String(data.ownerId || parentUserId);
+      const status: 'open' | 'in_review' | 'resolved' =
+        data.status === 'resolved' || data.status === 'in_review' ? data.status : 'open';
+      const ticketType: 'complaint' | 'wholesale' =
+        data.ticketType === 'wholesale' ? 'wholesale' : 'complaint';
+
+      if (status !== 'resolved') {
+        openTickets += 1;
+        if (ticketType === 'wholesale') {
+          wholesaleTickets += 1;
+        }
+      }
+
+      return {
+        id: docSnap.id,
+        ownerId,
+        ticketType,
+        category: String(data.category || ''),
+        subject: String(data.subject || ''),
+        message: String(data.message || ''),
+        contactInfo: String(data.contactInfo || ''),
+        orderReference: data.orderReference ? String(data.orderReference) : null,
+        businessName: data.businessName ? String(data.businessName) : null,
+        estimatedVolume: data.estimatedVolume ? String(data.estimatedVolume) : null,
+        targetCountries: data.targetCountries ? String(data.targetCountries) : null,
+        status,
+        adminReply: data.adminReply ? String(data.adminReply) : null,
+        createdAt: tsToIsoAdmin(data.createdAt),
+      };
+    })
+    .sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
+
+  const admins: AdminOverviewPayload['admins'] = adminsSnap
+    ? adminsSnap.docs
+        .map((docSnap) => {
+          const data = docSnap.data() || {};
+          return {
+            uid: String(data.uid || docSnap.id),
+            email: String(data.email || ''),
+            role: 'staff' as const,
+            addedBy: String(data.addedBy || ''),
+            createdAt: tsToIsoAdmin(data.createdAt),
+          };
+        })
+        .sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime())
+    : [];
+
+  const staffInvites: AdminOverviewPayload['staffInvites'] = invitesSnap
+    ? invitesSnap.docs
+        .map((docSnap) => {
+          const data = docSnap.data() || {};
+          return {
+            token: String(data.token || docSnap.id),
+            email: String(data.email || ''),
+            role: 'staff' as const,
+            status:
+              data.status === 'accepted' || data.status === 'revoked'
+                ? (data.status as 'accepted' | 'revoked')
+                : ('pending' as const),
+            createdBy: String(data.createdBy || ''),
+            createdAt: tsToIsoAdmin(data.createdAt),
+            expiresAtMs: Number(data.expiresAtMs || 0),
+            acceptedByUid: data.acceptedByUid ? String(data.acceptedByUid) : null,
+            acceptedAt: data.acceptedAt ? tsToIsoAdmin(data.acceptedAt) : null,
+          };
+        })
+        .sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime())
+    : [];
+
+  let platformSettings: AdminOverviewPayload['platformSettings'] = null;
+  if (isOwner && pricingSnap?.exists) {
+    const pData = pricingSnap.data() || {};
+    platformSettings = {
+      exchangeRateNgn:
+        typeof pData.exchangeRateNgn === 'number' && pData.exchangeRateNgn >= 100
+          ? pData.exchangeRateNgn
+          : 1650,
+      markupNgn:
+        typeof pData.markupNgn === 'number' && pData.markupNgn >= 0 ? pData.markupNgn : 350,
+      bankName: pData.bankName === 'Moniepoint' ? 'Moniepoint' : 'Wema Bank',
+      smsProvider:
+        pData.smsProvider === 'sms-activate' ||
+        pData.smsProvider === 'daisysms' ||
+        pData.smsProvider === 'smspool'
+          ? pData.smsProvider
+          : '5sim',
+      updatedBy: pData.updatedBy ? String(pData.updatedBy) : undefined,
+      updatedAt: pData.updatedAt ? tsToIsoAdmin(pData.updatedAt) : undefined,
+    };
+  }
+
+  // Exact count aggregation when collections exceed 500 docs
+  let exactUsersCount = usersSnap.size;
+  let exactOrdersCount = ordersSnap.size;
+  let exactTicketsCount = ticketsSnap.size;
+  try {
+    const [uCount, oCount, tCount] = await Promise.all([
+      isOwner ? db.collection('users').count().get() : Promise.resolve(null),
+      db.collectionGroup('orders').count().get(),
+      db.collectionGroup('tickets').count().get(),
+    ]);
+    if (uCount) exactUsersCount = Math.max(exactUsersCount, uCount.data().count);
+    exactOrdersCount = Math.max(exactOrdersCount, oCount.data().count);
+    exactTicketsCount = Math.max(exactTicketsCount, tCount.data().count);
+  } catch {
+    // Fallback to snapshot counts if count() fails
+  }
+
+  return {
+    role: isOwner ? 'owner' : 'staff',
+    stats: {
+      totalUsers: isOwner ? exactUsersCount : 0,
+      totalWalletKobo: isOwner ? totalWalletKobo : 0,
+      totalRevenueKobo: isOwner ? totalRevenueKobo : 0,
+      totalOrders: exactOrdersCount,
+      activeOrders,
+      completedOrders,
+      refundedOrders,
+      totalTickets: exactTicketsCount,
+      openTickets,
+      wholesaleTickets,
+    },
+    users: isOwner ? mappedUsers : [],
+    userDirectory,
+    orders,
+    tickets,
+    admins: isOwner ? admins : [],
+    staffInvites: isOwner ? staffInvites : [],
+    platformSettings,
+  };
+}
+
+export async function updateSupportTicketAdmin(input: {
+  ownerId: string;
+  ticketId: string;
+  status: 'open' | 'in_review' | 'resolved';
+  adminReply: string;
+}): Promise<void> {
+  if (!isAdminFirestoreConfigured()) {
+    throw new Error(
+      'Firebase Admin credentials (FIREBASE_SERVICE_ACCOUNT) are not configured on the server.'
+    );
+  }
+  const db = getAdminDb();
+  const ref = db.collection('users').doc(input.ownerId).collection('tickets').doc(input.ticketId);
+  const trimmedReply = input.adminReply.trim().slice(0, 2000);
+  await ref.update({
+    status: input.status,
+    adminReply: trimmedReply || null,
+    updatedAt: FieldValue.serverTimestamp(),
+  });
+}
+
+export async function resolveOrderAdmin(input: {
+  ownerId: string;
+  orderId: string;
+  channelId?: string | null;
+}): Promise<void> {
+  if (!isAdminFirestoreConfigured()) {
+    throw new Error(
+      'Firebase Admin credentials (FIREBASE_SERVICE_ACCOUNT) are not configured on the server.'
+    );
+  }
+  const db = getAdminDb();
+  const orderRef = db.collection('users').doc(input.ownerId).collection('orders').doc(input.orderId);
+  await orderRef.update({
+    status: 'completed',
+    updatedAt: FieldValue.serverTimestamp(),
+  });
+  if (input.channelId) {
+    try {
+      const channelRef = db
+        .collection('users')
+        .doc(input.ownerId)
+        .collection('channels')
+        .doc(input.channelId);
+      await channelRef.update({
+        status: 'completed',
+        updatedAt: FieldValue.serverTimestamp(),
+      });
+    } catch {
+      // Non-fatal if channel doc was already removed
+    }
+  }
 }
 
 export interface PendingPaystackTxInput {

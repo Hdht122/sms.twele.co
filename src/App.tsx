@@ -25,7 +25,7 @@ import { AdminDashboardView } from './components/AdminDashboardView';
 import { AppBackground } from './components/AppBackground';
 import { BuyNumberHome } from './components/BuyNumberHome';
 import { DigitalServicesView, type DigitalServiceKind } from './components/DigitalServicesView';
-import { EmailVerificationGate } from './components/EmailVerificationGate';
+import { EmailOtpVerifyGate } from './components/EmailOtpVerifyGate';
 import { FundWalletModal } from './components/FundWalletModal';
 import { GetAppModal } from './components/GetAppModal';
 import { LoginPortal } from './components/LoginPortal';
@@ -159,6 +159,7 @@ export default function App() {
   const [wantsAdminRoute, setWantsAdminRoute] = useState<boolean>(() => isAdminPath());
   const [isEmailVerified, setIsEmailVerified] = useState<boolean>(false);
   const [isOwnerTotpVerified, setIsOwnerTotpVerified] = useState<boolean>(false);
+  const [isStaffOtpVerified, setIsStaffOtpVerified] = useState<boolean>(false);
   const [isOwnerTotpModalOpen, setIsOwnerTotpModalOpen] = useState<boolean>(false);
   const [pendingStaffInvite, setPendingStaffInvite] = useState<{
     token: string;
@@ -231,6 +232,7 @@ export default function App() {
         setUserProfile(null);
         setAdminRole(null);
         setIsOwnerTotpVerified(false);
+        setIsStaffOtpVerified(false);
         setIsOwnerTotpModalOpen(false);
         setProfileLoadError(null);
         setActiveTab('home');
@@ -245,15 +247,13 @@ export default function App() {
 
       const isOwnerAcct =
         (nextUser.email || '').trim().toLowerCase() === BOOTSTRAP_ADMIN_EMAIL.toLowerCase();
-      if (isOwnerAcct) {
-        try {
-          const tokenResult = await nextUser.getIdTokenResult();
-          setIsOwnerTotpVerified(tokenResult.claims.totpVerified === true);
-        } catch {
-          setIsOwnerTotpVerified(false);
-        }
-      } else {
-        setIsOwnerTotpVerified(true);
+      try {
+        const tokenResult = await nextUser.getIdTokenResult();
+        setIsOwnerTotpVerified(isOwnerAcct ? tokenResult.claims.totpVerified === true : true);
+        setIsStaffOtpVerified(tokenResult.claims.otpVerified === true);
+      } catch {
+        setIsOwnerTotpVerified(!isOwnerAcct);
+        setIsStaffOtpVerified(false);
       }
 
       await loadUserSession(nextUser);
@@ -851,26 +851,35 @@ export default function App() {
     showToast('Owner Authenticator verified — Admin Dashboard unlocked!');
   }, [user, showToast]);
 
-  const handleEmailVerified = useCallback(async () => {
-    if (!user) return;
-    try {
-      await user.reload();
-      await user.getIdToken(true);
-    } catch {
-      // Proceed if reload already succeeded inside EmailVerificationGate
-    }
-    const nextRole = await getUserAdminRole(user);
-    setAdminRole(nextRole);
-    setIsEmailVerified(true);
-    if (nextRole) {
-      setActiveTab('admin');
-      showToast('Email verified! Welcome to Twele SMS Admin');
-    } else {
-      setActiveTab('home');
-      setHomeSection('dashboard');
-      showToast('Email verified! Welcome to Twele SMS');
-    }
-  }, [user, showToast]);
+  const handleEmailOtpVerified = useCallback(
+    async (verifiedRole: 'staff' | 'user') => {
+      const activeUser = auth.currentUser || user;
+      if (!activeUser) return;
+      try {
+        await activeUser.reload();
+        const tokenResult = await activeUser.getIdTokenResult(true);
+        setIsStaffOtpVerified(
+          tokenResult.claims.otpVerified === true || verifiedRole === 'staff'
+        );
+      } catch {
+        if (verifiedRole === 'staff') {
+          setIsStaffOtpVerified(true);
+        }
+      }
+      const nextRole = await getUserAdminRole(activeUser);
+      setAdminRole(nextRole);
+      setIsEmailVerified(true);
+      if (nextRole === 'staff' || verifiedRole === 'staff') {
+        setActiveTab('admin');
+        showToast('Staff verification complete — Staff Dashboard unlocked!');
+      } else {
+        setActiveTab('home');
+        setHomeSection('dashboard');
+        showToast('Email verified! Welcome to Twele SMS');
+      }
+    },
+    [user, showToast]
+  );
 
   const handleSignOut = async () => {
     await signOut(auth);
@@ -1019,12 +1028,25 @@ export default function App() {
     );
   }
 
-  // Non-Owner unverified accounts (e.g. legacy password signup)
-  if (!isOwnerAccount && !isEmailVerified) {
+  // TIER 2 SECOND ADMIN (STAFF): Mandatory 5-digit Email OTP verification on each login session
+  if (!isOwnerAccount && adminRole === 'staff' && !isStaffOtpVerified) {
     return (
-      <EmailVerificationGate
+      <EmailOtpVerifyGate
         user={user}
-        onVerified={handleEmailVerified}
+        role="staff"
+        onVerified={handleEmailOtpVerified}
+        onSignOut={handleSignOut}
+      />
+    );
+  }
+
+  // TIER 3 ORDINARY USER: Mandatory 6-digit Email OTP verification for newly created / unverified accounts
+  if (!isOwnerAccount && adminRole !== 'staff' && !isEmailVerified) {
+    return (
+      <EmailOtpVerifyGate
+        user={user}
+        role="user"
+        onVerified={handleEmailOtpVerified}
         onSignOut={handleSignOut}
       />
     );

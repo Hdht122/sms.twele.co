@@ -203,12 +203,12 @@ export function OwnerTotpVerifyGate({
 
   if (statusLoading) {
     return (
-      <div className="relative min-h-screen w-full flex items-center justify-center px-6 bg-[#0E0A1F]">
+      <div className="relative min-h-screen w-full flex items-center justify-center px-6">
         <AppBackground />
-        <div className="relative z-10 flex flex-col items-center gap-4 text-white">
-          <Loader2 className="w-8 h-8 text-[#A855F7] animate-spin" />
-          <p className="text-xs font-semibold text-purple-200">
-            Checking Owner Authenticator security...
+        <div className="relative z-10 flex flex-col items-center gap-3 text-slate-700">
+          <Loader2 className="w-7 h-7 text-[#7C3AED] animate-spin" />
+          <p className="text-xs font-medium text-slate-600">
+            Verifying security status...
           </p>
         </div>
       </div>
@@ -217,21 +217,24 @@ export function OwnerTotpVerifyGate({
 
   if (!adminReady) {
     return (
-      <div className="relative min-h-screen w-full flex items-center justify-center px-4 py-8 bg-[#0E0A1F]">
+      <div className="relative min-h-screen w-full flex items-center justify-center px-4 py-8">
         <AppBackground />
-        <div className="relative z-10 w-full max-w-md bg-[#16102B] border border-purple-500/30 rounded-3xl p-6 text-white space-y-4 shadow-2xl">
+        <div className="relative z-10 w-full max-w-md bg-white/95 backdrop-blur-md border border-purple-100 rounded-3xl p-6 text-slate-900 space-y-4 shadow-xl shadow-purple-500/10">
           <div className="text-center space-y-2">
-            <ShieldCheck className="w-10 h-10 text-[#E11D74] mx-auto" />
-            <h2 className="text-lg font-bold font-display">Owner Security Server Pending</h2>
-            <p className="text-xs text-purple-200/80 leading-relaxed">
-              Owner TOTP security requires <code className="text-pink-300">FIREBASE_SERVICE_ACCOUNT</code>{' '}
-              configured on the server (already active on production Render).
+            <ShieldCheck className="w-10 h-10 text-[#7C3AED] mx-auto" />
+            <h2 className="text-lg font-bold font-display text-slate-900">
+              Owner Security Server Pending
+            </h2>
+            <p className="text-xs text-slate-600 leading-relaxed">
+              Owner TOTP security requires{' '}
+              <code className="font-mono text-[#7C3AED]">FIREBASE_SERVICE_ACCOUNT</code> configured
+              on the server.
             </p>
           </div>
           <button
             type="button"
             onClick={() => void onSignOut()}
-            className="w-full py-3 rounded-2xl bg-white/10 hover:bg-white/15 text-xs font-bold text-white cursor-pointer"
+            className="w-full min-h-[44px] py-2.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-xs font-semibold text-slate-800 cursor-pointer"
           >
             Sign Out
           </button>
@@ -240,7 +243,7 @@ export function OwnerTotpVerifyGate({
     );
   }
 
-  // Mandatory first-time enrollment modal when Owner has not enrolled TOTP yet
+  // Mandatory first-time full-screen enrollment when Owner has not enrolled TOTP yet
   if (!totpEnabled) {
     return (
       <OwnerTotpSetupModal
@@ -253,24 +256,24 @@ export function OwnerTotpVerifyGate({
   }
 
   return (
-    <div className="relative min-h-screen w-full max-w-full overflow-x-hidden flex flex-col justify-center px-4 py-8 bg-[#0E0A1F]">
+    <div className="relative min-h-screen w-full max-w-full overflow-x-hidden flex flex-col justify-center px-4 py-10 text-slate-900">
       <AppBackground />
-      <div className="relative z-10 w-full max-w-md mx-auto bg-[#16102B] border border-purple-500/30 rounded-3xl p-6 shadow-2xl shadow-purple-950/50 text-white space-y-5">
-        <div className="text-center space-y-2">
-          <div className="w-14 h-14 rounded-2xl bg-gradient-to-br from-[#7C3AED] to-[#E11D74] shadow-lg shadow-purple-600/30 mx-auto flex items-center justify-center">
+      <div className="relative z-10 w-full max-w-md mx-auto bg-white/95 backdrop-blur-md border border-purple-100 rounded-3xl p-6 sm:p-7 shadow-xl shadow-purple-500/10 space-y-6">
+        <div className="text-center space-y-2.5">
+          <div className="w-12 h-12 rounded-xl bg-[#5b11ed]/10 text-[#5b11ed] mx-auto flex items-center justify-center">
             {useBackupMode ? (
-              <KeyRound className="w-7 h-7 text-white" />
+              <KeyRound className="w-6 h-6" />
             ) : (
-              <Smartphone className="w-7 h-7 text-white" />
+              <Smartphone className="w-6 h-6" />
             )}
           </div>
-          <div className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-purple-500/20 border border-purple-400/30 text-[11px] font-bold text-purple-200">
-            <span>Owner 2FA · Authenticator Required</span>
-          </div>
-          <h1 className="text-xl font-bold font-display tracking-tight">
-            {useBackupMode ? 'Enter Backup Recovery Code' : 'Authenticator Verification'}
+          <p className="text-xs font-semibold text-[#5b11ed]">
+            Owner 2FA · Authenticator Verification
+          </p>
+          <h1 className="text-xl font-bold font-display tracking-tight text-slate-900">
+            {useBackupMode ? 'Enter Backup Recovery Code' : 'Enter 6-Digit Authenticator Code'}
           </h1>
-          <p className="text-xs text-purple-200/80 leading-relaxed">
+          <p className="text-xs text-slate-600 leading-relaxed break-all">
             {useBackupMode
               ? `Enter one of your unused single-use recovery codes (${remainingBackupCodes} remaining).`
               : `Open Google or Microsoft Authenticator and enter the 6-digit code for ${user.email}.`}
@@ -288,7 +291,7 @@ export function OwnerTotpVerifyGate({
             <div className="space-y-1.5">
               <label
                 htmlFor="owner-backup-code"
-                className="block text-xs font-semibold text-purple-100"
+                className="block text-xs font-semibold text-slate-700"
               >
                 Backup Recovery Code
               </label>
@@ -303,7 +306,7 @@ export function OwnerTotpVerifyGate({
                   setBackupInput(e.target.value.toUpperCase());
                   setErrorMessage(null);
                 }}
-                className="w-full px-4 py-3.5 rounded-2xl bg-white/10 border border-purple-400/35 focus:border-[#E11D74] focus:ring-2 focus:ring-pink-500/30 text-center font-mono text-lg tracking-widest text-white placeholder:text-purple-300/40 outline-none"
+                className="w-full px-4 py-3.5 rounded-xl bg-white border border-slate-300 focus:border-[#5b11ed] focus:ring-2 focus:ring-[#5b11ed]/20 text-center font-mono text-lg tracking-widest text-slate-900 placeholder:text-slate-400 outline-none"
               />
             </div>
           ) : (
@@ -325,14 +328,14 @@ export function OwnerTotpVerifyGate({
                   onKeyDown={(e) => handleDigitKeyDown(idx, e)}
                   onPaste={handlePaste}
                   onFocus={(e) => e.currentTarget.select()}
-                  className="w-11 h-14 rounded-xl border border-purple-400/35 focus:border-[#E11D74] focus:ring-2 focus:ring-pink-500/30 bg-white/10 text-center text-xl font-mono font-bold text-white outline-none transition-all disabled:opacity-50"
+                  className="w-11 h-14 rounded-xl border border-slate-300 focus:border-[#5b11ed] focus:ring-2 focus:ring-[#5b11ed]/20 bg-white text-center text-xl font-mono font-bold text-slate-900 outline-none transition-colors disabled:opacity-50"
                 />
               ))}
             </div>
           )}
 
           {errorMessage && (
-            <div className="rounded-xl bg-red-500/15 border border-red-400/40 px-3.5 py-2.5 text-xs text-red-200 leading-relaxed break-words">
+            <div className="rounded-xl bg-red-50 border border-red-200 px-3.5 py-2.5 text-xs text-red-700 leading-relaxed break-words">
               {errorMessage}
             </div>
           )}
@@ -343,7 +346,7 @@ export function OwnerTotpVerifyGate({
               isVerifying ||
               (useBackupMode ? backupInput.trim().length < 8 : digits.join('').length !== 6)
             }
-            className="w-full py-3.5 px-4 rounded-2xl bg-gradient-to-r from-[#7C3AED] to-[#E11D74] hover:opacity-95 disabled:opacity-50 text-white text-sm font-bold shadow-lg shadow-pink-600/25 flex items-center justify-center gap-2 cursor-pointer transition-opacity"
+            className="w-full min-h-[46px] py-3 px-4 rounded-2xl bg-gradient-to-r from-[#7C3AED] to-[#E11D74] hover:opacity-95 disabled:opacity-50 text-white text-sm font-bold shadow-md shadow-pink-500/20 flex items-center justify-center gap-2 cursor-pointer transition-opacity"
           >
             {isVerifying ? (
               <>
@@ -353,7 +356,7 @@ export function OwnerTotpVerifyGate({
             ) : (
               <>
                 <ShieldCheck className="w-4 h-4" />
-                <span>Verify &amp; Unlock Owner Dashboard</span>
+                <span>Verify &amp; Open Owner Dashboard</span>
               </>
             )}
           </button>
@@ -365,7 +368,7 @@ export function OwnerTotpVerifyGate({
                 setUseBackupMode((prev) => !prev);
                 setErrorMessage(null);
               }}
-              className="font-semibold text-[#F472B6] hover:text-pink-300 cursor-pointer"
+              className="font-semibold text-[#5b11ed] hover:text-[#490bc4] cursor-pointer"
             >
               {useBackupMode
                 ? 'Use 6-digit Authenticator code instead'
@@ -374,11 +377,11 @@ export function OwnerTotpVerifyGate({
           </div>
         </form>
 
-        <div className="pt-3 border-t border-white/10 flex justify-center">
+        <div className="pt-4 border-t border-slate-200 flex justify-center">
           <button
             type="button"
             onClick={() => void onSignOut()}
-            className="inline-flex items-center gap-1.5 text-xs font-semibold text-purple-200/75 hover:text-white cursor-pointer"
+            className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-600 hover:text-slate-900 cursor-pointer"
           >
             <LogOut className="w-3.5 h-3.5" />
             <span>Sign out / Switch account</span>

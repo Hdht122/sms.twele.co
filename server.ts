@@ -9,8 +9,10 @@ import {
   createPendingCryptoTransaction,
   createPendingPaystackTransaction,
   createStaffInviteAdmin,
+  getAdminOverviewData,
   getPlatformPricingAdmin,
   getStoredMoniepointAccount,
+  getUserRoleAdmin,
   holdWalletForServiceOrder,
   isAdminFirestoreConfigured,
   markCryptoTransactionFailed,
@@ -18,12 +20,14 @@ import {
   markUserEmailVerifiedAdmin,
   refundFailedServiceOrder,
   removeStaffAccountAdmin,
+  resolveOrderAdmin,
   revokeStaffInviteAdmin,
   saveMoniepointVirtualAccount,
   savePlatformPricingAdmin,
   settleCryptoTransactionAtomically,
   settleMonnifyDepositAtomically,
   settlePaystackTransactionAtomically,
+  updateSupportTicketAdmin,
   verifyAdminIdToken,
   type VerifiedAdminToken,
 } from './server/firebaseAdmin.ts';
@@ -169,6 +173,7 @@ async function verifyFirebaseBearerToken(
       emailVerified: cached.emailVerified,
       role: cached.role,
       totpVerified: cached.totpVerified,
+      otpVerified: cached.otpVerified,
     };
   }
 
@@ -212,6 +217,49 @@ async function verifyOwner(
   }
 
   res.locals.ownerUser = authUser;
+  next();
+}
+
+async function verifyAdmin(
+  req: express.Request,
+  res: express.Response,
+  next: express.NextFunction
+): Promise<void> {
+  const authUser = await verifyFirebaseBearerToken(req);
+  if (!authUser || !authUser.email) {
+    res.status(401).json({ error: 'Authentication required.' });
+    return;
+  }
+
+  const resolvedRole = await getUserRoleAdmin(authUser.uid, authUser.email);
+  if (resolvedRole !== 'owner' && resolvedRole !== 'staff') {
+    res.status(403).json({ error: 'Forbidden: Admin access required.' });
+    return;
+  }
+
+  if (resolvedRole === 'owner') {
+    if (isAdminFirestoreConfigured()) {
+      const totpStatus = await getOwnerTotpStatus(authUser.uid);
+      if (!totpStatus.totpEnabled || !authUser.totpVerified || authUser.role !== 'owner') {
+        res.status(403).json({
+          code: 'OWNER_TOTP_REQUIRED',
+          error: 'Owner Authenticator (TOTP) verification is required.',
+        });
+        return;
+      }
+    }
+  } else if (resolvedRole === 'staff') {
+    if (isAdminFirestoreConfigured() && !authUser.otpVerified && !authUser.emailVerified) {
+      res.status(403).json({
+        code: 'STAFF_OTP_REQUIRED',
+        error: 'Staff 5-digit email OTP verification is required.',
+      });
+      return;
+    }
+  }
+
+  res.locals.adminUser = authUser;
+  res.locals.adminRole = resolvedRole;
   next();
 }
 
@@ -1112,6 +1160,115 @@ async function startServer() {
     });
   });
 
+  app.get('/api/auth/session-role', async (req, res) => {
+    const authUser = await verifyFirebaseBearerToken(req);
+    if (!authUser || !authUser.email) {
+      res.status(401).json({ error: 'Authentication required.' });
+      return;
+    }
+
+    try {
+      const role = await getUserRoleAdmin(authUser.uid, authUser.email);
+      const emailCfg = getThreeTierEmailConfig();
+      let totpEnabled = false;
+      if (role === 'owner' && isAdminFirestoreConfigured()) {
+        const status = await getOwnerTotpStatus(authUser.uid);
+        totpEnabled = status.totpEnabled;
+      }
+      res.json({
+        ok: true,
+        uid: authUser.uid,
+        email: authUser.email,
+        role,
+        emailVerified: authUser.emailVerified,
+        totpVerified: authUser.totpVerified,
+        otpVerified: authUser.otpVerified,
+        totpEnabled,
+        adminReady: isAdminFirestoreConfigured(),
+        emailConfigured: emailCfg.configured,
+      });
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Unable to determine account role.';
+      console.error('[ThreeTierAuth] session-role failed:', msg);
+      res.status(500).json({ error: 'Unable to verify session role.' });
+    }
+  });
+
+  app.post('/api/auth/post-password-challenge', async (req, res) => {
+    const authUser = await verifyFirebaseBearerToken(req);
+    if (!authUser || !authUser.email) {
+      res.status(401).json({ error: 'Password authentication required.' });
+      return;
+    }
+
+    const displayName =
+      typeof req.body?.displayName === 'string'
+        ? req.body.displayName.trim().slice(0, 100)
+        : authUser.name || '';
+
+    try {
+      const role = await getUserRoleAdmin(authUser.uid, authUser.email);
+
+      // TIER 1: OWNER — Mandatory TOTP (NEVER send email OTP)
+      if (role === 'owner') {
+        const status = await getOwnerTotpStatus(authUser.uid);
+        res.json({
+          ok: true,
+          role: 'owner',
+          method: 'totp',
+          email: OWNER_EMAIL,
+          totpEnrolled: status.totpEnabled,
+          alreadyVerified: authUser.totpVerified && authUser.role === 'owner',
+        });
+        return;
+      }
+
+      // Already verified in this session
+      if (authUser.otpVerified) {
+        res.json({
+          ok: true,
+          role,
+          method: 'email_otp',
+          email: authUser.email,
+          codeLength: role === 'staff' ? 5 : 6,
+          alreadyVerified: true,
+        });
+        return;
+      }
+
+      // TIER 2 (Staff: 5 digits) & TIER 3 (Regular User: 6 digits)
+      const otpResult = await issueTierEmailOtp({
+        email: authUser.email,
+        role,
+        displayName,
+      });
+
+      if (!otpResult.ok) {
+        res.status(otpResult.statusCode).json({
+          error: otpResult.error,
+          role,
+          codeLength: role === 'staff' ? 5 : 6,
+          ...(otpResult.code ? { code: otpResult.code } : {}),
+        });
+        return;
+      }
+
+      res.json({
+        ok: true,
+        role,
+        method: 'email_otp',
+        email: authUser.email,
+        codeLength: otpResult.codeLength,
+        expiresInSeconds: otpResult.expiresInSeconds,
+        cooldownSeconds: otpResult.cooldownSeconds,
+      });
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Unable to send verification challenge.';
+      console.error('[ThreeTierAuth] post-password-challenge failed:', msg);
+      res.status(500).json({ error: 'Unable to start verification step right now.' });
+    }
+  });
+
   app.post('/api/auth/login-initiate', async (req, res) => {
     const rawEmail = typeof req.body?.email === 'string' ? req.body.email.trim().toLowerCase() : '';
     const displayName =
@@ -1385,6 +1542,95 @@ async function startServer() {
       const msg = err instanceof Error ? err.message : 'Unable to verify Authenticator code.';
       console.error('[ThreeTierAuth] verify-totp failed:', msg);
       res.status(500).json({ error: 'Unable to verify Authenticator code right now.' });
+    }
+  });
+
+  // =========================================================================
+  // Admin Dashboard Backend Data & Action Endpoints (Firebase Admin SDK)
+  // Bypasses client Firestore rules safely behind strict verifyAdmin / verifyOwner
+  // =========================================================================
+  app.get('/api/admin/overview', verifyAdmin, async (_req, res) => {
+    const adminRole = res.locals.adminRole as 'owner' | 'staff';
+    const isOwner = adminRole === 'owner';
+
+    if (!isAdminFirestoreConfigured()) {
+      res.status(503).json({
+        code: 'ADMIN_SDK_NOT_CONFIGURED',
+        error:
+          'Server database credentials (FIREBASE_SERVICE_ACCOUNT) are not configured on this server.',
+      });
+      return;
+    }
+
+    try {
+      const overview = await getAdminOverviewData(isOwner);
+      const smsCfg = isOwner ? getSmsProviderConfig() : null;
+      res.json({
+        ok: true,
+        ...overview,
+        smsStatus: smsCfg
+          ? { configured: smsCfg.configured, provider: smsCfg.provider }
+          : null,
+      });
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Unable to load admin overview.';
+      console.error('[AdminAPI] GET /api/admin/overview failed:', msg);
+      res.status(500).json({ error: 'Unable to load dashboard metrics right now.' });
+    }
+  });
+
+  const SAFE_DOC_ID_RE = /^[a-zA-Z0-9_-]{1,128}$/;
+
+  app.patch('/api/admin/tickets/:ownerId/:ticketId', verifyAdmin, async (req, res) => {
+    const ownerId = String(req.params.ownerId || '').trim();
+    const ticketId = String(req.params.ticketId || '').trim();
+    const status = String(req.body?.status || '').trim();
+    const adminReply = typeof req.body?.adminReply === 'string' ? req.body.adminReply : '';
+
+    if (!SAFE_DOC_ID_RE.test(ownerId) || !SAFE_DOC_ID_RE.test(ticketId)) {
+      res.status(400).json({ error: 'Invalid ticket reference.' });
+      return;
+    }
+    if (status !== 'open' && status !== 'in_review' && status !== 'resolved') {
+      res.status(400).json({ error: 'Status must be open, in_review, or resolved.' });
+      return;
+    }
+
+    try {
+      await updateSupportTicketAdmin({
+        ownerId,
+        ticketId,
+        status,
+        adminReply,
+      });
+      res.json({ ok: true, ownerId, ticketId, status, adminReply: adminReply.trim() || null });
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Unable to update ticket.';
+      console.error('[AdminAPI] PATCH ticket failed:', msg);
+      res.status(500).json({ error: 'Unable to save ticket update right now.' });
+    }
+  });
+
+  app.post('/api/admin/orders/:ownerId/:orderId/resolve', verifyAdmin, async (req, res) => {
+    const ownerId = String(req.params.ownerId || '').trim();
+    const orderId = String(req.params.orderId || '').trim();
+    const channelId =
+      typeof req.body?.channelId === 'string' && SAFE_DOC_ID_RE.test(req.body.channelId.trim())
+        ? req.body.channelId.trim()
+        : null;
+
+    if (!SAFE_DOC_ID_RE.test(ownerId) || !SAFE_DOC_ID_RE.test(orderId)) {
+      res.status(400).json({ error: 'Invalid order reference.' });
+      return;
+    }
+
+    try {
+      await resolveOrderAdmin({ ownerId, orderId, channelId });
+      res.json({ ok: true, ownerId, orderId, status: 'completed' });
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Unable to resolve order.';
+      console.error('[AdminAPI] Resolve order failed:', msg);
+      res.status(500).json({ error: 'Unable to resolve order right now.' });
     }
   });
 
@@ -2839,7 +3085,15 @@ async function startServer() {
                   'transport.connect(createHMRHandler(handleMessage));',
                   '/* HMR WebSocket disabled */'
                 )
-                .replace('wsTransport.send(data);', '/* HMR send disabled */');
+                .replace('wsTransport.send(data);', '/* HMR send disabled */')
+                .replace(
+                  'else throw new SendBeforeConnectError("send was called before connect");',
+                  'else return;'
+                )
+                .replace(
+                  'else throw new SendBeforeConnectError("invoke was called before connect");',
+                  'else return;'
+                );
             }
           },
         },
