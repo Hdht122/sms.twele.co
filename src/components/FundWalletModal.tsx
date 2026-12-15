@@ -6,6 +6,7 @@ import {
   ChevronDown,
   ChevronRight,
   ChevronUp,
+  Clock,
   Copy,
   ExternalLink,
   HelpCircle,
@@ -54,6 +55,7 @@ export function FundWalletModal({
   const [method, setMethod] = useState<FundingMethod>('select');
 
   // Moniepoint Automated Funding state
+  const [monnifyConfigured, setMonnifyConfigured] = useState<boolean>(true);
   const [moniepointAccount, setMoniepointAccount] = useState<MoniepointAccount | null>(null);
   const [isLoadingAccount, setIsLoadingAccount] = useState(false);
   const [showGenerateForm, setShowGenerateForm] = useState(false);
@@ -64,7 +66,7 @@ export function FundWalletModal({
   const [accountError, setAccountError] = useState<string | null>(null);
   const [copiedAccount, setCopiedAccount] = useState(false);
 
-  // Paystack NGN Instant fallback inside Bank view
+  // Paystack NGN Instant checkout inside Nigeria deposit view
   const [showPaystack, setShowPaystack] = useState(false);
   const [amountNaira, setAmountNaira] = useState<string>('5000');
   const [isInitiatingPaystack, setIsInitiatingPaystack] = useState(false);
@@ -105,11 +107,20 @@ export function FundWalletModal({
           headers: { Authorization: `Bearer ${idToken}` },
         });
         const data = (await res.json().catch(() => null)) as {
+          configured?: boolean;
           account?: MoniepointAccount | null;
         } | null;
-        if (active && res.ok && data?.account) {
-          setMoniepointAccount(data.account);
-          setShowGenerateForm(false);
+        if (active && res.ok && data) {
+          const isMonnifyLive = Boolean(data.configured);
+          setMonnifyConfigured(isMonnifyLive);
+          if (!isMonnifyLive) {
+            setShowPaystack(true);
+            setShowGenerateForm(false);
+          }
+          if (data.account) {
+            setMoniepointAccount(data.account);
+            setShowGenerateForm(false);
+          }
         }
       } catch {
         // Allow retry when user opens Moniepoint card
@@ -348,9 +359,13 @@ export function FundWalletModal({
     }
   };
 
+  const isMoniepointComingSoon = !monnifyConfigured && !moniepointAccount;
+
   const headerTitle =
     method === 'moniepoint'
-      ? 'Moniepoint Bank Transfer'
+      ? isMoniepointComingSoon
+        ? 'Nigeria Deposit (Paystack)'
+        : 'Moniepoint Bank Transfer'
       : method === 'crypto'
         ? 'Crypto Transfer'
         : method === 'momo'
@@ -420,10 +435,15 @@ export function FundWalletModal({
                 Choose how you want to fund your Twele SMS wallet:
               </p>
 
-              {/* Option 1: Moniepoint Bank (Nigeria) */}
+              {/* Option 1: Nigeria Bank & Paystack (with Moniepoint status) */}
               <button
                 type="button"
-                onClick={() => setMethod('moniepoint')}
+                onClick={() => {
+                  if (isMoniepointComingSoon) {
+                    setShowPaystack(true);
+                  }
+                  setMethod('moniepoint');
+                }}
                 className="w-full text-left bg-white hover:border-[#7C3AED]/50 border border-purple-100 rounded-3xl p-4 shadow-xs transition-all cursor-pointer flex items-center justify-between gap-3 group"
               >
                 <div className="flex items-center gap-3.5 min-w-0">
@@ -432,15 +452,19 @@ export function FundWalletModal({
                   </div>
                   <div className="min-w-0">
                     <div className="text-sm font-bold text-slate-900 font-display">
-                      Moniepoint Bank Transfer
+                      {isMoniepointComingSoon ? 'Nigeria Bank & Card' : 'Moniepoint Bank Transfer'}
                     </div>
                     <div className="text-[11px] font-semibold text-[#7C3AED] mt-0.5">
-                      Nigeria • 24/7 • Automated
+                      {isMoniepointComingSoon
+                        ? 'Paystack · Card, Transfer & USSD · Instant'
+                        : 'Nigeria • 24/7 • Automated'}
                     </div>
                     <div className="text-[11px] text-slate-500 mt-0.5 truncate">
                       {moniepointAccount
                         ? `Acct: ${moniepointAccount.accountNumber}`
-                        : 'Personal account number + Paystack NGN'}
+                        : isMoniepointComingSoon
+                          ? 'Moniepoint personal account · Coming Soon'
+                          : 'Personal account number + Paystack NGN'}
                     </div>
                   </div>
                 </div>
@@ -465,7 +489,7 @@ export function FundWalletModal({
                       Global • 24/7 • Instant
                     </div>
                     <div className="text-[11px] text-slate-500 mt-0.5">
-                      USDT (TRC20/BEP20), BTC, LTC, ETH
+                      USDT (TRC20/BEP20), LTC, BTC
                     </div>
                   </div>
                 </div>
@@ -499,271 +523,27 @@ export function FundWalletModal({
             </>
           )}
 
-          {/* METHOD 1: Moniepoint Bank Automated Funding + Paystack NGN */}
+          {/* METHOD 1: Nigeria Deposit — Paystack Live + Moniepoint Automated Funding */}
           {method === 'moniepoint' && (
             <>
-              <div className="bg-white border border-purple-100 rounded-3xl p-5 shadow-xs space-y-4">
-                <div className="flex items-center justify-between gap-3">
-                  <div className="flex items-center gap-3 min-w-0">
-                    <div className="w-12 h-12 rounded-2xl bg-[#0357EE]/10 border border-[#0357EE]/20 flex items-center justify-center shrink-0">
-                      <span className="text-xs font-extrabold tracking-tight text-[#0357EE] font-display">
-                        MP
-                      </span>
-                    </div>
-                    <div className="min-w-0">
-                      <h3 className="text-base font-bold text-slate-900 font-display leading-tight">
-                        Moniepoint Bank
-                      </h3>
-                      <p className="text-[11px] font-extrabold uppercase tracking-wider text-[#E11D74] mt-0.5">
-                        AUTOMATED FUNDING
-                      </p>
-                    </div>
-                  </div>
-                  <div className="w-10 h-10 rounded-full bg-pink-50 text-[#E11D74] flex items-center justify-center shrink-0">
-                    <Landmark className="w-4 h-4" />
-                  </div>
-                </div>
-
-                {isLoadingAccount ? (
-                  <div className="py-5 flex items-center justify-center gap-2 text-xs text-slate-500">
-                    <Loader2 className="w-4 h-4 animate-spin text-[#7C3AED]" />
-                    <span>Checking your Moniepoint account...</span>
-                  </div>
-                ) : moniepointAccount ? (
-                  <div className="space-y-3">
-                    <div className="bg-gradient-to-br from-[#5B21B6] via-[#7C3AED] to-[#E11D74] rounded-2xl p-4 text-white space-y-3 shadow-md shadow-purple-500/20">
-                      <div className="flex items-center justify-between gap-2">
-                        <span className="text-[10px] font-bold uppercase tracking-wider text-purple-100">
-                          {moniepointAccount.bankName}
-                        </span>
-                        <span className="text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded-md bg-white/15 text-white">
-                          Active
-                        </span>
+              {isMoniepointComingSoon ? (
+                <>
+                  {/* Primary Live Option: Paystack NGN Instant Checkout */}
+                  <div className="bg-white border border-purple-100 rounded-3xl p-5 shadow-xs space-y-4">
+                    <div className="flex items-center gap-3">
+                      <div className="w-12 h-12 rounded-2xl bg-purple-50 border border-purple-200/70 text-[#7C3AED] flex items-center justify-center shrink-0">
+                        <ShieldCheck className="w-5 h-5" />
                       </div>
-
-                      <div className="flex items-center justify-between gap-2">
-                        <div className="font-mono text-2xl font-bold tracking-wider tabular-nums">
-                          {moniepointAccount.accountNumber}
-                        </div>
-                        <button
-                          type="button"
-                          onClick={() => void handleCopyAccountNumber()}
-                          className="px-3 py-1.5 rounded-xl bg-white text-[#6D28D9] text-xs font-bold flex items-center gap-1.5 shrink-0 hover:bg-purple-50 cursor-pointer transition-colors"
-                        >
-                          {copiedAccount ? (
-                            <>
-                              <Check className="w-3.5 h-3.5 text-emerald-600" />
-                              <span>Copied</span>
-                            </>
-                          ) : (
-                            <>
-                              <Copy className="w-3.5 h-3.5" />
-                              <span>Copy</span>
-                            </>
-                          )}
-                        </button>
-                      </div>
-
-                      <div className="pt-2 border-t border-white/15 flex items-center justify-between text-xs">
-                        <span className="text-purple-100">Account Name</span>
-                        <span className="font-semibold truncate max-w-[65%]">
-                          {moniepointAccount.accountName}
-                        </span>
+                      <div className="min-w-0">
+                        <h3 className="text-base font-bold text-slate-900 font-display leading-tight">
+                          Instant Naira Deposit (Paystack)
+                        </h3>
+                        <p className="text-[11px] font-semibold text-[#7C3AED] mt-0.5">
+                          Card, Bank Transfer &amp; USSD · Credits automatically
+                        </p>
                       </div>
                     </div>
 
-                    <p className="text-[11px] text-slate-500 text-center">
-                      Transfer any amount to this account—your wallet credits automatically.
-                    </p>
-                  </div>
-                ) : !showGenerateForm ? (
-                  <div className="space-y-3">
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setAccountError(null);
-                        setShowGenerateForm(true);
-                      }}
-                      className="w-full py-3.5 px-4 rounded-2xl bg-gradient-to-r from-[#7C1D5F] to-[#9D174D] hover:opacity-95 text-white text-sm font-bold flex items-center justify-center gap-2 shadow-md shadow-pink-900/15 cursor-pointer transition-opacity"
-                    >
-                      <Wand2 className="w-4 h-4" />
-                      <span>Generate Account</span>
-                    </button>
-                    <p className="text-[11px] text-slate-500 text-center">
-                      Create your permanent Moniepoint account number in your name for instant
-                      transfers.
-                    </p>
-                  </div>
-                ) : (
-                  <form onSubmit={handleGenerateMoniepointAccount} className="space-y-3 pt-1">
-                    <div className="space-y-1">
-                      <label
-                        htmlFor="moniepoint-fullname"
-                        className="block text-[11px] font-bold uppercase tracking-wider text-slate-600"
-                      >
-                        Account Full Name
-                      </label>
-                      <input
-                        id="moniepoint-fullname"
-                        type="text"
-                        required
-                        disabled={isGenerating}
-                        value={fullName}
-                        onChange={(e) => setFullName(e.target.value)}
-                        placeholder="Enter your full legal name"
-                        className="w-full px-3.5 py-2.5 text-base sm:text-sm bg-slate-50 border border-slate-200 rounded-xl text-slate-900 focus:outline-none focus:border-[#7C3AED]"
-                      />
-                    </div>
-
-                    <div className="space-y-1.5">
-                      <div className="flex items-center justify-between">
-                        <label
-                          htmlFor="moniepoint-kyc-id"
-                          className="block text-[11px] font-bold uppercase tracking-wider text-slate-600"
-                        >
-                          Verification ID (CBN Requirement)
-                        </label>
-                        <div className="inline-flex rounded-lg bg-slate-100 p-0.5 text-[11px] font-bold">
-                          <button
-                            type="button"
-                            disabled={isGenerating}
-                            onClick={() => setIdType('nin')}
-                            className={`px-2.5 py-1 rounded-md cursor-pointer transition-colors ${
-                              idType === 'nin'
-                                ? 'bg-white text-[#7C3AED] shadow-xs'
-                                : 'text-slate-500'
-                            }`}
-                          >
-                            NIN
-                          </button>
-                          <button
-                            type="button"
-                            disabled={isGenerating}
-                            onClick={() => setIdType('bvn')}
-                            className={`px-2.5 py-1 rounded-md cursor-pointer transition-colors ${
-                              idType === 'bvn'
-                                ? 'bg-white text-[#7C3AED] shadow-xs'
-                                : 'text-slate-500'
-                            }`}
-                          >
-                            BVN
-                          </button>
-                        </div>
-                      </div>
-                      <input
-                        id="moniepoint-kyc-id"
-                        type="text"
-                        inputMode="numeric"
-                        maxLength={11}
-                        required
-                        disabled={isGenerating}
-                        value={cleanIdDigits}
-                        onChange={(e) =>
-                          setIdNumber(e.target.value.replace(/\D/g, '').slice(0, 11))
-                        }
-                        placeholder={`Enter 11-digit ${idType.toUpperCase()}`}
-                        className="w-full px-3.5 py-2.5 text-base sm:text-sm font-mono bg-slate-50 border border-slate-200 rounded-xl text-slate-900 focus:outline-none focus:border-[#7C3AED]"
-                      />
-                      <p className="text-[11px] text-slate-500 leading-snug">
-                        Required once by CBN/Monnify to issue your personal Moniepoint account.
-                        Never stored on our servers.
-                      </p>
-                    </div>
-
-                    {accountError && (
-                      <div className="p-3 text-xs text-red-700 bg-red-50 border border-red-200 rounded-xl">
-                        {accountError}
-                      </div>
-                    )}
-
-                    <div className="flex items-center gap-2">
-                      <button
-                        type="button"
-                        disabled={isGenerating}
-                        onClick={() => {
-                          setShowGenerateForm(false);
-                          setAccountError(null);
-                        }}
-                        className="px-4 py-3 rounded-xl bg-slate-100 hover:bg-slate-200 text-xs font-bold text-slate-700 cursor-pointer"
-                      >
-                        Back
-                      </button>
-                      <button
-                        type="submit"
-                        disabled={isGenerating}
-                        className="flex-1 py-3 px-4 rounded-xl bg-gradient-to-r from-[#7C1D5F] to-[#9D174D] hover:opacity-95 disabled:opacity-60 text-white text-xs font-bold flex items-center justify-center gap-2 cursor-pointer"
-                      >
-                        {isGenerating ? (
-                          <>
-                            <Loader2 className="w-4 h-4 animate-spin" />
-                            <span>Generating...</span>
-                          </>
-                        ) : (
-                          <>
-                            <Wand2 className="w-4 h-4" />
-                            <span>Create Moniepoint Account</span>
-                          </>
-                        )}
-                      </button>
-                    </div>
-                  </form>
-                )}
-              </div>
-
-              {/* How to Fund Your Wallet */}
-              <div className="space-y-2 pt-0.5">
-                <div className="flex items-center gap-2 px-1">
-                  <HelpCircle className="w-4 h-4 text-[#E11D74]" />
-                  <h4 className="text-sm font-bold text-slate-900 font-display">
-                    How to Fund Your Wallet
-                  </h4>
-                </div>
-                <div className="space-y-2">
-                  {[
-                    'Generate & copy your dedicated Moniepoint account number above.',
-                    'Transfer any amount from any Nigerian bank app (OPay, Kuda, GTBank, PalmPay, etc.).',
-                    'Your Twele SMS balance updates automatically within seconds.',
-                  ].map((step, idx) => (
-                    <div
-                      key={step}
-                      className="bg-white border border-purple-100/80 rounded-2xl px-3.5 py-2.5 flex items-start gap-3"
-                    >
-                      <span className="w-6 h-6 rounded-lg bg-pink-50 text-[#E11D74] text-xs font-bold flex items-center justify-center shrink-0">
-                        {idx + 1}
-                      </span>
-                      <p className="text-xs text-slate-600 leading-relaxed">{step}</p>
-                    </div>
-                  ))}
-                </div>
-              </div>
-
-              {/* Collapsible Paystack NGN Instant Checkout */}
-              <div className="bg-white border border-purple-100 rounded-2xl overflow-hidden">
-                <button
-                  type="button"
-                  onClick={() => setShowPaystack((prev) => !prev)}
-                  className="w-full px-4 py-3.5 flex items-center justify-between text-left hover:bg-purple-50/40 cursor-pointer transition-colors"
-                >
-                  <div className="flex items-center gap-2.5">
-                    <ShieldCheck className="w-4 h-4 text-[#7C3AED] shrink-0" />
-                    <div>
-                      <div className="text-xs font-bold text-slate-900">
-                        Or Pay Instantly with Paystack
-                      </div>
-                      <div className="text-[11px] text-slate-500">
-                        Card, USSD, or one-time Naira transfer
-                      </div>
-                    </div>
-                  </div>
-                  {showPaystack ? (
-                    <ChevronUp className="w-4 h-4 text-slate-400" />
-                  ) : (
-                    <ChevronDown className="w-4 h-4 text-slate-400" />
-                  )}
-                </button>
-
-                {showPaystack && (
-                  <div className="px-4 pb-4 pt-2 border-t border-slate-100 space-y-3">
                     <div className="grid grid-cols-4 gap-2">
                       {QUICK_NGN_CHIPS.map((amt) => {
                         const active = parsedNaira === amt;
@@ -776,7 +556,7 @@ export function FundWalletModal({
                               setPaystackError(null);
                               setAmountNaira(String(amt));
                             }}
-                            className={`py-2 px-1.5 text-xs font-mono font-bold rounded-xl border transition-colors cursor-pointer ${
+                            className={`min-h-[44px] py-2 px-1.5 text-xs font-mono font-bold tabular-nums rounded-xl border transition-colors cursor-pointer ${
                               active
                                 ? 'bg-[#7C3AED] border-[#7C3AED] text-white'
                                 : 'bg-slate-50 border-slate-200 text-slate-800 hover:border-slate-300'
@@ -790,13 +570,13 @@ export function FundWalletModal({
 
                     <div>
                       <label
-                        htmlFor="custom-ngn-input"
-                        className="block text-[11px] font-medium text-slate-600 mb-1"
+                        htmlFor="custom-ngn-input-primary"
+                        className="block text-xs font-medium text-slate-700 mb-1"
                       >
                         Custom Amount (₦100 – ₦500,000)
                       </label>
                       <input
-                        id="custom-ngn-input"
+                        id="custom-ngn-input-primary"
                         type="number"
                         min={100}
                         max={500000}
@@ -807,12 +587,12 @@ export function FundWalletModal({
                           setPaystackError(null);
                           setAmountNaira(e.target.value);
                         }}
-                        className="w-full px-3.5 py-2.5 text-base sm:text-sm font-mono bg-slate-50 border border-slate-200 rounded-xl text-slate-900 focus:outline-none focus:border-[#7C3AED]"
+                        className="w-full px-3.5 py-2.5 text-base sm:text-sm font-mono tabular-nums bg-slate-50 border border-slate-200 rounded-xl text-slate-900 focus:outline-none focus:border-[#7C3AED]"
                       />
                     </div>
 
                     {paystackError && (
-                      <div className="p-2.5 text-xs text-red-700 bg-red-50 border border-red-200 rounded-xl">
+                      <div className="p-3 text-xs text-red-700 bg-red-50 border border-red-200 rounded-xl">
                         {paystackError}
                       </div>
                     )}
@@ -821,7 +601,7 @@ export function FundWalletModal({
                       type="button"
                       disabled={!isValidNaira || isInitiatingPaystack}
                       onClick={() => void handlePaystackCheckout()}
-                      className="w-full py-3 px-4 text-xs font-bold text-white bg-gradient-to-r from-[#7C3AED] to-[#E11D74] hover:opacity-95 disabled:opacity-60 rounded-xl flex items-center justify-center gap-2 cursor-pointer"
+                      className="w-full min-h-[48px] py-3.5 px-4 text-sm font-bold text-white bg-gradient-to-r from-[#7C3AED] to-[#E11D74] hover:opacity-95 disabled:opacity-60 rounded-2xl shadow-md shadow-purple-500/20 flex items-center justify-center gap-2 cursor-pointer transition-opacity"
                     >
                       {isInitiatingPaystack ? (
                         <>
@@ -834,13 +614,383 @@ export function FundWalletModal({
                             Pay ₦{isValidNaira ? parsedNaira.toLocaleString('en-NG') : '0'} with
                             Paystack
                           </span>
-                          <ExternalLink className="w-3.5 h-3.5" />
+                          <ExternalLink className="w-4 h-4" />
                         </>
                       )}
                     </button>
                   </div>
-                )}
-              </div>
+
+                  {/* Secondary Card: Moniepoint Dedicated Virtual Account (Coming Soon) */}
+                  <div className="bg-white border border-amber-200/80 rounded-3xl p-4 shadow-xs space-y-2.5">
+                    <div className="flex items-center justify-between gap-3">
+                      <div className="flex items-center gap-3 min-w-0">
+                        <div className="w-10 h-10 rounded-2xl bg-[#0357EE]/10 border border-[#0357EE]/20 flex items-center justify-center shrink-0">
+                          <span className="text-xs font-extrabold tracking-tight text-[#0357EE] font-display">
+                            MP
+                          </span>
+                        </div>
+                        <div className="min-w-0">
+                          <div className="text-sm font-bold text-slate-900 font-display leading-tight">
+                            Moniepoint Bank Account
+                          </div>
+                          <div className="text-[11px] font-semibold text-amber-700 flex items-center gap-1 mt-0.5">
+                            <Clock className="w-3 h-3 shrink-0" />
+                            <span>Coming Soon</span>
+                          </div>
+                        </div>
+                      </div>
+                      <Landmark className="w-4 h-4 text-slate-400 shrink-0" />
+                    </div>
+                    <p className="text-xs text-slate-600 leading-relaxed">
+                      Personal Moniepoint account numbers in your name are launching soon. Use{' '}
+                      <strong className="text-slate-900">Paystack Instant Deposit</strong> above for
+                      instant card, bank transfer, or USSD funding today.
+                    </p>
+                  </div>
+                </>
+              ) : (
+                <>
+                  <div className="bg-white border border-purple-100 rounded-3xl p-5 shadow-xs space-y-4">
+                    <div className="flex items-center justify-between gap-3">
+                      <div className="flex items-center gap-3 min-w-0">
+                        <div className="w-12 h-12 rounded-2xl bg-[#0357EE]/10 border border-[#0357EE]/20 flex items-center justify-center shrink-0">
+                          <span className="text-xs font-extrabold tracking-tight text-[#0357EE] font-display">
+                            MP
+                          </span>
+                        </div>
+                        <div className="min-w-0">
+                          <h3 className="text-base font-bold text-slate-900 font-display leading-tight">
+                            Moniepoint Bank
+                          </h3>
+                          <p className="text-[11px] font-extrabold uppercase tracking-wider text-[#E11D74] mt-0.5">
+                            AUTOMATED FUNDING
+                          </p>
+                        </div>
+                      </div>
+                      <div className="w-10 h-10 rounded-full bg-pink-50 text-[#E11D74] flex items-center justify-center shrink-0">
+                        <Landmark className="w-4 h-4" />
+                      </div>
+                    </div>
+
+                    {isLoadingAccount ? (
+                      <div className="py-5 flex items-center justify-center gap-2 text-xs text-slate-500">
+                        <Loader2 className="w-4 h-4 animate-spin text-[#7C3AED]" />
+                        <span>Checking your Moniepoint account...</span>
+                      </div>
+                    ) : moniepointAccount ? (
+                      <div className="space-y-3">
+                        <div className="bg-gradient-to-br from-[#5B21B6] via-[#7C3AED] to-[#E11D74] rounded-2xl p-4 text-white space-y-3 shadow-md shadow-purple-500/20">
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="text-[10px] font-bold uppercase tracking-wider text-purple-100">
+                              {moniepointAccount.bankName}
+                            </span>
+                            <span className="text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded-md bg-white/15 text-white">
+                              Active
+                            </span>
+                          </div>
+
+                          <div className="flex items-center justify-between gap-2">
+                            <div className="font-mono text-2xl font-bold tracking-wider tabular-nums">
+                              {moniepointAccount.accountNumber}
+                            </div>
+                            <button
+                              type="button"
+                              onClick={() => void handleCopyAccountNumber()}
+                              className="px-3 py-1.5 rounded-xl bg-white text-[#6D28D9] text-xs font-bold flex items-center gap-1.5 shrink-0 hover:bg-purple-50 cursor-pointer transition-colors"
+                            >
+                              {copiedAccount ? (
+                                <>
+                                  <Check className="w-3.5 h-3.5 text-emerald-600" />
+                                  <span>Copied</span>
+                                </>
+                              ) : (
+                                <>
+                                  <Copy className="w-3.5 h-3.5" />
+                                  <span>Copy</span>
+                                </>
+                              )}
+                            </button>
+                          </div>
+
+                          <div className="pt-2 border-t border-white/15 flex items-center justify-between text-xs">
+                            <span className="text-purple-100">Account Name</span>
+                            <span className="font-semibold truncate max-w-[65%]">
+                              {moniepointAccount.accountName}
+                            </span>
+                          </div>
+                        </div>
+
+                        <p className="text-[11px] text-slate-500 text-center">
+                          Transfer any amount to this account—your wallet credits automatically.
+                        </p>
+                      </div>
+                    ) : !showGenerateForm ? (
+                      <div className="space-y-3">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setAccountError(null);
+                            setShowGenerateForm(true);
+                          }}
+                          className="w-full py-3.5 px-4 rounded-2xl bg-gradient-to-r from-[#7C1D5F] to-[#9D174D] hover:opacity-95 text-white text-sm font-bold flex items-center justify-center gap-2 shadow-md shadow-pink-900/15 cursor-pointer transition-opacity"
+                        >
+                          <Wand2 className="w-4 h-4" />
+                          <span>Generate Account</span>
+                        </button>
+                        <p className="text-[11px] text-slate-500 text-center">
+                          Create your permanent Moniepoint account number in your name for instant
+                          transfers.
+                        </p>
+                      </div>
+                    ) : (
+                      <form onSubmit={handleGenerateMoniepointAccount} className="space-y-3 pt-1">
+                        <div className="space-y-1">
+                          <label
+                            htmlFor="moniepoint-fullname"
+                            className="block text-[11px] font-bold uppercase tracking-wider text-slate-600"
+                          >
+                            Account Full Name
+                          </label>
+                          <input
+                            id="moniepoint-fullname"
+                            type="text"
+                            required
+                            disabled={isGenerating}
+                            value={fullName}
+                            onChange={(e) => setFullName(e.target.value)}
+                            placeholder="Enter your full legal name"
+                            className="w-full px-3.5 py-2.5 text-base sm:text-sm bg-slate-50 border border-slate-200 rounded-xl text-slate-900 focus:outline-none focus:border-[#7C3AED]"
+                          />
+                        </div>
+
+                        <div className="space-y-1.5">
+                          <div className="flex items-center justify-between">
+                            <label
+                              htmlFor="moniepoint-kyc-id"
+                              className="block text-[11px] font-bold uppercase tracking-wider text-slate-600"
+                            >
+                              Verification ID (CBN Requirement)
+                            </label>
+                            <div className="inline-flex rounded-lg bg-slate-100 p-0.5 text-[11px] font-bold">
+                              <button
+                                type="button"
+                                disabled={isGenerating}
+                                onClick={() => setIdType('nin')}
+                                className={`px-2.5 py-1 rounded-md cursor-pointer transition-colors ${
+                                  idType === 'nin'
+                                    ? 'bg-white text-[#7C3AED] shadow-xs'
+                                    : 'text-slate-500'
+                                }`}
+                              >
+                                NIN
+                              </button>
+                              <button
+                                type="button"
+                                disabled={isGenerating}
+                                onClick={() => setIdType('bvn')}
+                                className={`px-2.5 py-1 rounded-md cursor-pointer transition-colors ${
+                                  idType === 'bvn'
+                                    ? 'bg-white text-[#7C3AED] shadow-xs'
+                                    : 'text-slate-500'
+                                }`}
+                              >
+                                BVN
+                              </button>
+                            </div>
+                          </div>
+                          <input
+                            id="moniepoint-kyc-id"
+                            type="text"
+                            inputMode="numeric"
+                            maxLength={11}
+                            required
+                            disabled={isGenerating}
+                            value={cleanIdDigits}
+                            onChange={(e) =>
+                              setIdNumber(e.target.value.replace(/\D/g, '').slice(0, 11))
+                            }
+                            placeholder={`Enter 11-digit ${idType.toUpperCase()}`}
+                            className="w-full px-3.5 py-2.5 text-base sm:text-sm font-mono bg-slate-50 border border-slate-200 rounded-xl text-slate-900 focus:outline-none focus:border-[#7C3AED]"
+                          />
+                          <p className="text-[11px] text-slate-500 leading-snug">
+                            Required once by CBN/Monnify to issue your personal Moniepoint account.
+                            Never stored on our servers.
+                          </p>
+                        </div>
+
+                        {accountError && (
+                          <div className="p-3 text-xs text-red-700 bg-red-50 border border-red-200 rounded-xl">
+                            {accountError}
+                          </div>
+                        )}
+
+                        <div className="flex items-center gap-2">
+                          <button
+                            type="button"
+                            disabled={isGenerating}
+                            onClick={() => {
+                              setShowGenerateForm(false);
+                              setAccountError(null);
+                            }}
+                            className="px-4 py-3 rounded-xl bg-slate-100 hover:bg-slate-200 text-xs font-bold text-slate-700 cursor-pointer"
+                          >
+                            Back
+                          </button>
+                          <button
+                            type="submit"
+                            disabled={isGenerating}
+                            className="flex-1 py-3 px-4 rounded-xl bg-gradient-to-r from-[#7C1D5F] to-[#9D174D] hover:opacity-95 disabled:opacity-60 text-white text-xs font-bold flex items-center justify-center gap-2 cursor-pointer"
+                          >
+                            {isGenerating ? (
+                              <>
+                                <Loader2 className="w-4 h-4 animate-spin" />
+                                <span>Generating...</span>
+                              </>
+                            ) : (
+                              <>
+                                <Wand2 className="w-4 h-4" />
+                                <span>Create Moniepoint Account</span>
+                              </>
+                            )}
+                          </button>
+                        </div>
+                      </form>
+                    )}
+                  </div>
+
+                  {/* How to Fund Your Wallet */}
+                  <div className="space-y-2 pt-0.5">
+                    <div className="flex items-center gap-2 px-1">
+                      <HelpCircle className="w-4 h-4 text-[#E11D74]" />
+                      <h4 className="text-sm font-bold text-slate-900 font-display">
+                        How to Fund Your Wallet
+                      </h4>
+                    </div>
+                    <div className="space-y-2">
+                      {[
+                        'Generate & copy your dedicated Moniepoint account number above.',
+                        'Transfer any amount from any Nigerian bank app (OPay, Kuda, GTBank, PalmPay, etc.).',
+                        'Your Twele SMS balance updates automatically within seconds.',
+                      ].map((step, idx) => (
+                        <div
+                          key={step}
+                          className="bg-white border border-purple-100/80 rounded-2xl px-3.5 py-2.5 flex items-start gap-3"
+                        >
+                          <span className="w-6 h-6 rounded-lg bg-pink-50 text-[#E11D74] text-xs font-bold flex items-center justify-center shrink-0">
+                            {idx + 1}
+                          </span>
+                          <p className="text-xs text-slate-600 leading-relaxed">{step}</p>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+
+                  {/* Collapsible Paystack NGN Instant Checkout */}
+                  <div className="bg-white border border-purple-100 rounded-2xl overflow-hidden">
+                    <button
+                      type="button"
+                      onClick={() => setShowPaystack((prev) => !prev)}
+                      className="w-full px-4 py-3.5 flex items-center justify-between text-left hover:bg-purple-50/40 cursor-pointer transition-colors"
+                    >
+                      <div className="flex items-center gap-2.5">
+                        <ShieldCheck className="w-4 h-4 text-[#7C3AED] shrink-0" />
+                        <div>
+                          <div className="text-xs font-bold text-slate-900">
+                            Or Pay Instantly with Paystack
+                          </div>
+                          <div className="text-[11px] text-slate-500">
+                            Card, USSD, or one-time Naira transfer
+                          </div>
+                        </div>
+                      </div>
+                      {showPaystack ? (
+                        <ChevronUp className="w-4 h-4 text-slate-400" />
+                      ) : (
+                        <ChevronDown className="w-4 h-4 text-slate-400" />
+                      )}
+                    </button>
+
+                    {showPaystack && (
+                      <div className="px-4 pb-4 pt-2 border-t border-slate-100 space-y-3">
+                        <div className="grid grid-cols-4 gap-2">
+                          {QUICK_NGN_CHIPS.map((amt) => {
+                            const active = parsedNaira === amt;
+                            return (
+                              <button
+                                key={amt}
+                                type="button"
+                                disabled={isInitiatingPaystack}
+                                onClick={() => {
+                                  setPaystackError(null);
+                                  setAmountNaira(String(amt));
+                                }}
+                                className={`py-2 px-1.5 text-xs font-mono font-bold rounded-xl border transition-colors cursor-pointer ${
+                                  active
+                                    ? 'bg-[#7C3AED] border-[#7C3AED] text-white'
+                                    : 'bg-slate-50 border-slate-200 text-slate-800 hover:border-slate-300'
+                                }`}
+                              >
+                                ₦{amt.toLocaleString('en-NG')}
+                              </button>
+                            );
+                          })}
+                        </div>
+
+                        <div>
+                          <label
+                            htmlFor="custom-ngn-input"
+                            className="block text-[11px] font-medium text-slate-600 mb-1"
+                          >
+                            Custom Amount (₦100 – ₦500,000)
+                          </label>
+                          <input
+                            id="custom-ngn-input"
+                            type="number"
+                            min={100}
+                            max={500000}
+                            step={50}
+                            disabled={isInitiatingPaystack}
+                            value={amountNaira}
+                            onChange={(e) => {
+                              setPaystackError(null);
+                              setAmountNaira(e.target.value);
+                            }}
+                            className="w-full px-3.5 py-2.5 text-base sm:text-sm font-mono bg-slate-50 border border-slate-200 rounded-xl text-slate-900 focus:outline-none focus:border-[#7C3AED]"
+                          />
+                        </div>
+
+                        {paystackError && (
+                          <div className="p-2.5 text-xs text-red-700 bg-red-50 border border-red-200 rounded-xl">
+                            {paystackError}
+                          </div>
+                        )}
+
+                        <button
+                          type="button"
+                          disabled={!isValidNaira || isInitiatingPaystack}
+                          onClick={() => void handlePaystackCheckout()}
+                          className="w-full py-3 px-4 text-xs font-bold text-white bg-gradient-to-r from-[#7C3AED] to-[#E11D74] hover:opacity-95 disabled:opacity-60 rounded-xl flex items-center justify-center gap-2 cursor-pointer"
+                        >
+                          {isInitiatingPaystack ? (
+                            <>
+                              <Loader2 className="w-4 h-4 animate-spin" />
+                              <span>Opening Paystack...</span>
+                            </>
+                          ) : (
+                            <>
+                              <span>
+                                Pay ₦{isValidNaira ? parsedNaira.toLocaleString('en-NG') : '0'} with
+                                Paystack
+                              </span>
+                              <ExternalLink className="w-3.5 h-3.5" />
+                            </>
+                          )}
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                </>
+              )}
             </>
           )}
 
@@ -918,7 +1068,7 @@ export function FundWalletModal({
               <div className="bg-amber-50/70 border border-amber-200/80 rounded-2xl p-3.5 space-y-1.5">
                 <div className="flex items-center justify-between text-xs">
                   <span className="text-slate-600">Supported Coins</span>
-                  <span className="font-bold text-slate-900">USDT, BTC, LTC, ETH</span>
+                  <span className="font-bold text-slate-900">USDT, LTC, BTC</span>
                 </div>
                 <div className="flex items-center justify-between text-xs pt-1 border-t border-amber-200/60">
                   <span className="text-slate-600">Estimated Wallet Credit</span>

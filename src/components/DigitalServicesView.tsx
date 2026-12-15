@@ -437,8 +437,14 @@ export function DigitalServicesView({
     );
   }
 
+  const isReloadlyComingSoon =
+    (activeService === 'game-topup' || activeService === 'gift-card') &&
+    servicesStatus?.reloadly?.configured === false;
+
   const isComingSoonService =
-    activeService === 'virtual-card' || activeService === 'travel-esim';
+    activeService === 'virtual-card' ||
+    activeService === 'travel-esim' ||
+    isReloadlyComingSoon;
 
   const isCurrentProviderDown = (() => {
     if (!servicesStatus) return false;

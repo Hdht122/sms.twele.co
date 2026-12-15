@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import {
   ArrowRight,
   CalendarClock,
@@ -47,6 +47,24 @@ export function PlusVerifyHome({
   onGetApp,
 }: PlusVerifyHomeProps) {
   const [hideBalance, setHideBalance] = useState(false);
+  const [reloadlyConfigured, setReloadlyConfigured] = useState<boolean>(false);
+
+  useEffect(() => {
+    let active = true;
+    fetch('/api/services/status')
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data: { reloadly?: { configured?: boolean } } | null) => {
+        if (active && data?.reloadly) {
+          setReloadlyConfigured(Boolean(data.reloadly.configured));
+        }
+      })
+      .catch(() => {
+        // Keep safe default (Coming Soon) if status check fails
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
 
   return (
     <div className="max-w-xl mx-auto px-4 py-4 space-y-6 pb-24">
@@ -185,8 +203,13 @@ export function PlusVerifyHome({
           <button
             type="button"
             onClick={() => onOpenDigitalService('game-topup')}
-            className="flex flex-col items-center text-center gap-2 p-2.5 rounded-2xl hover:bg-slate-50 active:bg-slate-100 transition-colors cursor-pointer"
+            className="relative flex flex-col items-center text-center gap-2 p-2.5 rounded-2xl hover:bg-slate-50 active:bg-slate-100 transition-colors cursor-pointer"
           >
+            {!reloadlyConfigured && (
+              <span className="absolute top-1.5 right-1.5 px-1.5 py-0.5 rounded-md text-[9px] font-bold uppercase tracking-wide bg-amber-100 text-amber-800">
+                Soon
+              </span>
+            )}
             <div className="w-12 h-12 rounded-2xl bg-[#FEF2F2] text-[#DC2626] flex items-center justify-center">
               <Gamepad2 className="w-5 h-5" />
             </div>
@@ -198,8 +221,13 @@ export function PlusVerifyHome({
           <button
             type="button"
             onClick={() => onOpenDigitalService('gift-card')}
-            className="flex flex-col items-center text-center gap-2 p-2.5 rounded-2xl hover:bg-slate-50 active:bg-slate-100 transition-colors cursor-pointer"
+            className="relative flex flex-col items-center text-center gap-2 p-2.5 rounded-2xl hover:bg-slate-50 active:bg-slate-100 transition-colors cursor-pointer"
           >
+            {!reloadlyConfigured && (
+              <span className="absolute top-1.5 right-1.5 px-1.5 py-0.5 rounded-md text-[9px] font-bold uppercase tracking-wide bg-amber-100 text-amber-800">
+                Soon
+              </span>
+            )}
             <div className="w-12 h-12 rounded-2xl bg-[#FDF4FF] text-[#C026D3] flex items-center justify-center">
               <Gift className="w-5 h-5" />
             </div>
