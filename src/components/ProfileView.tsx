@@ -15,6 +15,7 @@ import {
   User,
 } from 'lucide-react';
 import { auth } from '../firebase';
+import { authedFetchJson } from '../lib/authedFetch';
 import { toUserFriendlyError } from '../lib/errorFormat';
 import { isValidUsername, normalizeUsername } from '../lib/usernameAuth';
 import { updateLocalBiometricDisplayName } from '../lib/webauthnClient';
@@ -108,25 +109,16 @@ export function ProfileView({
     setIsUploadingPhoto(true);
     try {
       const dataUrl = await resizeImageToSquareDataUrl(file, 256);
-      const idToken = await auth.currentUser?.getIdToken();
-      if (!idToken) {
-        throw new Error('Your session expired. Please sign in again.');
-      }
-      const res = await fetch('/api/profile/avatar', {
+      const { res, data: parsed } = await authedFetchJson<{
+        photoURL?: string;
+        error?: string;
+      }>('/api/profile/avatar', {
         method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${idToken}`,
-        },
         body: JSON.stringify({
           uid: userProfile.uid,
           dataUrl,
         }),
       });
-      const parsed = (await res.json().catch(() => ({}))) as {
-        photoURL?: string;
-        error?: string;
-      };
       if (!res.ok || !parsed.photoURL) {
         throw new Error(parsed.error || 'Could not upload profile picture.');
       }

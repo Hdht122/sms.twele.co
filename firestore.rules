@@ -123,7 +123,7 @@ service cloud.firestore {
 
     function isValidOrder(data, expectedOwnerId) {
       return data.keys().hasAll(['ownerId', 'channelId', 'platformName', 'region', 'address', 'rentalMode', 'costCents', 'status', 'createdAt'])
-        && data.keys().hasOnly(['ownerId', 'channelId', 'platformName', 'region', 'address', 'rentalMode', 'costCents', 'status', 'createdAt'])
+        && data.keys().hasOnly(['ownerId', 'channelId', 'platformName', 'region', 'address', 'rentalMode', 'costCents', 'markupKobo', 'wholesaleKobo', 'status', 'createdAt'])
         && isValidId(data.ownerId)
         && data.ownerId == expectedOwnerId
         && isValidId(data.channelId)
@@ -132,6 +132,8 @@ service cloud.firestore {
         && data.address is string && data.address.size() >= 3 && data.address.size() <= 160
         && data.rentalMode in ['one_time', 'rental_7d', 'rental_30d', 'webhook']
         && data.costCents is number && data.costCents >= 0 && data.costCents <= 10000000
+        && (!('markupKobo' in data) || (data.markupKobo is number && data.markupKobo >= 0 && data.markupKobo <= 10000000))
+        && (!('wholesaleKobo' in data) || (data.wholesaleKobo is number && data.wholesaleKobo >= 0 && data.wholesaleKobo <= 10000000))
         && data.status in ['active', 'completed', 'refunded']
         && data.createdAt is timestamp;
     }

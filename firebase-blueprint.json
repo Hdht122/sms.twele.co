@@ -264,6 +264,12 @@
         "costCents": {
           "type": "number"
         },
+        "markupKobo": {
+          "type": "number"
+        },
+        "wholesaleKobo": {
+          "type": "number"
+        },
         "status": {
           "type": "string",
           "enum": ["active", "completed", "refunded"],

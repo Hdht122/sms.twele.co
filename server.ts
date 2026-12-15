@@ -5,12 +5,20 @@ import path from 'path';
 import crypto from 'crypto';
 import dotenv from 'dotenv';
 import {
+  clearChannelMessagesAdmin,
+  completeOrderAdmin,
   completeServiceOrder,
   completeStaffInviteAdmin,
   createCustomAuthTokenAdmin,
   createPendingCryptoTransaction,
   createPendingPaystackTransaction,
   createStaffInviteAdmin,
+  createUserSupportTicketAdmin,
+  deductWalletBalanceAdmin,
+  deleteChannelAndMessagesAdmin,
+  deleteUserSupportTicketAdmin,
+  deleteVerificationMessageAdmin,
+  ensureUserProfileAdmin,
   findAuthUserByEmailAdmin,
   findAuthUserByUidAdmin,
   getAdminActionLogsData,
@@ -23,14 +31,21 @@ import {
   getPlatformPricingAdmin,
   getStoredMoniepointAccount,
   getUserRoleAdmin,
+  getUserWorkspaceAdmin,
+  getVerifiedStaffUidsAdmin,
   holdWalletForServiceOrder,
   isAdminFirestoreConfigured,
   markCryptoTransactionFailed,
   markPaystackTransactionFailed,
+  markStaffEmailCodeVerifiedAdmin,
   markUserEmailVerifiedAdmin,
+  provisionVirtualChannelAdmin,
   recordAdminActionLog,
+  recordVerificationMessageAdmin,
   refundFailedServiceOrder,
+  refundOrderAndChannelAdmin,
   removeStaffAccountAdmin,
+  renewRentedChannelAdmin,
   resolveOrderAdmin,
   revokeStaffInviteAdmin,
   saveMoniepointVirtualAccount,
@@ -39,6 +54,8 @@ import {
   settleMonnifyDepositAtomically,
   settlePaystackTransactionAtomically,
   updateSupportTicketAdmin,
+  updateUserProfileAdmin,
+  updateVoiceRoutingAdmin,
   verifyAdminIdToken,
   type VerifiedAdminToken,
 } from './server/firebaseAdmin.ts';
@@ -110,6 +127,7 @@ import {
   getCryptoConfigStatus,
   getUsdToNgnRate,
   isValidCryptoOrderId,
+  normalizeAllowedCryptoPayCurrency,
   verifyNowPaymentsPayment,
   verifyNowPaymentsSignature,
 } from './server/cryptoPayments.ts';
@@ -1605,8 +1623,17 @@ async function startServer() {
       // Reset inactivity timer on fresh OTP verification
       resetUserSessionActivity(result.uid);
 
-      // Immediately dispatch Staff/Second Admin login alert email (non-blocking)
+      // Mark staff account as code-verified and dispatch login alert email (non-blocking)
       if (result.role === 'staff') {
+        try {
+          await markStaffEmailCodeVerifiedAdmin(result.uid);
+        } catch (markErr) {
+          console.warn(
+            '[ThreeTierAuth] Unable to persist staff verification flag:',
+            markErr instanceof Error ? markErr.message : String(markErr)
+          );
+        }
+
         const loginMeta = extractClientLoginDetails(req);
         void sendStaffLoginNotificationEmail({
           to: result.email,
@@ -1724,9 +1751,7 @@ async function startServer() {
         actorRole: 'staff',
         action: 'Activated Staff Support Account',
         target: activated.email,
-        details: welcomeEmailSent
-          ? 'Completed one-time password setup and sent official Welcome Email'
-          : 'Completed one-time password setup',
+        details: 'Completed one-time password setup',
       });
 
       res.json({
@@ -2207,13 +2232,15 @@ async function startServer() {
     }
 
     try {
-      const [overview, smsBalance] = await Promise.all([
+      const [overview, smsBalance, verifiedStaffUids] = await Promise.all([
         getAdminOverviewData(isOwner, adminUser?.uid),
         isOwner ? getLiveSmsProviderBalance() : Promise.resolve(null),
+        getVerifiedStaffUidsAdmin(isOwner ? undefined : adminUser?.uid).catch(() => []),
       ]);
       res.json({
         ok: true,
         ...overview,
+        verifiedStaffUids,
         smsStatus: { configured: smsCfg.configured, provider: smsCfg.provider },
         smsBalance,
         gatewayStatus,
@@ -2254,8 +2281,11 @@ async function startServer() {
       return;
     }
     try {
-      const data = await getAdminActionLogsData(adminUser.uid, adminRole === 'owner');
-      res.json({ ok: true, ...data });
+      const [data, verifiedStaffUids] = await Promise.all([
+        getAdminActionLogsData(adminUser.uid, adminRole === 'owner'),
+        getVerifiedStaffUidsAdmin(adminRole === 'owner' ? undefined : adminUser.uid).catch(() => []),
+      ]);
+      res.json({ ok: true, ...data, verifiedStaffUids });
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Unable to load action log.';
       console.error('[AdminAPI] GET /api/admin/action-logs failed:', msg);
@@ -3522,6 +3552,567 @@ async function startServer() {
     }
   });
 
+  // Customer Support & Wholesale Tickets (Firebase Auth required, account email server-locked)
+  app.post('/api/support/tickets', async (req, res) => {
+    const authUser = await verifyFirebaseBearerToken(req);
+    if (!authUser) {
+      res.status(401).json({ error: 'Please sign in again to submit a support ticket.' });
+      return;
+    }
+
+    if (!isAdminFirestoreConfigured()) {
+      res.status(503).json({
+        error: 'Support service is temporarily unavailable on the server.',
+        code: 'ADMIN_SDK_NOT_CONFIGURED',
+      });
+      return;
+    }
+
+    const rawType = String(req.body?.ticketType || '').trim().toLowerCase();
+    if (rawType !== 'complaint' && rawType !== 'wholesale') {
+      res.status(400).json({ error: 'Invalid ticket type.' });
+      return;
+    }
+
+    const category = String(req.body?.category || '').trim();
+    const subject = String(req.body?.subject || '').trim();
+    const message = String(req.body?.message || '').trim();
+    const orderReference =
+      typeof req.body?.orderReference === 'string' ? req.body.orderReference.trim() : '';
+    const businessName =
+      typeof req.body?.businessName === 'string' ? req.body.businessName.trim() : '';
+    const estimatedVolume =
+      typeof req.body?.estimatedVolume === 'string' ? req.body.estimatedVolume.trim() : '';
+    const targetCountries =
+      typeof req.body?.targetCountries === 'string' ? req.body.targetCountries.trim() : '';
+
+    if (!category || category.length > 64) {
+      res.status(400).json({ error: 'Please choose a valid ticket category.' });
+      return;
+    }
+    if (!subject || subject.length > 140) {
+      res.status(400).json({ error: 'Please enter a short subject (1–140 characters).' });
+      return;
+    }
+    if (message.length < 5 || message.length > 2000) {
+      res.status(400).json({ error: 'Please describe your request in 5–2,000 characters.' });
+      return;
+    }
+
+    let accountEmail = (authUser.email || '').trim().toLowerCase();
+    if (!accountEmail) {
+      try {
+        const userSnap = await getAdminDb().collection('users').doc(authUser.uid).get();
+        accountEmail = String(userSnap.data()?.email || '').trim().toLowerCase();
+      } catch {
+        // Fallback below
+      }
+    }
+    if (!accountEmail) {
+      res.status(400).json({ error: 'No verified email address is linked to your account.' });
+      return;
+    }
+
+    try {
+      const { ticketId } = await createUserSupportTicketAdmin({
+        userId: authUser.uid,
+        ticketType: rawType,
+        category,
+        subject,
+        message,
+        contactInfo: accountEmail,
+        orderReference: orderReference || undefined,
+        businessName: businessName || undefined,
+        estimatedVolume: estimatedVolume || undefined,
+        targetCountries: targetCountries || undefined,
+      });
+
+      res.status(201).json({ ok: true, ticketId });
+    } catch (err) {
+      const errMsg = err instanceof Error ? err.message : String(err);
+      console.error(`[Support Tickets] Failed to create ticket for ${authUser.uid}:`, errMsg);
+      res.status(500).json({ error: 'Unable to submit your support ticket right now.' });
+    }
+  });
+
+  app.delete('/api/support/tickets/:ticketId', async (req, res) => {
+    const authUser = await verifyFirebaseBearerToken(req);
+    if (!authUser) {
+      res.status(401).json({ error: 'Please sign in again to delete this ticket.' });
+      return;
+    }
+    if (!isAdminFirestoreConfigured()) {
+      res.status(503).json({ error: 'Service unavailable.', code: 'ADMIN_SDK_NOT_CONFIGURED' });
+      return;
+    }
+    const ticketId = String(req.params.ticketId || '').trim();
+    if (!ticketId) {
+      res.status(400).json({ error: 'Invalid ticket ID.' });
+      return;
+    }
+    try {
+      await deleteUserSupportTicketAdmin(authUser.uid, ticketId);
+      res.json({ ok: true });
+    } catch (err) {
+      const errMsg = err instanceof Error ? err.message : 'Unable to remove ticket right now.';
+      res.status(400).json({ error: errMsg });
+    }
+  });
+
+  // Server-backed User Profile & Workspace API (bypasses stale client Firestore rules safely with Bearer auth)
+  app.post('/api/user/profile/ensure', async (req, res) => {
+    const authUser = await verifyFirebaseBearerToken(req);
+    if (!authUser) {
+      res.status(401).json({ error: 'Please sign in again to load your profile.' });
+      return;
+    }
+    if (!isAdminFirestoreConfigured()) {
+      res.status(503).json({ error: 'Service unavailable.', code: 'ADMIN_SDK_NOT_CONFIGURED' });
+      return;
+    }
+    try {
+      const preferredUsername =
+        typeof req.body?.preferredUsername === 'string' ? req.body.preferredUsername : undefined;
+      const bodyDisplayName =
+        typeof req.body?.displayName === 'string' ? req.body.displayName : undefined;
+      const bodyPhotoURL =
+        typeof req.body?.photoURL === 'string' ? req.body.photoURL : undefined;
+
+      const profile = await ensureUserProfileAdmin({
+        uid: authUser.uid,
+        email: authUser.email || '',
+        displayName: bodyDisplayName || authUser.name || undefined,
+        preferredUsername,
+        photoURL: bodyPhotoURL,
+      });
+
+      if (profile.username && profile.email) {
+        store.usernames[profile.username.toLowerCase()] = {
+          email: profile.email.toLowerCase(),
+          uid: authUser.uid,
+          updatedAt: new Date().toISOString(),
+        };
+        saveStore(store);
+      }
+
+      res.json({ ok: true, profile });
+    } catch (err) {
+      const errMsg = err instanceof Error ? err.message : 'Unable to load your profile right now.';
+      res.status(500).json({ error: errMsg });
+    }
+  });
+
+  app.put('/api/user/profile', async (req, res) => {
+    const authUser = await verifyFirebaseBearerToken(req);
+    if (!authUser) {
+      res.status(401).json({ error: 'Please sign in again to update your profile.' });
+      return;
+    }
+    if (!isAdminFirestoreConfigured()) {
+      res.status(503).json({ error: 'Service unavailable.', code: 'ADMIN_SDK_NOT_CONFIGURED' });
+      return;
+    }
+
+    const hasDisplayName = typeof req.body?.displayName === 'string';
+    const hasUsername = typeof req.body?.username === 'string';
+    const hasPhotoURL = Object.prototype.hasOwnProperty.call(req.body || {}, 'photoURL');
+
+    if (!hasDisplayName && !hasUsername && !hasPhotoURL) {
+      res.status(400).json({ error: 'No profile fields provided to update.' });
+      return;
+    }
+
+    try {
+      if (hasUsername) {
+        const cleanUsername = String(req.body.username || '')
+          .trim()
+          .toLowerCase()
+          .replace(/^@+/, '');
+        if (!/^[a-z0-9._-]{3,30}$/.test(cleanUsername)) {
+          res.status(400).json({
+            error:
+              'Username must be 3–30 characters using lowercase letters, numbers, dots, underscores, or hyphens.',
+          });
+          return;
+        }
+        const existingOwner = store.usernames[cleanUsername];
+        if (existingOwner && existingOwner.uid && existingOwner.uid !== authUser.uid) {
+          res.status(409).json({ error: 'That username is already taken.' });
+          return;
+        }
+        for (const [key, rec] of Object.entries(store.usernames)) {
+          if (rec.uid === authUser.uid && key !== cleanUsername) {
+            delete store.usernames[key];
+          }
+        }
+        store.usernames[cleanUsername] = {
+          email: (authUser.email || '').toLowerCase(),
+          uid: authUser.uid,
+          updatedAt: new Date().toISOString(),
+        };
+        saveStore(store);
+      }
+
+      const profile = await updateUserProfileAdmin({
+        uid: authUser.uid,
+        displayName: hasDisplayName ? String(req.body.displayName) : undefined,
+        username: hasUsername
+          ? String(req.body.username).trim().toLowerCase().replace(/^@+/, '')
+          : undefined,
+        photoURL: hasPhotoURL
+          ? req.body.photoURL === null
+            ? null
+            : String(req.body.photoURL)
+          : undefined,
+        hasPhotoURL,
+      });
+
+      res.json({ ok: true, profile });
+    } catch (err) {
+      const errMsg = err instanceof Error ? err.message : 'Unable to update your profile right now.';
+      res.status(400).json({ error: errMsg });
+    }
+  });
+
+  app.get('/api/user/workspace', async (req, res) => {
+    const authUser = await verifyFirebaseBearerToken(req);
+    if (!authUser) {
+      res.status(401).json({ error: 'Please sign in again to load your workspace.' });
+      return;
+    }
+    if (!isAdminFirestoreConfigured()) {
+      res.status(503).json({ error: 'Service unavailable.', code: 'ADMIN_SDK_NOT_CONFIGURED' });
+      return;
+    }
+    try {
+      const workspace = await getUserWorkspaceAdmin(authUser.uid);
+      res.json({ ok: true, ...workspace });
+    } catch (err) {
+      const errMsg = err instanceof Error ? err.message : 'Unable to load your workspace right now.';
+      res.status(500).json({ error: errMsg });
+    }
+  });
+
+  app.post('/api/user/channels/provision', async (req, res) => {
+    const authUser = await verifyFirebaseBearerToken(req);
+    if (!authUser) {
+      res.status(401).json({ error: 'Please sign in again to buy or rent a number.' });
+      return;
+    }
+    if (!isAdminFirestoreConfigured()) {
+      res.status(503).json({ error: 'Service unavailable.', code: 'ADMIN_SDK_NOT_CONFIGURED' });
+      return;
+    }
+    const rawType = String(req.body?.type || 'sms').trim();
+    const validTypes = new Set(['sms', 'email', 'webhook', 'voice']);
+    const rawRentalMode = String(req.body?.rentalMode || 'one_time').trim();
+    const validModes = new Set(['one_time', 'rental_7d', 'rental_30d', 'webhook']);
+    const address = String(req.body?.address || '').trim();
+    const normalizedAddress = String(req.body?.normalizedAddress || address).trim();
+    const label = String(req.body?.label || '').trim();
+    const region = String(req.body?.region || 'US').trim();
+    const platformName = String(req.body?.platformName || 'General').trim();
+    const costCents = Number(req.body?.costCents ?? 0);
+
+    if (!validTypes.has(rawType) || !validModes.has(rawRentalMode)) {
+      res.status(400).json({ error: 'Invalid channel configuration.' });
+      return;
+    }
+    if (!address || !label || !Number.isFinite(costCents) || costCents < 0) {
+      res.status(400).json({ error: 'Missing required number details.' });
+      return;
+    }
+
+    const rawProvider = typeof req.body?.provider === 'string' ? req.body.provider.trim() : '';
+    const allowedProviders = new Set(['5sim', 'sms-activate', 'daisysms', 'smspool', 'simulation']);
+    const rawTier = typeof req.body?.rentalTier === 'string' ? req.body.rentalTier.trim() : '';
+    const allowedTiers = new Set(['sms', 'premium_sms', 'voice', 'premium_voice']);
+    const rawScope = typeof req.body?.serviceScope === 'string' ? req.body.serviceScope.trim() : '';
+    const allowedScopes = new Set(['single', 'multiple', 'worldwide']);
+    const rawVoice = typeof req.body?.voiceRouting === 'string' ? req.body.voiceRouting.trim() : '';
+    const allowedVoice = new Set(['webphone', 'forwarding']);
+
+    try {
+      const result = await provisionVirtualChannelAdmin({
+        userId: authUser.uid,
+        type: rawType as 'sms' | 'email' | 'webhook' | 'voice',
+        address,
+        normalizedAddress,
+        label,
+        region,
+        platformName,
+        rentalMode: rawRentalMode as 'one_time' | 'rental_7d' | 'rental_30d' | 'webhook',
+        costCents,
+        markupKobo:
+          typeof req.body?.markupKobo === 'number' ? req.body.markupKobo : undefined,
+        wholesaleKobo:
+          typeof req.body?.wholesaleKobo === 'number' ? req.body.wholesaleKobo : undefined,
+        rentalTier: allowedTiers.has(rawTier)
+          ? (rawTier as 'sms' | 'premium_sms' | 'voice' | 'premium_voice')
+          : undefined,
+        serviceScope: allowedScopes.has(rawScope)
+          ? (rawScope as 'single' | 'multiple' | 'worldwide')
+          : undefined,
+        voiceRouting: allowedVoice.has(rawVoice)
+          ? (rawVoice as 'webphone' | 'forwarding')
+          : undefined,
+        forwardingNumber:
+          typeof req.body?.forwardingNumber === 'string' ? req.body.forwardingNumber : undefined,
+        expiresAtMs:
+          typeof req.body?.expiresAtMs === 'number' ? req.body.expiresAtMs : null,
+        provider: allowedProviders.has(rawProvider)
+          ? (rawProvider as '5sim' | 'sms-activate' | 'daisysms' | 'smspool' | 'simulation')
+          : undefined,
+        providerOrderId:
+          typeof req.body?.providerOrderId === 'string' ? req.body.providerOrderId : undefined,
+      });
+      res.status(201).json({ ok: true, ...result });
+    } catch (err) {
+      const errMsg = err instanceof Error ? err.message : 'Unable to provision number right now.';
+      res.status(400).json({ error: errMsg });
+    }
+  });
+
+  app.post('/api/user/channels/:channelId/renew', async (req, res) => {
+    const authUser = await verifyFirebaseBearerToken(req);
+    if (!authUser) {
+      res.status(401).json({ error: 'Please sign in again to renew your number.' });
+      return;
+    }
+    if (!isAdminFirestoreConfigured()) {
+      res.status(503).json({ error: 'Service unavailable.', code: 'ADMIN_SDK_NOT_CONFIGURED' });
+      return;
+    }
+    const channelId = String(req.params.channelId || '').trim();
+    const renewCostCents = Number(req.body?.renewCostCents ?? 0);
+    if (!channelId || !Number.isFinite(renewCostCents) || renewCostCents < 0) {
+      res.status(400).json({ error: 'Invalid renewal details.' });
+      return;
+    }
+    try {
+      const result = await renewRentedChannelAdmin({
+        userId: authUser.uid,
+        channelId,
+        renewCostCents,
+        markupKobo:
+          typeof req.body?.markupKobo === 'number' ? req.body.markupKobo : undefined,
+        wholesaleKobo:
+          typeof req.body?.wholesaleKobo === 'number' ? req.body.wholesaleKobo : undefined,
+      });
+      res.json({ ok: true, ...result });
+    } catch (err) {
+      const errMsg = err instanceof Error ? err.message : 'Unable to renew this number right now.';
+      res.status(400).json({ error: errMsg });
+    }
+  });
+
+  app.patch('/api/user/channels/:channelId/voice-routing', async (req, res) => {
+    const authUser = await verifyFirebaseBearerToken(req);
+    if (!authUser) {
+      res.status(401).json({ error: 'Please sign in again to update voice routing.' });
+      return;
+    }
+    if (!isAdminFirestoreConfigured()) {
+      res.status(503).json({ error: 'Service unavailable.', code: 'ADMIN_SDK_NOT_CONFIGURED' });
+      return;
+    }
+    const channelId = String(req.params.channelId || '').trim();
+    const voiceRouting = String(req.body?.voiceRouting || '').trim();
+    if (!channelId || (voiceRouting !== 'webphone' && voiceRouting !== 'forwarding')) {
+      res.status(400).json({ error: 'Invalid voice routing settings.' });
+      return;
+    }
+    try {
+      await updateVoiceRoutingAdmin({
+        userId: authUser.uid,
+        channelId,
+        voiceRouting,
+        forwardingNumber:
+          typeof req.body?.forwardingNumber === 'string' ? req.body.forwardingNumber : null,
+      });
+      res.json({ ok: true });
+    } catch (err) {
+      const errMsg = err instanceof Error ? err.message : 'Unable to update voice routing right now.';
+      res.status(400).json({ error: errMsg });
+    }
+  });
+
+  app.delete('/api/user/channels/:channelId', async (req, res) => {
+    const authUser = await verifyFirebaseBearerToken(req);
+    if (!authUser) {
+      res.status(401).json({ error: 'Please sign in again to delete this number.' });
+      return;
+    }
+    if (!isAdminFirestoreConfigured()) {
+      res.status(503).json({ error: 'Service unavailable.', code: 'ADMIN_SDK_NOT_CONFIGURED' });
+      return;
+    }
+    const channelId = String(req.params.channelId || '').trim();
+    try {
+      await deleteChannelAndMessagesAdmin(authUser.uid, channelId);
+      res.json({ ok: true });
+    } catch (err) {
+      const errMsg = err instanceof Error ? err.message : 'Unable to remove number right now.';
+      res.status(400).json({ error: errMsg });
+    }
+  });
+
+  app.delete('/api/user/channels/:channelId/messages', async (req, res) => {
+    const authUser = await verifyFirebaseBearerToken(req);
+    if (!authUser) {
+      res.status(401).json({ error: 'Please sign in again to clear messages.' });
+      return;
+    }
+    if (!isAdminFirestoreConfigured()) {
+      res.status(503).json({ error: 'Service unavailable.', code: 'ADMIN_SDK_NOT_CONFIGURED' });
+      return;
+    }
+    const channelId = String(req.params.channelId || '').trim();
+    try {
+      await clearChannelMessagesAdmin(authUser.uid, channelId);
+      res.json({ ok: true });
+    } catch (err) {
+      const errMsg = err instanceof Error ? err.message : 'Unable to clear messages right now.';
+      res.status(400).json({ error: errMsg });
+    }
+  });
+
+  app.post('/api/user/wallet/deduct', async (req, res) => {
+    const authUser = await verifyFirebaseBearerToken(req);
+    if (!authUser) {
+      res.status(401).json({ error: 'Please sign in again to complete this purchase.' });
+      return;
+    }
+    if (!isAdminFirestoreConfigured()) {
+      res.status(503).json({ error: 'Service unavailable.', code: 'ADMIN_SDK_NOT_CONFIGURED' });
+      return;
+    }
+    const costCents = Number(req.body?.costCents ?? 0);
+    if (!Number.isFinite(costCents) || costCents <= 0) {
+      res.status(400).json({ error: 'Invalid purchase amount.' });
+      return;
+    }
+    try {
+      const newBalanceCents = await deductWalletBalanceAdmin(authUser.uid, costCents);
+      res.json({ ok: true, newBalanceCents });
+    } catch (err) {
+      const errMsg = err instanceof Error ? err.message : 'Unable to update wallet balance.';
+      res.status(400).json({ error: errMsg });
+    }
+  });
+
+  app.post('/api/user/messages', async (req, res) => {
+    const authUser = await verifyFirebaseBearerToken(req);
+    if (!authUser) {
+      res.status(401).json({ error: 'Please sign in again to save this message.' });
+      return;
+    }
+    if (!isAdminFirestoreConfigured()) {
+      res.status(503).json({ error: 'Service unavailable.', code: 'ADMIN_SDK_NOT_CONFIGURED' });
+      return;
+    }
+    const channelId = String(req.body?.channelId || '').trim();
+    const channelType = String(req.body?.channelType || 'sms').trim();
+    const to = String(req.body?.to || '').trim();
+    const from = String(req.body?.from || '').trim();
+    const body = String(req.body?.body || '').trim();
+    const validTypes = new Set(['sms', 'email', 'webhook', 'voice']);
+    if (!channelId || !validTypes.has(channelType) || !to || !from || !body) {
+      res.status(400).json({ error: 'Incomplete verification message payload.' });
+      return;
+    }
+    try {
+      const messageId = await recordVerificationMessageAdmin({
+        userId: authUser.uid,
+        channelId,
+        channelType: channelType as 'sms' | 'email' | 'webhook' | 'voice',
+        to,
+        from,
+        subject: typeof req.body?.subject === 'string' ? req.body.subject : null,
+        body,
+        extractedCode:
+          typeof req.body?.extractedCode === 'string' ? req.body.extractedCode : null,
+        extractedLink:
+          typeof req.body?.extractedLink === 'string' ? req.body.extractedLink : null,
+        codePattern: typeof req.body?.codePattern === 'string' ? req.body.codePattern : null,
+        rawPayload: typeof req.body?.rawPayload === 'string' ? req.body.rawPayload : '',
+      });
+      res.status(201).json({ ok: true, messageId });
+    } catch (err) {
+      const errMsg = err instanceof Error ? err.message : 'Unable to record message right now.';
+      res.status(400).json({ error: errMsg });
+    }
+  });
+
+  app.delete('/api/user/messages/:messageId', async (req, res) => {
+    const authUser = await verifyFirebaseBearerToken(req);
+    if (!authUser) {
+      res.status(401).json({ error: 'Please sign in again to delete this message.' });
+      return;
+    }
+    if (!isAdminFirestoreConfigured()) {
+      res.status(503).json({ error: 'Service unavailable.', code: 'ADMIN_SDK_NOT_CONFIGURED' });
+      return;
+    }
+    const messageId = String(req.params.messageId || '').trim();
+    try {
+      await deleteVerificationMessageAdmin(authUser.uid, messageId);
+      res.json({ ok: true });
+    } catch (err) {
+      const errMsg = err instanceof Error ? err.message : 'Unable to delete message right now.';
+      res.status(400).json({ error: errMsg });
+    }
+  });
+
+  app.post('/api/user/orders/:orderId/complete', async (req, res) => {
+    const authUser = await verifyFirebaseBearerToken(req);
+    if (!authUser) {
+      res.status(401).json({ error: 'Please sign in again to complete this order.' });
+      return;
+    }
+    if (!isAdminFirestoreConfigured()) {
+      res.status(503).json({ error: 'Service unavailable.', code: 'ADMIN_SDK_NOT_CONFIGURED' });
+      return;
+    }
+    const orderId = String(req.params.orderId || '').trim();
+    const channelId =
+      typeof req.body?.channelId === 'string' ? req.body.channelId.trim() : undefined;
+    try {
+      await completeOrderAdmin(authUser.uid, orderId, channelId);
+      res.json({ ok: true });
+    } catch (err) {
+      const errMsg = err instanceof Error ? err.message : 'Unable to complete order right now.';
+      res.status(400).json({ error: errMsg });
+    }
+  });
+
+  app.post('/api/user/orders/:orderId/refund', async (req, res) => {
+    const authUser = await verifyFirebaseBearerToken(req);
+    if (!authUser) {
+      res.status(401).json({ error: 'Please sign in again to cancel and refund this order.' });
+      return;
+    }
+    if (!isAdminFirestoreConfigured()) {
+      res.status(503).json({ error: 'Service unavailable.', code: 'ADMIN_SDK_NOT_CONFIGURED' });
+      return;
+    }
+    const orderId = String(req.params.orderId || '').trim();
+    const channelId =
+      typeof req.body?.channelId === 'string' ? req.body.channelId.trim() : undefined;
+    try {
+      const result = await refundOrderAndChannelAdmin({
+        userId: authUser.uid,
+        orderId,
+        channelId,
+      });
+      res.json({ ok: true, ...result });
+    } catch (err) {
+      const errMsg =
+        err instanceof Error ? err.message : 'Unable to cancel and refund this order right now.';
+      res.status(400).json({ error: errMsg });
+    }
+  });
+
   // Global Crypto Transfer via NOWPayments (USD -> Wallet NGN, credited ONLY by POST /api/webhook/nowpayments)
   app.get('/api/crypto/status', (_req, res) => {
     const cryptoCfg = getCryptoConfigStatus();
@@ -3551,6 +4142,14 @@ async function startServer() {
       return;
     }
 
+    const payCurrency = normalizeAllowedCryptoPayCurrency(req.body?.payCurrency);
+    if (!payCurrency) {
+      res.status(400).json({
+        error: 'Unsupported cryptocurrency selected. Please choose USDT, LTC, or BTC.',
+      });
+      return;
+    }
+
     if (!isAdminFirestoreConfigured()) {
       console.error('[Crypto Initialize] FIREBASE_SERVICE_ACCOUNT is not configured on the server.');
       res.status(500).json({ error: 'Payment service is not fully configured on the server.' });
@@ -3569,6 +4168,7 @@ async function startServer() {
         email,
         amountUsd,
         creditAmountNaira,
+        payCurrency,
       });
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);
@@ -3585,6 +4185,7 @@ async function startServer() {
       const invoice = await createNowPaymentsInvoice({
         orderId,
         amountUsd,
+        payCurrency,
         description: `Twele SMS Wallet Top-Up ($${amountUsd})`,
         ipnCallbackUrl: `${baseUrl}/api/webhook/nowpayments`,
         successUrl: `${baseUrl}/?crypto_callback=1&order=${encodeURIComponent(orderId)}`,
@@ -3592,13 +4193,14 @@ async function startServer() {
       });
 
       console.log(
-        `[Crypto Initialize] Created pending $${amountUsd} (₦${creditAmountNaira}) invoice for user ${authUser.uid} (order: ${orderId}).`
+        `[Crypto Initialize] Created pending $${amountUsd} (${payCurrency.toUpperCase()} / ₦${creditAmountNaira}) invoice for user ${authUser.uid} (order: ${orderId}).`
       );
       res.status(201).json({
         invoice_url: invoice.invoice_url,
         orderId: invoice.orderId,
         amountUsd: invoice.amountUsd,
         creditAmountNaira,
+        payCurrency,
       });
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);

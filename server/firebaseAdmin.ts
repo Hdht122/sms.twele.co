@@ -484,7 +484,10 @@ export async function completeStaffInviteAdmin(input: {
   const userRef = db.collection('users').doc(cleanUid);
 
   await db.runTransaction(async (tx) => {
-    const inviteSnap = await tx.get(inviteRef);
+    const [inviteSnap, existingUserSnap] = await Promise.all([
+      tx.get(inviteRef),
+      tx.get(userRef),
+    ]);
     if (!inviteSnap.exists) {
       throw new Error('This staff invitation link is invalid or no longer exists.');
     }
@@ -530,18 +533,26 @@ export async function completeStaffInviteAdmin(input: {
       { merge: true }
     );
 
-    tx.set(
-      userRef,
-      {
-        uid: cleanUid,
-        email: cleanEmail,
-        displayName: cleanName,
-        username: defaultUsernameAdmin(cleanName, cleanEmail, cleanUid),
-        role: 'staff',
-        updatedAt: FieldValue.serverTimestamp(),
-      },
-      { merge: true }
-    );
+    const existingUserData = existingUserSnap.exists ? existingUserSnap.data() || {} : {};
+    const staffUserPatch: Record<string, unknown> = {
+      uid: cleanUid,
+      email: cleanEmail,
+      displayName: cleanName,
+      username:
+        typeof existingUserData.username === 'string' && existingUserData.username.trim()
+          ? existingUserData.username.trim()
+          : defaultUsernameAdmin(cleanName, cleanEmail, cleanUid),
+      role: 'staff',
+      updatedAt: FieldValue.serverTimestamp(),
+    };
+    if (typeof existingUserData.balanceCents !== 'number') {
+      staffUserPatch.balanceCents = 0;
+    }
+    if (!existingUserData.createdAt) {
+      staffUserPatch.createdAt = FieldValue.serverTimestamp();
+    }
+
+    tx.set(userRef, staffUserPatch, { merge: true });
 
     tx.update(inviteRef, {
       status: 'accepted',
@@ -679,9 +690,12 @@ export interface AdminOverviewPayload {
     address: string;
     rentalMode: 'one_time' | 'rental_30d';
     costCents: number;
+    markupKobo?: number;
+    wholesaleKobo?: number;
     status: 'active' | 'completed' | 'refunded';
     createdAt: string;
   }>;
+  serviceOrders: AdminServiceOrderRecord[];
   tickets: Array<{
     id: string;
     ownerId: string;
@@ -753,6 +767,64 @@ export interface AdminActionLogRecord {
   createdAt: string;
 }
 
+export interface AdminServiceOrderRecord {
+  id: string;
+  orderId: string;
+  userId: string;
+  provider: string;
+  serviceKind: string;
+  category: 'airtime' | 'data' | 'bills' | 'other';
+  title: string;
+  targetLabel: string;
+  costKobo: number;
+  status: 'processing' | 'completed' | 'failed' | 'refunded';
+  createdAt: string;
+}
+
+function classifyServiceOrderCategory(
+  title: string,
+  serviceKind: string
+): 'airtime' | 'data' | 'bills' | 'other' {
+  if (serviceKind !== 'airtime-bills') return 'other';
+  if (/\bdata\b/i.test(title)) return 'data';
+  if (/\bairtime\b/i.test(title)) return 'airtime';
+  return 'bills';
+}
+
+function mapServiceOrdersFromSnap(
+  snap: FirebaseFirestore.QuerySnapshot | null
+): AdminServiceOrderRecord[] {
+  if (!snap) return [];
+  const rows: AdminServiceOrderRecord[] = snap.docs.map((docSnap) => {
+    const d = docSnap.data() || {};
+    const title = String(d.title || 'Digital Service');
+    const serviceKind = String(d.serviceKind || 'airtime-bills');
+    const rawStatus = String(d.status || 'completed');
+    const status: AdminServiceOrderRecord['status'] =
+      rawStatus === 'processing' ||
+      rawStatus === 'completed' ||
+      rawStatus === 'failed' ||
+      rawStatus === 'refunded'
+        ? rawStatus
+        : 'completed';
+
+    return {
+      id: docSnap.id,
+      orderId: String(d.orderId || docSnap.id),
+      userId: String(d.userId || ''),
+      provider: String(d.provider || 'clubkonnect'),
+      serviceKind,
+      category: classifyServiceOrderCategory(title, serviceKind),
+      title,
+      targetLabel: String(d.targetLabel || ''),
+      costKobo: Math.max(0, Number(d.costKobo ?? 0) || 0),
+      status,
+      createdAt: tsToIsoAdmin(d.createdAt),
+    };
+  });
+  return rows.sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
+}
+
 function mapAdminOrderSnapshot(
   docSnap: FirebaseFirestore.QueryDocumentSnapshot,
   isOwner: boolean
@@ -768,6 +840,16 @@ function mapAdminOrderSnapshot(
   const status: 'active' | 'completed' | 'refunded' =
     rawStatus === 'completed' || rawStatus === 'refunded' ? rawStatus : 'active';
   const rawCostCents = Math.max(0, Number(data.costCents ?? 0) || 0);
+  const rawMarkupKobo =
+    typeof data.markupKobo === 'number' && Number.isFinite(data.markupKobo) && data.markupKobo >= 0
+      ? Math.round(data.markupKobo)
+      : undefined;
+  const rawWholesaleKobo =
+    typeof data.wholesaleKobo === 'number' &&
+    Number.isFinite(data.wholesaleKobo) &&
+    data.wholesaleKobo >= 0
+      ? Math.round(data.wholesaleKobo)
+      : undefined;
   const createdAt = tsToIsoAdmin(data.createdAt);
   const createdMs = new Date(createdAt).getTime();
   const isWithin24h = Number.isFinite(createdMs) && Date.now() - createdMs <= 24 * 60 * 60 * 1000;
@@ -784,8 +866,10 @@ function mapAdminOrderSnapshot(
       address: String(data.address || ''),
       rentalMode:
         data.rentalMode === 'rental_30d' ? ('rental_30d' as const) : ('one_time' as const),
-      // Never expose financial cost amounts to Staff
+      // Never expose financial cost or profit amounts to Staff
       costCents: isOwner ? rawCostCents : 0,
+      ...(isOwner && rawMarkupKobo !== undefined ? { markupKobo: rawMarkupKobo } : {}),
+      ...(isOwner && rawWholesaleKobo !== undefined ? { wholesaleKobo: rawWholesaleKobo } : {}),
       status,
       createdAt,
     },
@@ -984,6 +1068,7 @@ export async function getAdminOverviewData(
     monnifySnap,
     cryptoSnap,
     logsSnap,
+    serviceOrdersSnap,
   ] = await Promise.all([
     db.collection('users').limit(500).get(),
     db.collectionGroup('orders').limit(500).get(),
@@ -995,6 +1080,7 @@ export async function getAdminOverviewData(
     isOwner ? db.collection('monnifyTransactions').limit(150).get().catch(() => null) : Promise.resolve(null),
     isOwner ? db.collection('cryptoTransactions').limit(150).get().catch(() => null) : Promise.resolve(null),
     db.collection('adminActionLogs').limit(150).get().catch(() => null),
+    isOwner ? db.collection('serviceOrders').limit(300).get().catch(() => null) : Promise.resolve(null),
   ]);
 
   const { userDirectory, users: mappedUsers, totalWalletKobo } = mapUserDirectoryFromSnap(
@@ -1121,6 +1207,7 @@ export async function getAdminOverviewData(
   const payments = isOwner
     ? mapPaymentsFromSnapshots(paystackSnap, monnifySnap, cryptoSnap)
     : [];
+  const serviceOrders = isOwner ? mapServiceOrdersFromSnap(serviceOrdersSnap) : [];
   const actionLogs = mapActionLogsFromSnap(logsSnap, isOwner ? undefined : actorUid);
 
   return {
@@ -1143,6 +1230,7 @@ export async function getAdminOverviewData(
     users: isOwner ? mappedUsers : [],
     userDirectory,
     orders,
+    serviceOrders,
     tickets,
     admins: isOwner ? admins : [],
     staffInvites: isOwner ? staffInvites : [],
@@ -1816,6 +1904,7 @@ export interface PendingCryptoTxInput {
   email: string;
   amountUsd: number;
   creditAmountNaira: number;
+  payCurrency?: string;
 }
 
 export async function createPendingCryptoTransaction(input: PendingCryptoTxInput): Promise<void> {
@@ -1832,6 +1921,7 @@ export async function createPendingCryptoTransaction(input: PendingCryptoTxInput
     amountUsd: input.amountUsd,
     creditAmountNaira: Math.round(input.creditAmountNaira),
     creditAmountKobo: Math.round(input.creditAmountNaira) * 100,
+    ...(input.payCurrency ? { requestedPayCurrency: input.payCurrency } : {}),
     provider: 'nowpayments',
     status: 'pending',
     createdAt: FieldValue.serverTimestamp(),
@@ -2121,4 +2211,949 @@ export async function refundFailedServiceOrder(input: {
     return { refunded: true };
   });
 }
+
+export interface CreateUserSupportTicketAdminInput {
+  userId: string;
+  ticketType: 'complaint' | 'wholesale';
+  category: string;
+  subject: string;
+  message: string;
+  contactInfo: string;
+  orderReference?: string;
+  businessName?: string;
+  estimatedVolume?: string;
+  targetCountries?: string;
+}
+
+export async function createUserSupportTicketAdmin(
+  input: CreateUserSupportTicketAdminInput
+): Promise<{ ticketId: string }> {
+  if (!isAdminFirestoreConfigured()) {
+    throw new Error(
+      'Firebase Admin credentials (FIREBASE_SERVICE_ACCOUNT) are not configured on the server.'
+    );
+  }
+
+  const db = getAdminDb();
+  const ticketId = `tkt_${Date.now().toString(36)}_${crypto.randomBytes(4).toString('hex')}`;
+  const ticketRef = db
+    .collection('users')
+    .doc(input.userId)
+    .collection('tickets')
+    .doc(ticketId);
+
+  const payload: Record<string, unknown> = {
+    ownerId: input.userId,
+    ticketType: input.ticketType,
+    category: input.category.trim().slice(0, 64),
+    subject: input.subject.trim().slice(0, 140),
+    message: input.message.trim().slice(0, 2000),
+    contactInfo: input.contactInfo.trim().slice(0, 120),
+    status: 'open',
+    createdAt: FieldValue.serverTimestamp(),
+  };
+
+  if (input.orderReference?.trim()) {
+    payload.orderReference = input.orderReference.trim().slice(0, 80);
+  }
+  if (input.businessName?.trim()) {
+    payload.businessName = input.businessName.trim().slice(0, 100);
+  }
+  if (input.estimatedVolume?.trim()) {
+    payload.estimatedVolume = input.estimatedVolume.trim().slice(0, 64);
+  }
+  if (input.targetCountries?.trim()) {
+    payload.targetCountries = input.targetCountries.trim().slice(0, 160);
+  }
+
+  await ticketRef.set(payload);
+  return { ticketId };
+}
+
+export async function markStaffEmailCodeVerifiedAdmin(uid: string): Promise<void> {
+  if (!isAdminFirestoreConfigured() || !uid) return;
+  const db = getAdminDb();
+  const now = FieldValue.serverTimestamp();
+  await Promise.all([
+    db
+      .collection('admins')
+      .doc(uid)
+      .set(
+        {
+          emailCodeVerified: true,
+          emailCodeVerifiedAt: now,
+          updatedAt: now,
+        },
+        { merge: true }
+      ),
+    db
+      .collection('users')
+      .doc(uid)
+      .set(
+        {
+          emailCodeVerified: true,
+          emailCodeVerifiedAt: now,
+          updatedAt: now,
+        },
+        { merge: true }
+      ),
+  ]);
+}
+
+export async function getVerifiedStaffUidsAdmin(targetUid?: string): Promise<string[]> {
+  if (!isAdminFirestoreConfigured()) return [];
+  const db = getAdminDb();
+  if (targetUid) {
+    const snap = await db.collection('admins').doc(targetUid).get();
+    if (snap.exists && Boolean(snap.data()?.emailCodeVerified)) {
+      return [targetUid];
+    }
+    return [];
+  }
+  const snap = await db.collection('admins').where('emailCodeVerified', '==', true).get();
+  return snap.docs.map((d) => d.id);
+}
+
+const ADMIN_USERNAME_REGEX = /^[a-z0-9._-]{3,30}$/;
+const ADMIN_SAFE_ID_REGEX = /^[a-zA-Z0-9_-]{1,128}$/;
+
+function sanitizeAdminPhotoUrl(raw: unknown): string | null {
+  if (typeof raw !== 'string') return null;
+  const trimmed = raw.trim();
+  if (trimmed.length < 10 || trimmed.length > 500) return null;
+  if (trimmed.startsWith('https://') || trimmed.startsWith('/api/avatars/')) {
+    return trimmed;
+  }
+  return null;
+}
+
+function makeAdminDocId(prefix: string): string {
+  const rand = crypto.randomBytes(4).toString('hex');
+  const ts = Date.now().toString(36);
+  return `${prefix}_${ts}_${rand}`.replace(/[^a-zA-Z0-9_-]/g, '');
+}
+
+export interface UserProfileSnapshotAdmin {
+  uid: string;
+  email: string;
+  displayName: string;
+  username: string;
+  photoURL: string | null;
+  balanceCents: number;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export async function ensureUserProfileAdmin(input: {
+  uid: string;
+  email: string;
+  displayName?: string;
+  preferredUsername?: string;
+  photoURL?: string | null;
+}): Promise<UserProfileSnapshotAdmin> {
+  if (!isAdminFirestoreConfigured()) {
+    throw new Error(
+      'Firebase Admin credentials (FIREBASE_SERVICE_ACCOUNT) are not configured on the server.'
+    );
+  }
+  const db = getAdminDb();
+  const uid = input.uid.trim();
+  const userRef = db.collection('users').doc(uid);
+  const snap = await userRef.get();
+
+  if (snap.exists) {
+    const data = snap.data() || {};
+    const email = String(data.email || input.email || 'user@example.com')
+      .trim()
+      .toLowerCase()
+      .slice(0, 254);
+    const displayName = String(
+      data.displayName || input.displayName || email.split('@')[0] || 'Account User'
+    )
+      .trim()
+      .slice(0, 100);
+    let username =
+      typeof data.username === 'string' && ADMIN_USERNAME_REGEX.test(data.username.trim())
+        ? data.username.trim()
+        : '';
+    let photoURL = sanitizeAdminPhotoUrl(data.photoURL);
+    const patch: Record<string, unknown> = {};
+
+    if (!username) {
+      const candidate = (input.preferredUsername || '')
+        .trim()
+        .toLowerCase()
+        .replace(/[^a-z0-9._-]/g, '')
+        .slice(0, 30);
+      username = ADMIN_USERNAME_REGEX.test(candidate)
+        ? candidate
+        : defaultUsernameAdmin(displayName, email, uid);
+      patch.username = username;
+    }
+    if (!photoURL && data.photoURL === undefined && input.photoURL) {
+      const safeAuthPhoto = sanitizeAdminPhotoUrl(input.photoURL);
+      if (safeAuthPhoto) {
+        photoURL = safeAuthPhoto;
+        patch.photoURL = safeAuthPhoto;
+      }
+    }
+    if (typeof data.balanceCents !== 'number' || !Number.isFinite(data.balanceCents)) {
+      patch.balanceCents = 0;
+    }
+    if (!data.createdAt) {
+      patch.createdAt = FieldValue.serverTimestamp();
+    }
+    if (Object.keys(patch).length > 0) {
+      patch.updatedAt = FieldValue.serverTimestamp();
+      await userRef.set(patch, { merge: true });
+    }
+
+    return {
+      uid,
+      email,
+      displayName,
+      username,
+      photoURL,
+      balanceCents: Number(data.balanceCents ?? 0),
+      createdAt: tsToIsoAdmin(data.createdAt),
+      updatedAt: tsToIsoAdmin(data.updatedAt),
+    };
+  }
+
+  const email = (input.email || 'user@example.com').trim().toLowerCase().slice(0, 254);
+  const displayName = (input.displayName || email.split('@')[0] || 'Account User')
+    .trim()
+    .slice(0, 100);
+  const preferredClean = (input.preferredUsername || '')
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9._-]/g, '')
+    .slice(0, 30);
+  const username = ADMIN_USERNAME_REGEX.test(preferredClean)
+    ? preferredClean
+    : defaultUsernameAdmin(displayName, email, uid);
+  const photoURL = sanitizeAdminPhotoUrl(input.photoURL);
+
+  const payload: Record<string, unknown> = {
+    uid,
+    email,
+    displayName,
+    username,
+    balanceCents: 0,
+    createdAt: FieldValue.serverTimestamp(),
+    updatedAt: FieldValue.serverTimestamp(),
+  };
+  if (photoURL) {
+    payload.photoURL = photoURL;
+  }
+
+  await userRef.set(payload, { merge: true });
+  const nowIso = new Date().toISOString();
+  return {
+    uid,
+    email,
+    displayName,
+    username,
+    photoURL,
+    balanceCents: 0,
+    createdAt: nowIso,
+    updatedAt: nowIso,
+  };
+}
+
+export async function updateUserProfileAdmin(input: {
+  uid: string;
+  displayName?: string;
+  username?: string;
+  photoURL?: string | null;
+  hasPhotoURL?: boolean;
+}): Promise<UserProfileSnapshotAdmin> {
+  if (!isAdminFirestoreConfigured()) {
+    throw new Error(
+      'Firebase Admin credentials (FIREBASE_SERVICE_ACCOUNT) are not configured on the server.'
+    );
+  }
+  const db = getAdminDb();
+  const uid = input.uid.trim();
+  const userRef = db.collection('users').doc(uid);
+  const patch: Record<string, unknown> = {
+    updatedAt: FieldValue.serverTimestamp(),
+  };
+
+  if (typeof input.displayName === 'string') {
+    const cleanName = input.displayName.trim().slice(0, 100);
+    if (!cleanName) {
+      throw new Error('Display name cannot be empty.');
+    }
+    patch.displayName = cleanName;
+  }
+
+  if (typeof input.username === 'string') {
+    const cleanUsername = input.username.trim().toLowerCase();
+    if (!ADMIN_USERNAME_REGEX.test(cleanUsername)) {
+      throw new Error(
+        'Username must be 3–30 characters using lowercase letters, numbers, dots, underscores, or hyphens.'
+      );
+    }
+    patch.username = cleanUsername;
+  }
+
+  if (input.hasPhotoURL) {
+    if (input.photoURL === null) {
+      patch.photoURL = null;
+    } else {
+      const safeUrl = sanitizeAdminPhotoUrl(input.photoURL);
+      if (!safeUrl) {
+        throw new Error('Invalid profile picture URL.');
+      }
+      patch.photoURL = safeUrl;
+    }
+  }
+
+  await userRef.set(patch, { merge: true });
+  const snap = await userRef.get();
+  const data = snap.data() || {};
+  const email = String(data.email || '');
+  const displayName = String(data.displayName || 'Account User');
+  return {
+    uid,
+    email,
+    displayName,
+    username:
+      typeof data.username === 'string' && data.username.trim()
+        ? data.username.trim()
+        : defaultUsernameAdmin(displayName, email, uid),
+    photoURL: sanitizeAdminPhotoUrl(data.photoURL),
+    balanceCents: Number(data.balanceCents ?? 0),
+    createdAt: tsToIsoAdmin(data.createdAt),
+    updatedAt: tsToIsoAdmin(data.updatedAt),
+  };
+}
+
+export async function getUserWorkspaceAdmin(uid: string): Promise<{
+  profile: UserProfileSnapshotAdmin | null;
+  channels: Array<Record<string, unknown>>;
+  messages: Array<Record<string, unknown>>;
+  orders: Array<Record<string, unknown>>;
+  tickets: Array<Record<string, unknown>>;
+  platformSettings: {
+    exchangeRateNgn: number;
+    markupNgn: number;
+    bankName: 'Wema Bank' | 'Moniepoint';
+    smsProvider: '5sim' | 'sms-activate' | 'daisysms' | 'smspool';
+    updatedBy?: string;
+    updatedAt?: string;
+  };
+}> {
+  if (!isAdminFirestoreConfigured()) {
+    throw new Error(
+      'Firebase Admin credentials (FIREBASE_SERVICE_ACCOUNT) are not configured on the server.'
+    );
+  }
+  const db = getAdminDb();
+  const userDocRef = db.collection('users').doc(uid);
+
+  const [userSnap, channelsSnap, messagesSnap, ordersSnap, ticketsSnap, settingsSnap] =
+    await Promise.all([
+      userDocRef.get(),
+      userDocRef.collection('channels').limit(60).get(),
+      userDocRef.collection('messages').limit(60).get(),
+      userDocRef.collection('orders').limit(60).get(),
+      userDocRef.collection('tickets').limit(40).get(),
+      db.collection('settings').doc('pricing').get(),
+    ]);
+
+  let profile: UserProfileSnapshotAdmin | null = null;
+  if (userSnap.exists) {
+    const d = userSnap.data() || {};
+    const email = String(d.email || '');
+    const displayName = String(d.displayName || 'Account User');
+    profile = {
+      uid: String(d.uid || uid),
+      email,
+      displayName,
+      username:
+        typeof d.username === 'string' && d.username.trim()
+          ? d.username.trim()
+          : defaultUsernameAdmin(displayName, email, uid),
+      photoURL: sanitizeAdminPhotoUrl(d.photoURL),
+      balanceCents: Number(d.balanceCents ?? 0),
+      createdAt: tsToIsoAdmin(d.createdAt),
+      updatedAt: tsToIsoAdmin(d.updatedAt),
+    };
+  }
+
+  const channels = channelsSnap.docs
+    .map((docSnap) => {
+      const d = docSnap.data() || {};
+      return {
+        id: docSnap.id,
+        ownerId: String(d.ownerId || uid),
+        type: String(d.type || 'sms'),
+        address: String(d.address || ''),
+        normalizedAddress: String(d.normalizedAddress || ''),
+        label: String(d.label || ''),
+        region: String(d.region || 'US'),
+        platformName: String(d.platformName || 'General'),
+        rentalMode: String(d.rentalMode || 'one_time'),
+        rentalTier: d.rentalTier ? String(d.rentalTier) : null,
+        serviceScope: d.serviceScope ? String(d.serviceScope) : null,
+        voiceRouting: d.voiceRouting ? String(d.voiceRouting) : null,
+        forwardingNumber: d.forwardingNumber ? String(d.forwardingNumber) : null,
+        expiresAtMs: typeof d.expiresAtMs === 'number' ? d.expiresAtMs : null,
+        provider: d.provider ? String(d.provider) : null,
+        providerOrderId: d.providerOrderId ? String(d.providerOrderId) : null,
+        status: String(d.status || 'active'),
+        createdAt: tsToIsoAdmin(d.createdAt),
+      };
+    })
+    .sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
+
+  const messages = messagesSnap.docs
+    .map((docSnap) => {
+      const d = docSnap.data() || {};
+      const expiresMs = Number(d.expiresAtMs || Date.now() + 600_000);
+      return {
+        id: docSnap.id,
+        ownerId: String(d.ownerId || uid),
+        channelId: String(d.channelId || ''),
+        channelType: String(d.channelType || 'sms'),
+        to: String(d.to || ''),
+        from: String(d.from || ''),
+        subject: d.subject ? String(d.subject) : null,
+        body: String(d.body || ''),
+        extractedCode: d.extractedCode ? String(d.extractedCode) : null,
+        extractedLink: d.extractedLink ? String(d.extractedLink) : null,
+        codePattern: d.codePattern ? String(d.codePattern) : null,
+        receivedAt: tsToIsoAdmin(d.receivedAt),
+        expiresAt: new Date(expiresMs).toISOString(),
+        rawPayload: String(d.rawPayload || ''),
+      };
+    })
+    .sort((a, b) => new Date(b.receivedAt).getTime() - new Date(a.receivedAt).getTime());
+
+  const orders = ordersSnap.docs
+    .map((docSnap) => {
+      const d = docSnap.data() || {};
+      return {
+        id: docSnap.id,
+        ownerId: String(d.ownerId || uid),
+        channelId: String(d.channelId || ''),
+        platformName: String(d.platformName || ''),
+        region: String(d.region || ''),
+        address: String(d.address || ''),
+        rentalMode: String(d.rentalMode || 'one_time'),
+        costCents: Number(d.costCents || 0),
+        status: String(d.status || 'active'),
+        createdAt: tsToIsoAdmin(d.createdAt),
+      };
+    })
+    .sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
+
+  const tickets = ticketsSnap.docs
+    .map((docSnap) => {
+      const d = docSnap.data() || {};
+      return {
+        id: docSnap.id,
+        ownerId: String(d.ownerId || uid),
+        ticketType: d.ticketType === 'wholesale' ? 'wholesale' : 'complaint',
+        category: String(d.category || ''),
+        subject: String(d.subject || ''),
+        message: String(d.message || ''),
+        contactInfo: String(d.contactInfo || ''),
+        orderReference: d.orderReference ? String(d.orderReference) : null,
+        businessName: d.businessName ? String(d.businessName) : null,
+        estimatedVolume: d.estimatedVolume ? String(d.estimatedVolume) : null,
+        targetCountries: d.targetCountries ? String(d.targetCountries) : null,
+        status:
+          d.status === 'resolved' || d.status === 'in_review' ? d.status : 'open',
+        adminReply: d.adminReply ? String(d.adminReply) : null,
+        createdAt: tsToIsoAdmin(d.createdAt),
+      };
+    })
+    .sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
+
+  const sData = settingsSnap.exists ? settingsSnap.data() || {} : {};
+  const platformSettings = {
+    exchangeRateNgn:
+      typeof sData.exchangeRateNgn === 'number' && sData.exchangeRateNgn >= 100
+        ? sData.exchangeRateNgn
+        : 1650,
+    markupNgn:
+      typeof sData.markupNgn === 'number' && sData.markupNgn >= 0 ? sData.markupNgn : 350,
+    bankName: (sData.bankName === 'Moniepoint' ? 'Moniepoint' : 'Wema Bank') as
+      | 'Wema Bank'
+      | 'Moniepoint',
+    smsProvider: (sData.smsProvider === 'sms-activate' ||
+    sData.smsProvider === 'daisysms' ||
+    sData.smsProvider === 'smspool'
+      ? sData.smsProvider
+      : '5sim') as '5sim' | 'sms-activate' | 'daisysms' | 'smspool',
+    updatedBy: sData.updatedBy ? String(sData.updatedBy) : undefined,
+    updatedAt: sData.updatedAt ? tsToIsoAdmin(sData.updatedAt) : undefined,
+  };
+
+  return { profile, channels, messages, orders, tickets, platformSettings };
+}
+
+export async function provisionVirtualChannelAdmin(input: {
+  userId: string;
+  type: 'sms' | 'email' | 'webhook' | 'voice';
+  address: string;
+  normalizedAddress: string;
+  label: string;
+  region: string;
+  platformName: string;
+  rentalMode: 'one_time' | 'rental_7d' | 'rental_30d' | 'webhook';
+  costCents: number;
+  markupKobo?: number;
+  wholesaleKobo?: number;
+  rentalTier?: 'sms' | 'premium_sms' | 'voice' | 'premium_voice';
+  serviceScope?: 'single' | 'multiple' | 'worldwide';
+  voiceRouting?: 'webphone' | 'forwarding';
+  forwardingNumber?: string;
+  expiresAtMs?: number | null;
+  provider?: '5sim' | 'sms-activate' | 'daisysms' | 'smspool' | 'simulation';
+  providerOrderId?: string;
+}): Promise<{ channelId: string; orderId: string; address: string; newBalanceCents: number }> {
+  if (!isAdminFirestoreConfigured()) {
+    throw new Error(
+      'Firebase Admin credentials (FIREBASE_SERVICE_ACCOUNT) are not configured on the server.'
+    );
+  }
+  const db = getAdminDb();
+  const userId = input.userId.trim();
+  const costCents = Math.max(0, Math.min(10_000_000, Math.round(input.costCents)));
+  const channelId = makeAdminDocId('ch');
+  const orderId = makeAdminDocId('ord');
+
+  const userRef = db.collection('users').doc(userId);
+  const channelRef = userRef.collection('channels').doc(channelId);
+  const orderRef = userRef.collection('orders').doc(orderId);
+
+  const channelDoc: Record<string, unknown> = {
+    ownerId: userId,
+    type: input.type,
+    address: input.address.trim().slice(0, 160),
+    normalizedAddress: input.normalizedAddress.trim().slice(0, 160),
+    label: input.label.trim().slice(0, 100),
+    region: input.region.trim().slice(0, 32),
+    platformName: input.platformName.trim().slice(0, 64),
+    rentalMode: input.rentalMode,
+    status: 'active',
+    createdAt: FieldValue.serverTimestamp(),
+  };
+  if (input.rentalTier) channelDoc.rentalTier = input.rentalTier;
+  if (input.serviceScope) channelDoc.serviceScope = input.serviceScope;
+  if (input.voiceRouting) channelDoc.voiceRouting = input.voiceRouting;
+  if (input.forwardingNumber?.trim()) {
+    channelDoc.forwardingNumber = input.forwardingNumber.trim().slice(0, 40);
+  }
+  if (typeof input.expiresAtMs === 'number' && input.expiresAtMs > 0) {
+    channelDoc.expiresAtMs = input.expiresAtMs;
+  }
+  if (input.provider) channelDoc.provider = input.provider;
+  if (input.providerOrderId?.trim()) {
+    channelDoc.providerOrderId = input.providerOrderId.trim().slice(0, 128);
+  }
+
+  const orderDoc: Record<string, unknown> = {
+    ownerId: userId,
+    channelId,
+    platformName: input.platformName.trim().slice(0, 64),
+    region: input.region.trim().slice(0, 32),
+    address: input.address.trim().slice(0, 160),
+    rentalMode: input.rentalMode,
+    costCents,
+    status: 'active',
+    createdAt: FieldValue.serverTimestamp(),
+  };
+  if (typeof input.markupKobo === 'number' && Number.isFinite(input.markupKobo) && input.markupKobo >= 0) {
+    orderDoc.markupKobo = Math.min(10_000_000, Math.round(input.markupKobo));
+  }
+  if (
+    typeof input.wholesaleKobo === 'number' &&
+    Number.isFinite(input.wholesaleKobo) &&
+    input.wholesaleKobo >= 0
+  ) {
+    orderDoc.wholesaleKobo = Math.min(10_000_000, Math.round(input.wholesaleKobo));
+  }
+
+  const newBalanceCents = await db.runTransaction(async (tx) => {
+    const userSnap = await tx.get(userRef);
+    if (!userSnap.exists) {
+      throw new Error('Wallet profile not found.');
+    }
+    const currentBalance = Number(userSnap.data()?.balanceCents ?? 0);
+    if (costCents > 0 && currentBalance < costCents) {
+      throw new Error('Insufficient wallet balance. Please fund your wallet first.');
+    }
+    const nextBalance = Math.max(0, currentBalance - costCents);
+
+    tx.set(channelRef, channelDoc);
+    tx.set(orderRef, orderDoc);
+    if (costCents > 0) {
+      tx.update(userRef, {
+        balanceCents: nextBalance,
+        updatedAt: FieldValue.serverTimestamp(),
+      });
+    }
+    return nextBalance;
+  });
+
+  return {
+    channelId,
+    orderId,
+    address: String(channelDoc.address),
+    newBalanceCents,
+  };
+}
+
+export async function renewRentedChannelAdmin(input: {
+  userId: string;
+  channelId: string;
+  renewCostCents: number;
+  markupKobo?: number;
+  wholesaleKobo?: number;
+}): Promise<{ nextExpiresAtMs: number; newBalanceCents: number }> {
+  if (!isAdminFirestoreConfigured()) {
+    throw new Error(
+      'Firebase Admin credentials (FIREBASE_SERVICE_ACCOUNT) are not configured on the server.'
+    );
+  }
+  const db = getAdminDb();
+  const userId = input.userId.trim();
+  const channelId = input.channelId.trim();
+  if (!ADMIN_SAFE_ID_REGEX.test(channelId)) {
+    throw new Error('Invalid channel ID.');
+  }
+  const renewCostCents = Math.max(0, Math.min(10_000_000, Math.round(input.renewCostCents)));
+  const userRef = db.collection('users').doc(userId);
+  const channelRef = userRef.collection('channels').doc(channelId);
+  const orderRef = userRef.collection('orders').doc(makeAdminDocId('ord'));
+
+  return db.runTransaction(async (tx) => {
+    const [userSnap, channelSnap] = await Promise.all([tx.get(userRef), tx.get(channelRef)]);
+    if (!userSnap.exists) {
+      throw new Error('Wallet profile not found.');
+    }
+    if (!channelSnap.exists) {
+      throw new Error('Rented number not found.');
+    }
+    const chData = channelSnap.data() || {};
+    const currentBalance = Number(userSnap.data()?.balanceCents ?? 0);
+    if (renewCostCents > 0 && currentBalance < renewCostCents) {
+      throw new Error('Insufficient wallet balance. Please fund your wallet first.');
+    }
+    const thirtyDaysMs = 30 * 24 * 60 * 60 * 1000;
+    const existingExpiry = typeof chData.expiresAtMs === 'number' ? chData.expiresAtMs : 0;
+    const baseExpiry = existingExpiry > Date.now() ? existingExpiry : Date.now();
+    const nextExpiresAtMs = baseExpiry + thirtyDaysMs;
+    const newBalanceCents = Math.max(0, currentBalance - renewCostCents);
+
+    const renewOrderDoc: Record<string, unknown> = {
+      ownerId: userId,
+      channelId,
+      platformName: `${String(chData.platformName || 'Rental')} (30d Renewal)`.slice(0, 64),
+      region: String(chData.region || 'US').slice(0, 32),
+      address: String(chData.address || '').slice(0, 160),
+      rentalMode: 'rental_30d',
+      costCents: renewCostCents,
+      status: 'active',
+      createdAt: FieldValue.serverTimestamp(),
+    };
+    if (typeof input.markupKobo === 'number' && Number.isFinite(input.markupKobo) && input.markupKobo >= 0) {
+      renewOrderDoc.markupKobo = Math.min(10_000_000, Math.round(input.markupKobo));
+    }
+    if (
+      typeof input.wholesaleKobo === 'number' &&
+      Number.isFinite(input.wholesaleKobo) &&
+      input.wholesaleKobo >= 0
+    ) {
+      renewOrderDoc.wholesaleKobo = Math.min(10_000_000, Math.round(input.wholesaleKobo));
+    }
+
+    tx.update(channelRef, { expiresAtMs: nextExpiresAtMs });
+    tx.set(orderRef, renewOrderDoc);
+    if (renewCostCents > 0) {
+      tx.update(userRef, {
+        balanceCents: newBalanceCents,
+        updatedAt: FieldValue.serverTimestamp(),
+      });
+    }
+    return { nextExpiresAtMs, newBalanceCents };
+  });
+}
+
+export async function updateVoiceRoutingAdmin(input: {
+  userId: string;
+  channelId: string;
+  voiceRouting: 'webphone' | 'forwarding';
+  forwardingNumber: string | null;
+}): Promise<void> {
+  if (!isAdminFirestoreConfigured()) {
+    throw new Error(
+      'Firebase Admin credentials (FIREBASE_SERVICE_ACCOUNT) are not configured on the server.'
+    );
+  }
+  const channelId = input.channelId.trim();
+  if (!ADMIN_SAFE_ID_REGEX.test(channelId)) {
+    throw new Error('Invalid channel ID.');
+  }
+  const db = getAdminDb();
+  await db
+    .collection('users')
+    .doc(input.userId.trim())
+    .collection('channels')
+    .doc(channelId)
+    .update({
+      voiceRouting: input.voiceRouting,
+      forwardingNumber:
+        input.voiceRouting === 'forwarding' && input.forwardingNumber?.trim()
+          ? input.forwardingNumber.trim().slice(0, 40)
+          : null,
+    });
+}
+
+export async function deductWalletBalanceAdmin(
+  userId: string,
+  costCents: number
+): Promise<number> {
+  if (!isAdminFirestoreConfigured()) {
+    throw new Error(
+      'Firebase Admin credentials (FIREBASE_SERVICE_ACCOUNT) are not configured on the server.'
+    );
+  }
+  const cleanCost = Math.round(costCents);
+  if (!Number.isFinite(cleanCost) || cleanCost <= 0) {
+    throw new Error('Invalid purchase amount.');
+  }
+  const db = getAdminDb();
+  const userRef = db.collection('users').doc(userId.trim());
+  return db.runTransaction(async (tx) => {
+    const snap = await tx.get(userRef);
+    if (!snap.exists) {
+      throw new Error('Wallet profile not found.');
+    }
+    const current = Number(snap.data()?.balanceCents ?? 0);
+    if (current < cleanCost) {
+      throw new Error('Insufficient wallet balance.');
+    }
+    const updated = current - cleanCost;
+    tx.update(userRef, {
+      balanceCents: updated,
+      updatedAt: FieldValue.serverTimestamp(),
+    });
+    return updated;
+  });
+}
+
+export async function recordVerificationMessageAdmin(input: {
+  userId: string;
+  channelId: string;
+  channelType: 'sms' | 'email' | 'webhook' | 'voice';
+  to: string;
+  from: string;
+  subject: string | null;
+  body: string;
+  extractedCode: string | null;
+  extractedLink: string | null;
+  codePattern: string | null;
+  rawPayload: string;
+}): Promise<string> {
+  if (!isAdminFirestoreConfigured()) {
+    throw new Error(
+      'Firebase Admin credentials (FIREBASE_SERVICE_ACCOUNT) are not configured on the server.'
+    );
+  }
+  const db = getAdminDb();
+  const userId = input.userId.trim();
+  const messageId = makeAdminDocId('msg');
+  await db
+    .collection('users')
+    .doc(userId)
+    .collection('messages')
+    .doc(messageId)
+    .set({
+      ownerId: userId,
+      channelId: input.channelId.trim().slice(0, 128),
+      channelType: input.channelType,
+      to: input.to.slice(0, 160),
+      from: input.from.slice(0, 160),
+      subject: input.subject ? input.subject.slice(0, 240) : null,
+      body: input.body.slice(0, 4000),
+      extractedCode: input.extractedCode ? input.extractedCode.slice(0, 32) : null,
+      extractedLink: input.extractedLink ? input.extractedLink.slice(0, 1000) : null,
+      codePattern: input.codePattern ? input.codePattern.slice(0, 64) : null,
+      receivedAt: FieldValue.serverTimestamp(),
+      expiresAtMs: Date.now() + 10 * 60_000,
+      rawPayload: input.rawPayload.slice(0, 8000),
+    });
+  return messageId;
+}
+
+export async function deleteVerificationMessageAdmin(
+  userId: string,
+  messageId: string
+): Promise<void> {
+  if (!isAdminFirestoreConfigured()) {
+    throw new Error(
+      'Firebase Admin credentials (FIREBASE_SERVICE_ACCOUNT) are not configured on the server.'
+    );
+  }
+  if (!ADMIN_SAFE_ID_REGEX.test(messageId)) {
+    throw new Error('Invalid message ID.');
+  }
+  const db = getAdminDb();
+  await db
+    .collection('users')
+    .doc(userId.trim())
+    .collection('messages')
+    .doc(messageId)
+    .delete();
+}
+
+export async function clearChannelMessagesAdmin(
+  userId: string,
+  channelId: string
+): Promise<void> {
+  if (!isAdminFirestoreConfigured()) {
+    throw new Error(
+      'Firebase Admin credentials (FIREBASE_SERVICE_ACCOUNT) are not configured on the server.'
+    );
+  }
+  if (!ADMIN_SAFE_ID_REGEX.test(channelId)) {
+    throw new Error('Invalid channel ID.');
+  }
+  const db = getAdminDb();
+  const snap = await db
+    .collection('users')
+    .doc(userId.trim())
+    .collection('messages')
+    .where('channelId', '==', channelId)
+    .limit(100)
+    .get();
+  if (snap.empty) return;
+  const batch = db.batch();
+  snap.docs.forEach((d) => batch.delete(d.ref));
+  await batch.commit();
+}
+
+export async function deleteChannelAndMessagesAdmin(
+  userId: string,
+  channelId: string
+): Promise<void> {
+  await clearChannelMessagesAdmin(userId, channelId);
+  const db = getAdminDb();
+  await db
+    .collection('users')
+    .doc(userId.trim())
+    .collection('channels')
+    .doc(channelId)
+    .delete();
+}
+
+export async function completeOrderAdmin(
+  userId: string,
+  orderId: string,
+  channelId?: string
+): Promise<void> {
+  if (!isAdminFirestoreConfigured()) {
+    throw new Error(
+      'Firebase Admin credentials (FIREBASE_SERVICE_ACCOUNT) are not configured on the server.'
+    );
+  }
+  if (!ADMIN_SAFE_ID_REGEX.test(orderId)) {
+    throw new Error('Invalid order ID.');
+  }
+  const db = getAdminDb();
+  const userRef = db.collection('users').doc(userId.trim());
+  const batch = db.batch();
+  batch.update(userRef.collection('orders').doc(orderId), { status: 'completed' });
+  if (channelId && ADMIN_SAFE_ID_REGEX.test(channelId)) {
+    batch.update(userRef.collection('channels').doc(channelId), { status: 'completed' });
+  }
+  await batch.commit();
+}
+
+export async function refundOrderAndChannelAdmin(input: {
+  userId: string;
+  orderId: string;
+  channelId?: string;
+}): Promise<{ refundedCents: number; newBalanceCents: number }> {
+  if (!isAdminFirestoreConfigured()) {
+    throw new Error(
+      'Firebase Admin credentials (FIREBASE_SERVICE_ACCOUNT) are not configured on the server.'
+    );
+  }
+  const userId = input.userId.trim();
+  const orderId = input.orderId.trim();
+  if (!ADMIN_SAFE_ID_REGEX.test(orderId)) {
+    throw new Error('Invalid order ID.');
+  }
+  const db = getAdminDb();
+  const userRef = db.collection('users').doc(userId);
+  const orderRef = userRef.collection('orders').doc(orderId);
+
+  return db.runTransaction(async (tx) => {
+    const [userSnap, orderSnap] = await Promise.all([tx.get(userRef), tx.get(orderRef)]);
+    if (!userSnap.exists) {
+      throw new Error('Wallet profile not found.');
+    }
+    if (!orderSnap.exists) {
+      throw new Error('Order not found.');
+    }
+    const orderData = orderSnap.data() || {};
+    const currentStatus = String(orderData.status || '');
+    const currentBalance = Number(userSnap.data()?.balanceCents ?? 0);
+    if (currentStatus === 'refunded') {
+      return { refundedCents: 0, newBalanceCents: currentBalance };
+    }
+    if (currentStatus !== 'active') {
+      throw new Error('Only active orders can be cancelled and refunded.');
+    }
+
+    const storedCost = Math.max(0, Math.round(Number(orderData.costCents ?? 0)));
+    const resolvedChannelId = String(orderData.channelId || input.channelId || '').trim();
+    const newBalanceCents = Math.min(500_000_000, currentBalance + storedCost);
+
+    tx.update(orderRef, { status: 'refunded' });
+    if (resolvedChannelId && ADMIN_SAFE_ID_REGEX.test(resolvedChannelId)) {
+      tx.set(
+        userRef.collection('channels').doc(resolvedChannelId),
+        { status: 'expired' },
+        { merge: true }
+      );
+    }
+    if (storedCost > 0) {
+      tx.update(userRef, {
+        balanceCents: newBalanceCents,
+        updatedAt: FieldValue.serverTimestamp(),
+      });
+    }
+    return { refundedCents: storedCost, newBalanceCents };
+  });
+}
+
+export async function deleteUserSupportTicketAdmin(
+  userId: string,
+  ticketId: string
+): Promise<void> {
+  if (!isAdminFirestoreConfigured()) {
+    throw new Error(
+      'Firebase Admin credentials (FIREBASE_SERVICE_ACCOUNT) are not configured on the server.'
+    );
+  }
+  if (!ADMIN_SAFE_ID_REGEX.test(ticketId)) {
+    throw new Error('Invalid ticket ID.');
+  }
+  const db = getAdminDb();
+  await db
+    .collection('users')
+    .doc(userId.trim())
+    .collection('tickets')
+    .doc(ticketId)
+    .delete();
+}
+
 

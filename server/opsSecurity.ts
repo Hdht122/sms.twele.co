@@ -3,7 +3,11 @@ import { FieldValue } from 'firebase-admin/firestore';
 import { queryClubkonnectOrderStatus } from './clubkonnect.ts';
 import { getAdminDb, isAdminFirestoreConfigured } from './firebaseAdmin.ts';
 import { checkLiveOrderStatus, type LiveSmsProvider } from './smsProvider.ts';
-import { OWNER_EMAIL, sendTransactionalEmail } from './threeTierAuth.ts';
+import {
+  OWNER_EMAIL,
+  buildTweleEmailBrandHeader,
+  sendTransactionalEmail,
+} from './threeTierAuth.ts';
 
 export const PRIMARY_REFUND_REASONS = [
   'SMS Not Received / Expired',
@@ -257,6 +261,7 @@ export async function sendOwnerSecurityAlertEmail(input: {
 
   const html = `
     <div style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; max-width: 580px; margin: 0 auto; padding: 24px; color: #0f172a; background: #ffffff; border: 1px solid #e2e8f0; border-radius: 16px;">
+      ${buildTweleEmailBrandHeader(16)}
       <div style="font-size: 13px; font-weight: 800; color: #be123c; text-transform: uppercase; letter-spacing: 0.08em; margin-bottom: 6px;">TweleSMS Security Alert</div>
       <h2 style="margin: 0 0 14px; font-size: 18px; color: #1e1b4b;">Staff Action: ${escapeHtml(input.actionType)} (${escapeHtml(amountText)})</h2>
       <div style="background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 12px; padding: 14px 16px; font-size: 13px; line-height: 1.7;">
@@ -349,6 +354,7 @@ export async function sendOwnerProviderStatusAlertEmail(input: {
 
   const html = `
     <div style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; max-width: 580px; margin: 0 auto; padding: 24px; color: #0f172a; background: #ffffff; border: 1px solid #e2e8f0; border-radius: 16px;">
+      ${buildTweleEmailBrandHeader(16)}
       <div style="font-size: 12px; font-weight: 800; color: ${badgeColor}; text-transform: uppercase; letter-spacing: 0.08em; margin-bottom: 6px;">${headerLabel}</div>
       <h2 style="margin: 0 0 14px; font-size: 18px; color: #1e1b4b;">${headline}</h2>
       <div style="background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 12px; padding: 14px 16px; font-size: 13px; line-height: 1.7;">

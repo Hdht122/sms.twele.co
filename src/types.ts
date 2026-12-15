@@ -68,6 +68,8 @@ export interface OrderRecord {
   address: string;
   rentalMode: RentalMode;
   costCents: number;
+  markupKobo?: number;
+  wholesaleKobo?: number;
   status: 'active' | 'completed' | 'refunded' | 'pending_owner_approval' | 'rejected_by_owner';
   createdAt: string;
 }

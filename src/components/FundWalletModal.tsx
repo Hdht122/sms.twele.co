@@ -6,7 +6,6 @@ import {
   ChevronDown,
   ChevronRight,
   ChevronUp,
-  Clock,
   Copy,
   ExternalLink,
   HelpCircle,
@@ -19,6 +18,7 @@ import {
 } from 'lucide-react';
 import { auth } from '../firebase';
 import { formatNaira } from '../lib/catalog';
+import { authedFetchJson } from '../lib/authedFetch';
 import { toUserFriendlyError } from '../lib/errorFormat';
 
 interface FundWalletModalProps {
@@ -72,7 +72,9 @@ export function FundWalletModal({
   const [isInitiatingPaystack, setIsInitiatingPaystack] = useState(false);
   const [paystackError, setPaystackError] = useState<string | null>(null);
 
-  // Crypto Transfer (Global • 24/7 • Instant)
+  // Crypto Transfer (Global • 24/7 • Instant) — Strictly 3 verified coins: USDT (default), LTC, BTC
+  const [selectedCryptoCoin, setSelectedCryptoCoin] = useState<'usdt' | 'ltc' | 'btc'>('usdt');
+  const [usdtNetwork, setUsdtNetwork] = useState<'usdttrc20' | 'usdtbep20'>('usdttrc20');
   const [amountUsd, setAmountUsd] = useState<string>('10');
   const [isInitiatingCrypto, setIsInitiatingCrypto] = useState(false);
   const [cryptoError, setCryptoError] = useState<string | null>(null);
@@ -101,15 +103,11 @@ export function FundWalletModal({
 
     (async () => {
       try {
-        const idToken = await auth.currentUser?.getIdToken();
-        if (!idToken || !active) return;
-        const res = await fetch('/api/monnify/virtual-account', {
-          headers: { Authorization: `Bearer ${idToken}` },
-        });
-        const data = (await res.json().catch(() => null)) as {
+        if (!auth.currentUser || !active) return;
+        const { res, data } = await authedFetchJson<{
           configured?: boolean;
           account?: MoniepointAccount | null;
-        } | null;
+        }>('/api/monnify/virtual-account');
         if (active && res.ok && data) {
           const isMonnifyLive = Boolean(data.configured);
           setMonnifyConfigured(isMonnifyLive);
@@ -157,6 +155,15 @@ export function FundWalletModal({
   const parsedUsd = Math.round(Number(amountUsd) * 100) / 100;
   const isValidUsd = Number.isFinite(parsedUsd) && parsedUsd >= 2 && parsedUsd <= 1_000;
   const estCryptoNaira = isValidUsd ? Math.round(parsedUsd * exchangeRateNgn) : 0;
+  const activePayCurrency = selectedCryptoCoin === 'usdt' ? usdtNetwork : selectedCryptoCoin;
+  const activeCryptoLabel =
+    selectedCryptoCoin === 'usdt'
+      ? usdtNetwork === 'usdttrc20'
+        ? 'USDT (TRC20)'
+        : 'USDT (BEP20)'
+      : selectedCryptoCoin === 'ltc'
+        ? 'LTC'
+        : 'BTC';
 
   const parsedGhs = Math.round(Number(amountGhs) * 100) / 100;
   const isValidGhs = Number.isFinite(parsedGhs) && parsedGhs >= 10 && parsedGhs <= 5_000;
@@ -191,28 +198,17 @@ export function FundWalletModal({
 
     setIsGenerating(true);
     try {
-      const idToken = await auth.currentUser?.getIdToken();
-      if (!idToken) {
-        throw new Error('Your session expired. Please sign in again.');
-      }
-
-      const res = await fetch('/api/monnify/virtual-account', {
+      const { res, data } = await authedFetchJson<{
+        account?: MoniepointAccount;
+        error?: string;
+      }>('/api/monnify/virtual-account', {
         method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${idToken}`,
-        },
         body: JSON.stringify({
           fullName: fullName.trim(),
           idType,
           idNumber: cleanIdDigits,
         }),
       });
-
-      const data = (await res.json().catch(() => null)) as {
-        account?: MoniepointAccount;
-        error?: string;
-      } | null;
 
       if (!res.ok || !data?.account) {
         throw new Error(data?.error || 'Unable to generate your Moniepoint account right now.');
@@ -236,38 +232,27 @@ export function FundWalletModal({
     setIsInitiatingPaystack(true);
 
     try {
-      const idToken = await auth.currentUser?.getIdToken();
-      if (!idToken) {
-        throw new Error('Your session expired. Please sign in again.');
-      }
-
-      const res = await fetch('/api/paystack/initialize', {
+      const { res, data } = await authedFetchJson<{
+        authorization_url?: string;
+        error?: string;
+      }>('/api/paystack/initialize', {
         method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${idToken}`,
-        },
         body: JSON.stringify({ amount: parsedNaira }),
       });
 
-      const data = (await res.json().catch(() => null)) as {
-        authorization_url?: string;
-        error?: string;
-      } | null;
-
       if (!res.ok || !data?.authorization_url) {
-        throw new Error(data?.error || 'Unable to start Paystack checkout right now.');
+        throw new Error(data?.error || 'Unable to start instant deposit right now.');
       }
 
       const checkoutUrl = new URL(data.authorization_url);
       if (checkoutUrl.protocol !== 'https:') {
-        throw new Error('Received an invalid Paystack checkout URL.');
+        throw new Error('Received an invalid checkout URL.');
       }
 
       window.location.assign(checkoutUrl.toString());
     } catch (err) {
       setPaystackError(
-        toUserFriendlyError(err, 'Unable to connect to Paystack right now.')
+        toUserFriendlyError(err, 'Unable to connect to instant checkout right now.')
       );
       setIsInitiatingPaystack(false);
     }
@@ -279,24 +264,16 @@ export function FundWalletModal({
     setIsInitiatingCrypto(true);
 
     try {
-      const idToken = await auth.currentUser?.getIdToken();
-      if (!idToken) {
-        throw new Error('Your session expired. Please sign in again.');
-      }
-
-      const res = await fetch('/api/crypto/initialize', {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${idToken}`,
-        },
-        body: JSON.stringify({ amountUsd: parsedUsd }),
-      });
-
-      const data = (await res.json().catch(() => null)) as {
+      const { res, data } = await authedFetchJson<{
         invoice_url?: string;
         error?: string;
-      } | null;
+      }>('/api/crypto/initialize', {
+        method: 'POST',
+        body: JSON.stringify({
+          amountUsd: parsedUsd,
+          payCurrency: activePayCurrency,
+        }),
+      });
 
       if (!res.ok || !data?.invoice_url) {
         throw new Error(data?.error || 'Unable to start Crypto Transfer checkout right now.');
@@ -322,24 +299,13 @@ export function FundWalletModal({
     setIsInitiatingMomo(true);
 
     try {
-      const idToken = await auth.currentUser?.getIdToken();
-      if (!idToken) {
-        throw new Error('Your session expired. Please sign in again.');
-      }
-
-      const res = await fetch('/api/paystack/momo/initialize', {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${idToken}`,
-        },
-        body: JSON.stringify({ amountGhs: parsedGhs }),
-      });
-
-      const data = (await res.json().catch(() => null)) as {
+      const { res, data } = await authedFetchJson<{
         authorization_url?: string;
         error?: string;
-      } | null;
+      }>('/api/paystack/momo/initialize', {
+        method: 'POST',
+        body: JSON.stringify({ amountGhs: parsedGhs }),
+      });
 
       if (!res.ok || !data?.authorization_url) {
         throw new Error(data?.error || 'Unable to start Ghana Mobile Money checkout right now.');
@@ -364,7 +330,7 @@ export function FundWalletModal({
   const headerTitle =
     method === 'moniepoint'
       ? isMoniepointComingSoon
-        ? 'Nigeria Deposit (Paystack)'
+        ? 'Nigeria Instant Deposit'
         : 'Moniepoint Bank Transfer'
       : method === 'crypto'
         ? 'Crypto Transfer'
@@ -452,19 +418,19 @@ export function FundWalletModal({
                   </div>
                   <div className="min-w-0">
                     <div className="text-sm font-bold text-slate-900 font-display">
-                      {isMoniepointComingSoon ? 'Nigeria Bank & Card' : 'Moniepoint Bank Transfer'}
+                      {isMoniepointComingSoon ? 'Nigeria Instant Deposit' : 'Moniepoint Bank Transfer'}
                     </div>
                     <div className="text-[11px] font-semibold text-[#7C3AED] mt-0.5">
                       {isMoniepointComingSoon
-                        ? 'Paystack · Card, Transfer & USSD · Instant'
+                        ? 'Card, Bank Transfer & USSD · Instant'
                         : 'Nigeria • 24/7 • Automated'}
                     </div>
                     <div className="text-[11px] text-slate-500 mt-0.5 truncate">
                       {moniepointAccount
                         ? `Acct: ${moniepointAccount.accountNumber}`
                         : isMoniepointComingSoon
-                          ? 'Moniepoint personal account · Coming Soon'
-                          : 'Personal account number + Paystack NGN'}
+                          ? 'Instant automated wallet credit'
+                          : 'Personal account number + Instant Deposit'}
                     </div>
                   </div>
                 </div>
@@ -528,7 +494,7 @@ export function FundWalletModal({
             <>
               {isMoniepointComingSoon ? (
                 <>
-                  {/* Primary Live Option: Paystack NGN Instant Checkout */}
+                  {/* Primary Live Option: Instant Naira Deposit */}
                   <div className="bg-white border border-purple-100 rounded-3xl p-5 shadow-xs space-y-4">
                     <div className="flex items-center gap-3">
                       <div className="w-12 h-12 rounded-2xl bg-purple-50 border border-purple-200/70 text-[#7C3AED] flex items-center justify-center shrink-0">
@@ -536,7 +502,7 @@ export function FundWalletModal({
                       </div>
                       <div className="min-w-0">
                         <h3 className="text-base font-bold text-slate-900 font-display leading-tight">
-                          Instant Naira Deposit (Paystack)
+                          Instant Naira Deposit
                         </h3>
                         <p className="text-[11px] font-semibold text-[#7C3AED] mt-0.5">
                           Card, Bank Transfer &amp; USSD · Credits automatically
@@ -606,46 +572,17 @@ export function FundWalletModal({
                       {isInitiatingPaystack ? (
                         <>
                           <Loader2 className="w-4 h-4 animate-spin" />
-                          <span>Opening Paystack...</span>
+                          <span>Opening Checkout...</span>
                         </>
                       ) : (
                         <>
                           <span>
-                            Pay ₦{isValidNaira ? parsedNaira.toLocaleString('en-NG') : '0'} with
-                            Paystack
+                            Deposit ₦{isValidNaira ? parsedNaira.toLocaleString('en-NG') : '0'}
                           </span>
                           <ExternalLink className="w-4 h-4" />
                         </>
                       )}
                     </button>
-                  </div>
-
-                  {/* Secondary Card: Moniepoint Dedicated Virtual Account (Coming Soon) */}
-                  <div className="bg-white border border-amber-200/80 rounded-3xl p-4 shadow-xs space-y-2.5">
-                    <div className="flex items-center justify-between gap-3">
-                      <div className="flex items-center gap-3 min-w-0">
-                        <div className="w-10 h-10 rounded-2xl bg-[#0357EE]/10 border border-[#0357EE]/20 flex items-center justify-center shrink-0">
-                          <span className="text-xs font-extrabold tracking-tight text-[#0357EE] font-display">
-                            MP
-                          </span>
-                        </div>
-                        <div className="min-w-0">
-                          <div className="text-sm font-bold text-slate-900 font-display leading-tight">
-                            Moniepoint Bank Account
-                          </div>
-                          <div className="text-[11px] font-semibold text-amber-700 flex items-center gap-1 mt-0.5">
-                            <Clock className="w-3 h-3 shrink-0" />
-                            <span>Coming Soon</span>
-                          </div>
-                        </div>
-                      </div>
-                      <Landmark className="w-4 h-4 text-slate-400 shrink-0" />
-                    </div>
-                    <p className="text-xs text-slate-600 leading-relaxed">
-                      Personal Moniepoint account numbers in your name are launching soon. Use{' '}
-                      <strong className="text-slate-900">Paystack Instant Deposit</strong> above for
-                      instant card, bank transfer, or USSD funding today.
-                    </p>
                   </div>
                 </>
               ) : (
@@ -896,7 +833,7 @@ export function FundWalletModal({
                         <ShieldCheck className="w-4 h-4 text-[#7C3AED] shrink-0" />
                         <div>
                           <div className="text-xs font-bold text-slate-900">
-                            Or Pay Instantly with Paystack
+                            Or Deposit Instantly
                           </div>
                           <div className="text-[11px] text-slate-500">
                             Card, USSD, or one-time Naira transfer
@@ -974,13 +911,12 @@ export function FundWalletModal({
                           {isInitiatingPaystack ? (
                             <>
                               <Loader2 className="w-4 h-4 animate-spin" />
-                              <span>Opening Paystack...</span>
+                              <span>Opening Checkout...</span>
                             </>
                           ) : (
                             <>
                               <span>
-                                Pay ₦{isValidNaira ? parsedNaira.toLocaleString('en-NG') : '0'} with
-                                Paystack
+                                Deposit ₦{isValidNaira ? parsedNaira.toLocaleString('en-NG') : '0'}
                               </span>
                               <ExternalLink className="w-3.5 h-3.5" />
                             </>
@@ -1013,6 +949,84 @@ export function FundWalletModal({
                 </div>
               </div>
 
+              {/* Strictly 3 Verified Coins: USDT (Default), LTC, BTC */}
+              <div className="space-y-2">
+                <label className="block text-xs font-medium text-slate-700">
+                  Select Cryptocurrency
+                </label>
+                <div className="grid grid-cols-3 gap-2">
+                  {(
+                    [
+                      { id: 'usdt', label: 'USDT', sub: 'Default' },
+                      { id: 'ltc', label: 'LTC', sub: 'Litecoin' },
+                      { id: 'btc', label: 'BTC', sub: 'Bitcoin' },
+                    ] as const
+                  ).map((coin) => {
+                    const active = selectedCryptoCoin === coin.id;
+                    return (
+                      <button
+                        key={coin.id}
+                        type="button"
+                        disabled={isInitiatingCrypto}
+                        onClick={() => {
+                          setCryptoError(null);
+                          setSelectedCryptoCoin(coin.id);
+                        }}
+                        className={`min-h-[48px] py-2 px-2 rounded-xl border text-center transition-colors cursor-pointer ${
+                          active
+                            ? 'bg-purple-50 border-[#7C3AED] text-[#7C3AED] shadow-xs'
+                            : 'bg-slate-50 border-slate-200 text-slate-800 hover:border-slate-300'
+                        }`}
+                      >
+                        <div className="text-xs font-bold font-mono">{coin.label}</div>
+                        <div
+                          className={`text-[10px] font-medium ${
+                            active ? 'text-[#7C3AED]' : 'text-slate-500'
+                          }`}
+                        >
+                          {coin.sub}
+                        </div>
+                      </button>
+                    );
+                  })}
+                </div>
+
+                {selectedCryptoCoin === 'usdt' && (
+                  <div className="grid grid-cols-2 gap-1.5 p-1 rounded-xl bg-slate-100 border border-slate-200">
+                    <button
+                      type="button"
+                      disabled={isInitiatingCrypto}
+                      onClick={() => {
+                        setCryptoError(null);
+                        setUsdtNetwork('usdttrc20');
+                      }}
+                      className={`min-h-[38px] px-2.5 py-1.5 rounded-lg text-[11px] font-bold transition-colors cursor-pointer ${
+                        usdtNetwork === 'usdttrc20'
+                          ? 'bg-white text-[#7C3AED] shadow-xs'
+                          : 'text-slate-600 hover:text-slate-900'
+                      }`}
+                    >
+                      TRC20 (Default)
+                    </button>
+                    <button
+                      type="button"
+                      disabled={isInitiatingCrypto}
+                      onClick={() => {
+                        setCryptoError(null);
+                        setUsdtNetwork('usdtbep20');
+                      }}
+                      className={`min-h-[38px] px-2.5 py-1.5 rounded-lg text-[11px] font-bold transition-colors cursor-pointer ${
+                        usdtNetwork === 'usdtbep20'
+                          ? 'bg-white text-[#7C3AED] shadow-xs'
+                          : 'text-slate-600 hover:text-slate-900'
+                      }`}
+                    >
+                      BEP20 (BSC)
+                    </button>
+                  </div>
+                )}
+              </div>
+
               <div>
                 <label className="block text-xs font-medium text-slate-700 mb-2">
                   Select Deposit Amount (USD)
@@ -1029,7 +1043,7 @@ export function FundWalletModal({
                           setCryptoError(null);
                           setAmountUsd(String(usd));
                         }}
-                        className={`py-2 px-2 text-xs font-mono font-bold rounded-xl border transition-colors cursor-pointer ${
+                        className={`min-h-[44px] py-2 px-2 text-xs font-mono font-bold rounded-xl border transition-colors cursor-pointer ${
                           active
                             ? 'bg-[#7C3AED] border-[#7C3AED] text-white'
                             : 'bg-slate-50 border-slate-200 text-slate-800 hover:border-slate-300'
@@ -1067,8 +1081,8 @@ export function FundWalletModal({
 
               <div className="bg-amber-50/70 border border-amber-200/80 rounded-2xl p-3.5 space-y-1.5">
                 <div className="flex items-center justify-between text-xs">
-                  <span className="text-slate-600">Supported Coins</span>
-                  <span className="font-bold text-slate-900">USDT, LTC, BTC</span>
+                  <span className="text-slate-600">Selected Coin</span>
+                  <span className="font-bold text-slate-900">{activeCryptoLabel}</span>
                 </div>
                 <div className="flex items-center justify-between text-xs pt-1 border-t border-amber-200/60">
                   <span className="text-slate-600">Estimated Wallet Credit</span>
@@ -1088,16 +1102,18 @@ export function FundWalletModal({
                 type="button"
                 disabled={!isValidUsd || isInitiatingCrypto}
                 onClick={() => void handleCryptoCheckout()}
-                className="w-full py-3.5 px-4 text-sm font-bold text-white bg-gradient-to-r from-[#7C3AED] to-[#E11D74] hover:opacity-95 disabled:opacity-60 rounded-2xl shadow-md shadow-purple-500/20 flex items-center justify-center gap-2 cursor-pointer transition-opacity"
+                className="w-full min-h-[48px] py-3.5 px-4 text-sm font-bold text-white bg-gradient-to-r from-[#7C3AED] to-[#E11D74] hover:opacity-95 disabled:opacity-60 rounded-2xl shadow-md shadow-purple-500/20 flex items-center justify-center gap-2 cursor-pointer transition-opacity"
               >
                 {isInitiatingCrypto ? (
                   <>
                     <Loader2 className="w-4 h-4 animate-spin" />
-                    <span>Creating Crypto Invoice...</span>
+                    <span>Creating {selectedCryptoCoin.toUpperCase()} Invoice...</span>
                   </>
                 ) : (
                   <>
-                    <span>Pay ${isValidUsd ? parsedUsd : 0} with Crypto</span>
+                    <span>
+                      Pay ${isValidUsd ? parsedUsd : 0} with {activeCryptoLabel}
+                    </span>
                     <ExternalLink className="w-4 h-4" />
                   </>
                 )}

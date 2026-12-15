@@ -8,6 +8,27 @@ const SAFE_PAYMENT_ID_PATTERN = /^\d{1,30}$/;
 export const CRYPTO_MIN_DEPOSIT_USD = 2;
 export const CRYPTO_MAX_DEPOSIT_USD = 1_000;
 
+export const ALLOWED_CRYPTO_PAY_CURRENCIES = [
+  'usdttrc20',
+  'usdtbep20',
+  'ltc',
+  'btc',
+] as const;
+
+export type AllowedCryptoPayCurrency = (typeof ALLOWED_CRYPTO_PAY_CURRENCIES)[number];
+
+export function normalizeAllowedCryptoPayCurrency(
+  raw: unknown
+): AllowedCryptoPayCurrency | null {
+  if (raw === undefined || raw === null || String(raw).trim() === '') {
+    return 'usdttrc20';
+  }
+  const normalized = String(raw).trim().toLowerCase();
+  return (ALLOWED_CRYPTO_PAY_CURRENCIES as readonly string[]).includes(normalized)
+    ? (normalized as AllowedCryptoPayCurrency)
+    : null;
+}
+
 export interface CryptoConfigStatus {
   configured: boolean;
   hasApiKey: boolean;
@@ -18,6 +39,7 @@ export interface CryptoConfigStatus {
 export interface CreateCryptoInvoiceInput {
   orderId: string;
   amountUsd: number;
+  payCurrency?: AllowedCryptoPayCurrency;
   description: string;
   ipnCallbackUrl: string;
   successUrl: string;
@@ -130,6 +152,8 @@ export async function createNowPaymentsInvoice(
     );
   }
 
+  const payCurrency = normalizeAllowedCryptoPayCurrency(input.payCurrency) ?? 'usdttrc20';
+
   const response = await fetch(`${NOWPAYMENTS_API_BASE}/invoice`, {
     method: 'POST',
     headers: {
@@ -139,6 +163,7 @@ export async function createNowPaymentsInvoice(
     body: JSON.stringify({
       price_amount: amountUsd,
       price_currency: 'usd',
+      pay_currency: payCurrency,
       order_id: input.orderId,
       order_description: input.description,
       ipn_callback_url: input.ipnCallbackUrl,

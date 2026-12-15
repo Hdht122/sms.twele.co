@@ -28,7 +28,7 @@ export interface ServiceOperationalState {
 }
 
 const POLL_INTERVAL_MS = 30 * 60 * 1000; // 30 minutes
-const DEGRADED_LATENCY_MS = 3500;
+const DEGRADED_LATENCY_MS = 6000;
 const MAINTENANCE_NOTICE =
   'Temporarily under provider maintenance; please check back shortly.';
 

@@ -10,6 +10,7 @@ import type {
 
 export type AdminSection =
   | 'dashboard'
+  | 'profit'
   | 'approvals'
   | 'orders'
   | 'payments'
@@ -246,6 +247,20 @@ export interface AdminActionLogRecord {
   createdAt: string;
 }
 
+export interface AdminServiceOrderRecord {
+  id: string;
+  orderId: string;
+  userId: string;
+  provider: 'clubkonnect' | 'reloadly' | string;
+  serviceKind: 'airtime-bills' | 'game-topup' | 'gift-card' | string;
+  category: 'airtime' | 'data' | 'bills' | 'other';
+  title: string;
+  targetLabel: string;
+  costKobo: number;
+  status: 'processing' | 'completed' | 'failed' | 'refunded';
+  createdAt: string;
+}
+
 export interface AdminOverviewResponse {
   ok?: boolean;
   error?: string;
@@ -254,6 +269,7 @@ export interface AdminOverviewResponse {
   users?: UserProfile[];
   userDirectory?: Record<string, DirectoryEntry>;
   orders?: OrderRecord[];
+  serviceOrders?: AdminServiceOrderRecord[];
   tickets?: SupportTicket[];
   admins?: AdminRecord[];
   staffInvites?: StaffInvite[];
@@ -263,6 +279,7 @@ export interface AdminOverviewResponse {
   gatewayStatus?: GatewayStatusSummary | null;
   payments?: AdminPaymentRecord[];
   actionLogs?: AdminActionLogRecord[];
+  verifiedStaffUids?: string[];
 }
 
 export function formatProviderLabel(provider?: string | null): string {
@@ -323,15 +340,30 @@ export async function adminApiFetch<T>(url: string, init?: RequestInit): Promise
     throw new Error('Your admin session has expired. Please sign in again.');
   }
 
-  const token = await currentUser.getIdToken();
-  const headers = new Headers(init?.headers || {});
-  headers.set('Authorization', `Bearer ${token}`);
-  if (init?.body && !headers.has('Content-Type')) {
-    headers.set('Content-Type', 'application/json');
+  const runRequest = async (forceRefresh: boolean) => {
+    const token = await currentUser.getIdToken(forceRefresh);
+    const headers = new Headers(init?.headers || {});
+    headers.set('Authorization', `Bearer ${token}`);
+    if (init?.body && !headers.has('Content-Type')) {
+      headers.set('Content-Type', 'application/json');
+    }
+    const res = await fetch(url, { ...init, headers });
+    const data = (await res.json().catch(() => ({}))) as T & {
+      error?: string;
+      code?: string;
+    };
+    return { res, data };
+  };
+
+  let { res, data } = await runRequest(false);
+  if (res.status === 401 && data?.code !== 'SESSION_IDLE_TIMEOUT') {
+    try {
+      ({ res, data } = await runRequest(true));
+    } catch {
+      // Keep original response if token refresh fails
+    }
   }
 
-  const res = await fetch(url, { ...init, headers });
-  const data = (await res.json().catch(() => ({}))) as T & { error?: string };
   if (!res.ok) {
     throw new Error(
       sanitizeAdminError(

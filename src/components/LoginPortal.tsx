@@ -445,11 +445,9 @@ export function LoginPortal({ sessionExpiredNotice, onDismissNotice }: LoginPort
                   <div className="text-base font-bold text-slate-900 font-display">
                     {isBiometricLoading ? 'Verifying Face ID...' : 'Face ID Unlock'}
                   </div>
-                  <p className="text-xs text-slate-500">
-                    {isBiometricLoading
-                      ? 'Confirm biometrics on your device'
-                      : 'Tap to unlock your account instantly'}
-                  </p>
+                  {isBiometricLoading && (
+                    <p className="text-xs text-slate-500">Confirm biometrics on your device</p>
+                  )}
                 </div>
               </button>
 

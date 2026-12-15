@@ -2,6 +2,7 @@ import { useState } from 'react';
 import {
   BriefcaseBusiness,
   CheckCircle2,
+  Lock,
   MessageSquareWarning,
   Send,
   Ticket,
@@ -60,11 +61,12 @@ export function SupportView({
 }: SupportViewProps) {
   const [activeTab, setActiveTab] = useState<SupportTab>('complaint');
 
+  const accountEmail = (userProfile.email || '').trim();
+
   // Complaint form state
   const [complaintCategory, setComplaintCategory] = useState(COMPLAINT_CATEGORIES[0]);
   const [complaintSubject, setComplaintSubject] = useState('');
   const [orderReference, setOrderReference] = useState('');
-  const [complaintContact, setComplaintContact] = useState(userProfile.email || '');
   const [complaintMessage, setComplaintMessage] = useState('');
 
   // Wholesale form state
@@ -72,7 +74,6 @@ export function SupportView({
   const [businessName, setBusinessName] = useState('');
   const [estimatedVolume, setEstimatedVolume] = useState(VOLUME_OPTIONS[0]);
   const [targetCountries, setTargetCountries] = useState('');
-  const [wholesaleContact, setWholesaleContact] = useState(userProfile.email || '');
   const [wholesaleMessage, setWholesaleMessage] = useState('');
 
   const [isSubmitting, setIsSubmitting] = useState(false);
@@ -96,8 +97,8 @@ export function SupportView({
       setFormError('Please describe your issue in at least a few words.');
       return;
     }
-    if (complaintContact.trim().length < 3) {
-      setFormError('Please provide an email address or WhatsApp number so we can reply.');
+    if (!accountEmail) {
+      setFormError('No account email was found on your profile. Please sign in again.');
       return;
     }
 
@@ -108,7 +109,7 @@ export function SupportView({
         category: complaintCategory,
         subject: complaintSubject,
         message: complaintMessage,
-        contactInfo: complaintContact,
+        contactInfo: accountEmail,
         orderReference: orderReference.trim() || undefined,
       });
       setLastSubmittedId(ticketId);
@@ -139,8 +140,8 @@ export function SupportView({
       setFormError('Please share a brief overview of your wholesale requirements.');
       return;
     }
-    if (wholesaleContact.trim().length < 3) {
-      setFormError('Please provide an email address or WhatsApp number for our wholesale desk.');
+    if (!accountEmail) {
+      setFormError('No account email was found on your profile. Please sign in again.');
       return;
     }
 
@@ -151,7 +152,7 @@ export function SupportView({
         category: wholesaleCategory,
         subject: `${wholesaleCategory} — ${businessName.trim()}`,
         message: wholesaleMessage,
-        contactInfo: wholesaleContact,
+        contactInfo: accountEmail,
         businessName: businessName.trim(),
         estimatedVolume,
         targetCountries: targetCountries.trim(),
@@ -247,7 +248,7 @@ export function SupportView({
               <div className="font-bold text-emerald-900">Ticket Submitted</div>
               <p className="text-emerald-800">
                 Reference <span className="font-mono font-semibold">{lastSubmittedId}</span> has
-                been logged. Our team will respond via your contact details.
+                been logged. Our team will respond to your account email.
               </p>
             </div>
           </div>
@@ -338,18 +339,19 @@ export function SupportView({
                   htmlFor="complaint-contact"
                   className="block text-xs font-semibold text-slate-700"
                 >
-                  Email or WhatsApp
+                  Account Email
                 </label>
-                <input
-                  id="complaint-contact"
-                  type="text"
-                  required
-                  maxLength={120}
-                  value={complaintContact}
-                  onChange={(e) => setComplaintContact(e.target.value)}
-                  placeholder="you@gmail.com or +234..."
-                  className="w-full px-3.5 py-2.5 text-sm bg-slate-50 border border-slate-200 rounded-xl text-slate-900 placeholder:text-slate-400 focus:outline-none focus:border-[#7C3AED]"
-                />
+                <div className="relative">
+                  <input
+                    id="complaint-contact"
+                    type="email"
+                    readOnly
+                    aria-readonly="true"
+                    value={accountEmail}
+                    className="w-full pl-3.5 pr-9 py-2.5 text-sm bg-slate-100 border border-slate-200 rounded-xl text-slate-600 cursor-not-allowed select-none focus:outline-none"
+                  />
+                  <Lock className="w-3.5 h-3.5 text-slate-400 absolute right-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                </div>
               </div>
             </div>
 
@@ -491,18 +493,19 @@ export function SupportView({
                 htmlFor="wholesale-contact"
                 className="block text-xs font-semibold text-slate-700"
               >
-                Contact Email or WhatsApp
+                Account Email
               </label>
-              <input
-                id="wholesale-contact"
-                type="text"
-                required
-                maxLength={120}
-                value={wholesaleContact}
-                onChange={(e) => setWholesaleContact(e.target.value)}
-                placeholder="business@twele.co or +234..."
-                className="w-full px-3.5 py-2.5 text-sm bg-slate-50 border border-slate-200 rounded-xl text-slate-900 placeholder:text-slate-400 focus:outline-none focus:border-[#7C3AED]"
-              />
+              <div className="relative">
+                <input
+                  id="wholesale-contact"
+                  type="email"
+                  readOnly
+                  aria-readonly="true"
+                  value={accountEmail}
+                  className="w-full pl-3.5 pr-9 py-2.5 text-sm bg-slate-100 border border-slate-200 rounded-xl text-slate-600 cursor-not-allowed select-none focus:outline-none"
+                />
+                <Lock className="w-3.5 h-3.5 text-slate-400 absolute right-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+              </div>
             </div>
 
             <div className="space-y-1.5">

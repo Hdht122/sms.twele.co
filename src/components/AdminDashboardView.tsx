@@ -33,6 +33,7 @@ import {
   ShieldCheck,
   SlidersHorizontal,
   Ticket,
+  TrendingUp,
   User,
   Users,
   Wallet,
@@ -49,6 +50,8 @@ import type {
   UserProfile,
 } from '../types';
 import { AdminWorkspaceViews } from './admin/AdminWorkspaceViews';
+import { ProfitBreakdownSection, summarizeProfitMetrics } from './admin/ProfitBreakdownSection';
+import { StaffCodeVerifyModal } from './admin/StaffCodeVerifyModal';
 import { BiometricPasskeyCard } from './BiometricPasskeyCard';
 import {
   adminApiFetch,
@@ -61,6 +64,7 @@ import {
   type AdminOverviewResponse,
   type AdminPaymentRecord,
   type AdminSection,
+  type AdminServiceOrderRecord,
   type AdminStatsSnapshot,
   type DateRangeKey,
   type DirectoryEntry,
@@ -95,6 +99,7 @@ export interface AdminDashboardViewProps {
 }
 
 const OWNER_ONLY_SECTIONS = new Set<AdminSection>([
+  'profit',
   'approvals',
   'payments',
   'users',
@@ -107,6 +112,28 @@ const OWNER_ONLY_SECTIONS = new Set<AdminSection>([
 function formatNairaWhole(kobo: number): string {
   const naira = Math.round(Math.max(0, kobo) / 100);
   return `₦${naira.toLocaleString()}`;
+}
+
+function formatAdminHeaderName(name: string | undefined, email: string): string {
+  const cleanName = (name || '').trim();
+  if (cleanName && cleanName.toLowerCase() !== 'admin') {
+    return cleanName;
+  }
+  const localPart = (email || '').split('@')[0]?.trim() || '';
+  if (!localPart) return 'TweleSMS Admin';
+  return localPart
+    .split(/[._-]+/)
+    .filter(Boolean)
+    .map((part) => part.charAt(0).toUpperCase() + part.slice(1))
+    .join(' ');
+}
+
+function formatProviderLatency(ms: number | null): string | null {
+  if (ms === null || !Number.isFinite(ms)) return null;
+  if (ms >= 1000) {
+    return `${(ms / 1000).toFixed(1)}s`;
+  }
+  return `${Math.round(ms)}ms`;
 }
 
 async function resizeAvatarFileToDataUrl(file: File): Promise<string> {
@@ -153,6 +180,7 @@ export function AdminDashboardView({
   onCopyToast,
 }: AdminDashboardViewProps) {
   const isOwner = adminRole === 'owner';
+  const adminHeaderName = formatAdminHeaderName(currentAdminName, currentAdminEmail);
 
   const [activeSection, setActiveSection] = useState<AdminSection>('dashboard');
   const [drawerOpen, setDrawerOpen] = useState(false);
@@ -169,8 +197,11 @@ export function AdminDashboardView({
   const [userDirectory, setUserDirectory] = useState<Record<string, DirectoryEntry>>({});
   const [tickets, setTickets] = useState<SupportTicket[]>([]);
   const [orders, setOrders] = useState<OrderRecord[]>([]);
+  const [serviceOrders, setServiceOrders] = useState<AdminServiceOrderRecord[]>([]);
   const [payments, setPayments] = useState<AdminPaymentRecord[]>([]);
   const [actionLogs, setActionLogs] = useState<AdminActionLogRecord[]>([]);
+  const [verifiedStaffUids, setVerifiedStaffUids] = useState<string[]>([]);
+  const [isStaffVerifyModalOpen, setIsStaffVerifyModalOpen] = useState(false);
   const [staffRecords, setStaffRecords] = useState<AdminRecord[]>([]);
   const [staffInvites, setStaffInvites] = useState<StaffInvite[]>([]);
   const [liveStats, setLiveStats] = useState<AdminStatsSnapshot | null>(null);
@@ -356,15 +387,22 @@ export function AdminDashboardView({
       const nextUsers = Array.isArray(data.users) ? data.users : [];
       const nextTickets = Array.isArray(data.tickets) ? data.tickets : [];
       const nextOrders = Array.isArray(data.orders) ? data.orders : [];
+      const nextServiceOrders =
+        isOwner && Array.isArray(data.serviceOrders) ? data.serviceOrders : [];
       const nextPayments = Array.isArray(data.payments) ? data.payments : [];
       const nextLogs = Array.isArray(data.actionLogs) ? data.actionLogs : [];
+      const nextVerifiedStaff = Array.isArray(data.verifiedStaffUids)
+        ? data.verifiedStaffUids
+        : [];
       const nextAdmins = Array.isArray(data.admins) ? data.admins : [];
       const nextInvites = Array.isArray(data.staffInvites) ? data.staffInvites : [];
 
       setUsers(nextUsers);
       setUserDirectory(data.userDirectory || {});
+      setVerifiedStaffUids(nextVerifiedStaff);
       setTickets(nextTickets);
       setOrders(nextOrders);
+      setServiceOrders(nextServiceOrders);
       setPayments(nextPayments);
       setActionLogs(nextLogs);
       setStaffRecords(nextAdmins);
@@ -467,11 +505,22 @@ export function AdminDashboardView({
           await fetchProviderHealth(false);
         } else if (section === 'staff-activity' && isOwner) {
           await fetchStaffActivityLogs();
+        } else if (section === 'profit' && isOwner) {
+          const res = await adminApiFetch<AdminOverviewResponse>('/api/admin/overview');
+          if (Array.isArray(res.orders)) setOrders(res.orders);
+          if (Array.isArray(res.serviceOrders)) setServiceOrders(res.serviceOrders);
+          if (Array.isArray(res.payments)) setPayments(res.payments);
+          if (Array.isArray(res.users)) setUsers(res.users);
+          if (res.userDirectory) {
+            setUserDirectory((prev) => ({ ...prev, ...res.userDirectory }));
+          }
         } else if (section === 'logs') {
-          const res = await adminApiFetch<{ actionLogs?: AdminActionLogRecord[] }>(
-            '/api/admin/action-logs'
-          );
+          const res = await adminApiFetch<{
+            actionLogs?: AdminActionLogRecord[];
+            verifiedStaffUids?: string[];
+          }>('/api/admin/action-logs');
           if (Array.isArray(res.actionLogs)) setActionLogs(res.actionLogs);
+          if (Array.isArray(res.verifiedStaffUids)) setVerifiedStaffUids(res.verifiedStaffUids);
         }
       } catch {
         // Keep currently loaded state visible if background refresh fails
@@ -561,6 +610,18 @@ export function AdminDashboardView({
       .filter((o) => o.status !== 'refunded')
       .reduce((sum, o) => sum + Math.max(0, o.costCents || 0), 0);
   }, [dateRange, liveStats?.totalRevenueKobo, rangedOrders]);
+
+  const rangedProfitSummary = useMemo(() => {
+    if (!isOwner) return null;
+    return summarizeProfitMetrics({
+      orders,
+      serviceOrders,
+      payments,
+      users,
+      dateRange,
+      defaultMarkupNgn: platformSettings.markupNgn,
+    });
+  }, [isOwner, orders, serviceOrders, payments, users, dateRange, platformSettings.markupNgn]);
 
   const rangedCompletedOrders = useMemo(() => {
     if (dateRange === 'all' && typeof liveStats?.completedOrders === 'number') {
@@ -1469,6 +1530,12 @@ export function AdminDashboardView({
     }> = [
       { id: 'dashboard', label: 'Dashboard', icon: Home },
       {
+        id: 'profit',
+        label: 'Profit & Gain',
+        icon: TrendingUp,
+        ownerOnly: true,
+      },
+      {
         id: 'approvals',
         label: 'Pending Approvals',
         icon: ShieldCheck,
@@ -1661,6 +1728,14 @@ export function AdminDashboardView({
     if (isOwner) {
       return [
         {
+          id: 'profit' as AdminSection,
+          title: 'Profit & Gain',
+          value: formatNairaWhole(rangedProfitSummary?.totalGainKobo ?? 0),
+          icon: TrendingUp,
+          borderClass: 'border-[#D3F3DF] hover:border-emerald-300',
+          iconBgClass: 'bg-[#EEFBF3] text-[#15803D]',
+        },
+        {
           id: 'payments' as AdminSection,
           title: 'Payments',
           value: payments.length > 0 ? `${payments.length} Top-ups` : 'Paystack',
@@ -1699,14 +1774,6 @@ export function AdminDashboardView({
           icon: Settings,
           borderClass: 'border-slate-200/90 hover:border-slate-300',
           iconBgClass: 'bg-slate-100 text-slate-700',
-        },
-        {
-          id: 'staff-activity' as AdminSection,
-          title: 'Staff Activity',
-          value: `${staffActivityLogs.length} Alerts`,
-          icon: ShieldAlert,
-          borderClass: 'border-[#FCD9DD] hover:border-rose-300',
-          iconBgClass: 'bg-[#FEF1F2] text-[#BE123C]',
         },
       ];
     }
@@ -1754,7 +1821,7 @@ export function AdminDashboardView({
     orders.length,
     payments.length,
     platformSettings.exchangeRateNgn,
-    staffActivityLogs.length,
+    rangedProfitSummary?.totalGainKobo,
     teamCount,
     totalUsersCount,
   ]);
@@ -1849,8 +1916,8 @@ export function AdminDashboardView({
                     className="w-full h-full object-cover object-[50%_46%] scale-[1.08]"
                   />
                 </span>
-                <span className="text-[18px] sm:text-[20px] font-extrabold text-[#6D28D9] tracking-tight truncate">
-                  Twele SMS Admin
+                <span className="text-[17px] sm:text-[20px] font-extrabold text-[#6D28D9] tracking-tight truncate">
+                  {adminHeaderName}
                 </span>
               </button>
             </div>
@@ -2110,7 +2177,7 @@ export function AdminDashboardView({
                   aria-label="Live provider health status"
                   className="bg-white/90 border border-slate-200/80 rounded-xl px-2.5 sm:px-3 py-1.5 flex items-center justify-between gap-2 shadow-2xs shrink-0"
                 >
-                  <div className="flex items-center gap-2.5 sm:gap-4 min-w-0 overflow-x-auto">
+                  <div className="flex items-center flex-nowrap gap-3 sm:gap-4 min-w-0 overflow-x-auto pr-1">
                     <span className="hidden sm:inline-flex items-center gap-1 text-[10.5px] font-extrabold uppercase tracking-wider text-slate-400 shrink-0">
                       <Activity className="w-3 h-3 text-[#6D28D9]" />
                       <span>Providers</span>
@@ -2128,19 +2195,20 @@ export function AdminDashboardView({
                           : p.status === 'degraded'
                             ? 'text-amber-700'
                             : 'text-emerald-700';
+                      const latencyLabel = formatProviderLatency(p.latencyMs);
                       return (
                         <div
                           key={p.provider}
-                          className="flex items-center gap-1.5 text-[11px] shrink-0"
+                          className="flex items-center gap-1.5 text-[11px] whitespace-nowrap shrink-0"
                         >
                           <span className={`w-2 h-2 rounded-full shrink-0 ${dotClass}`} />
                           <span className="font-bold text-slate-800">{p.label}</span>
                           <span className={`font-bold capitalize ${textClass}`}>
                             {p.status}
                           </span>
-                          {p.latencyMs !== null && (
-                            <span className="font-mono text-[10px] text-slate-400">
-                              {p.latencyMs}ms
+                          {latencyLabel && (
+                            <span className="font-mono text-[10px] text-slate-400 tabular-nums">
+                              {latencyLabel}
                             </span>
                           )}
                         </div>
@@ -2152,7 +2220,7 @@ export function AdminDashboardView({
                     disabled={isCheckingHealth}
                     onClick={() => void fetchProviderHealth(true)}
                     title="Run on-demand provider health check"
-                    className="h-6 px-2 rounded-lg bg-slate-50 hover:bg-purple-50 border border-slate-200 text-[10.5px] font-bold text-slate-600 hover:text-[#6D28D9] inline-flex items-center gap-1 shrink-0 cursor-pointer disabled:opacity-60"
+                    className="h-7 px-2 rounded-lg bg-slate-50 hover:bg-purple-50 border border-slate-200 text-[10.5px] font-bold text-slate-600 hover:text-[#6D28D9] inline-flex items-center gap-1 shrink-0 cursor-pointer disabled:opacity-60"
                   >
                     <RefreshCw
                       className={`w-3 h-3 ${isCheckingHealth ? 'animate-spin' : ''}`}
@@ -2167,12 +2235,16 @@ export function AdminDashboardView({
                 aria-label="Operational summary"
                 className="grid grid-cols-2 lg:grid-cols-3 gap-2 sm:gap-3"
               >
-                {/* Card 1: Orders Revenue (Owner) / Total Orders (Staff) */}
+                {/* Card 1: Orders Revenue & Net Gain (Owner) / Total Orders (Staff) */}
                 <button
                   type="button"
                   onClick={() => {
-                    setOrderFilter('all');
-                    navigateTo('orders');
+                    if (isOwner) {
+                      navigateTo('profit');
+                    } else {
+                      setOrderFilter('all');
+                      navigateTo('orders');
+                    }
                   }}
                   className="text-left bg-[#EEFBF3] border border-[#D3F3DF] hover:border-emerald-300 rounded-[20px] sm:rounded-[22px] p-3 sm:p-4 flex items-center gap-2.5 sm:gap-3 transition-all cursor-pointer active:scale-[0.99]"
                 >
@@ -2189,9 +2261,14 @@ export function AdminDashboardView({
                     </div>
                     <div className="text-[18px] sm:text-[22px] font-extrabold text-[#14532D] tabular-nums leading-tight mt-0.5 truncate">
                       {isOwner
-                        ? formatNairaWhole(rangedRevenueKobo)
+                        ? formatNairaWhole(rangedProfitSummary?.totalGrossKobo ?? rangedRevenueKobo)
                         : rangedOrders.length.toLocaleString()}
                     </div>
+                    {isOwner && (
+                      <div className="text-[10.5px] sm:text-[11.5px] font-bold text-[#15803D] tabular-nums truncate mt-0.5">
+                        Gain: {formatNairaWhole(rangedProfitSummary?.totalGainKobo ?? 0)}
+                      </div>
+                    )}
                   </div>
                 </button>
 
@@ -2342,9 +2419,24 @@ export function AdminDashboardView({
                 </div>
               </section>
             </>
+          ) : activeSection === 'profit' && isOwner ? (
+            <ProfitBreakdownSection
+              orders={orders}
+              serviceOrders={serviceOrders}
+              payments={payments}
+              users={users}
+              usersById={usersById}
+              platformSettings={platformSettings}
+              dateRange={dateRange}
+              setDateRange={setDateRange}
+              isLoading={isLoading}
+              onRefresh={() => void loadData()}
+              onOpenPricing={() => navigateTo('pricing')}
+              onBackToDashboard={() => navigateTo('dashboard')}
+            />
           ) : (
             <AdminWorkspaceViews
-              activeSection={activeSection}
+              activeSection={activeSection === 'profit' ? 'orders' : activeSection}
               isOwner={isOwner}
               isLoading={isLoading}
               currentAdminUid={currentAdminUid}
@@ -2447,6 +2539,8 @@ export function AdminDashboardView({
               onRefreshRefundRequests={fetchRefundRequests}
               onApproveRefundRequest={handleApproveRefundRequest}
               onRejectRefundRequest={handleRejectRefundRequest}
+              verifiedStaffUids={verifiedStaffUids}
+              onOpenStaffVerifyModal={() => setIsStaffVerifyModalOpen(true)}
               onBackToDashboard={() => navigateTo('dashboard')}
               onCopyText={copyText}
               onToast={onCopyToast}
@@ -2454,6 +2548,21 @@ export function AdminDashboardView({
           )}
         </main>
       </div>
+
+      {!isOwner && (
+        <StaffCodeVerifyModal
+          isOpen={isStaffVerifyModalOpen}
+          staffEmail={currentAdminEmail}
+          onVerified={() => {
+            setVerifiedStaffUids((prev) =>
+              prev.includes(currentAdminUid) ? prev : [...prev, currentAdminUid]
+            );
+            onCopyToast('Staff account verified');
+            void refreshSectionData('logs');
+          }}
+          onClose={() => setIsStaffVerifyModalOpen(false)}
+        />
+      )}
     </div>
   );
 }

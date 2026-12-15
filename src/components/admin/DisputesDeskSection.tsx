@@ -289,11 +289,6 @@ export function DisputesDeskSection({
             <h2 className="text-xl sm:text-2xl font-extrabold text-[#1E1B4B] tracking-tight truncate">
               Disputes &amp; Support
             </h2>
-            <p className="text-xs text-slate-500 font-medium truncate">
-              {isOwner
-                ? 'Investigate failed SMS/VTU orders, verify provider status, and authorize audited refunds'
-                : 'Investigate failed SMS/VTU orders, verify provider status, and submit refund requests for Owner approval'}
-            </p>
           </div>
         </div>
 
@@ -438,7 +433,7 @@ export function DisputesDeskSection({
             className="w-full h-11 pl-10 pr-3.5 rounded-xl bg-white border border-slate-200 text-xs font-medium text-slate-800 focus:outline-none focus:border-[#6D28D9]"
           />
         </div>
-        <div className="flex flex-wrap gap-1.5">
+        <div className="flex items-center flex-nowrap gap-1.5 overflow-x-auto pb-0.5">
           {(
             [
               { id: 'all', label: `All (${disputes.length})` },
@@ -454,7 +449,7 @@ export function DisputesDeskSection({
               key={tab.id}
               type="button"
               onClick={() => setFilter(tab.id)}
-              className={`h-11 px-3 rounded-xl text-xs font-bold transition-colors cursor-pointer ${
+              className={`h-11 px-3 rounded-xl text-xs font-bold whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
                 filter === tab.id
                   ? 'bg-[#6D28D9] text-white shadow-2xs'
                   : 'bg-white border border-slate-200 text-slate-600 hover:bg-slate-50'

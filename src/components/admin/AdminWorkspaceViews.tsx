@@ -68,7 +68,7 @@ import {
 } from './adminTypes';
 
 export interface AdminWorkspaceViewsProps {
-  activeSection: Exclude<AdminSection, 'dashboard'>;
+  activeSection: Exclude<AdminSection, 'dashboard' | 'profit'>;
   isOwner: boolean;
   isLoading: boolean;
   currentAdminUid: string;
@@ -219,6 +219,10 @@ export interface AdminWorkspaceViewsProps {
   isLoadingStaffActivity: boolean;
   onRefreshStaffActivity: () => Promise<void>;
 
+  // Staff verification state for Action Log
+  verifiedStaffUids: string[];
+  onOpenStaffVerifyModal: () => void;
+
   // Common helpers
   onBackToDashboard: () => void;
   onCopyText: (text: string, label: string) => void;
@@ -243,7 +247,7 @@ function SectionTopBar({
   rightSlot,
 }: {
   title: string;
-  subtitle: string;
+  subtitle?: string;
   onBack: () => void;
   rightSlot?: React.ReactNode;
 }) {
@@ -262,7 +266,9 @@ function SectionTopBar({
           <h2 className="text-xl sm:text-2xl font-extrabold text-[#1E1B4B] tracking-tight truncate">
             {title}
           </h2>
-          <p className="text-xs text-slate-500 font-medium truncate">{subtitle}</p>
+          {subtitle && (
+            <p className="text-xs text-slate-500 font-medium truncate">{subtitle}</p>
+          )}
         </div>
       </div>
       {rightSlot}
@@ -376,6 +382,8 @@ export function AdminWorkspaceViews(props: AdminWorkspaceViewsProps) {
     onBackToDashboard,
     onCopyText,
     onToast,
+    verifiedStaffUids,
+    onOpenStaffVerifyModal,
   } = props;
 
   // Inline strict refund panel state for SMS Orders
@@ -566,7 +574,6 @@ export function AdminWorkspaceViews(props: AdminWorkspaceViewsProps) {
       <section className="space-y-4">
         <SectionTopBar
           title="SMS Orders"
-          subtitle="Monitor virtual number purchases, active sessions, and resolutions"
           onBack={onBackToDashboard}
           rightSlot={
             <span className="px-3 py-1.5 rounded-xl bg-sky-50 border border-sky-200/80 text-xs font-bold text-sky-700 tabular-nums">
@@ -602,7 +609,7 @@ export function AdminWorkspaceViews(props: AdminWorkspaceViewsProps) {
               className="w-full h-11 pl-10 pr-3.5 rounded-xl bg-white border border-slate-200 text-xs font-medium text-slate-800 focus:outline-none focus:border-[#6D28D9]"
             />
           </div>
-          <div className="flex flex-wrap gap-1.5">
+          <div className="flex items-center flex-nowrap gap-1.5 overflow-x-auto pb-0.5">
             {(
               [
                 { id: 'all', label: 'All' },
@@ -616,7 +623,7 @@ export function AdminWorkspaceViews(props: AdminWorkspaceViewsProps) {
                 key={f.id}
                 type="button"
                 onClick={() => setOrderFilter(f.id)}
-                className={`h-11 px-3.5 rounded-xl text-xs font-bold transition-colors cursor-pointer ${
+                className={`h-11 px-3.5 rounded-xl text-xs font-bold whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
                   orderFilter === f.id
                     ? 'bg-[#6D28D9] text-white shadow-2xs'
                     : 'bg-white border border-slate-200 text-slate-600 hover:bg-slate-50'
@@ -1789,7 +1796,6 @@ export function AdminWorkspaceViews(props: AdminWorkspaceViewsProps) {
     <section className="space-y-4">
       <SectionTopBar
         title="My Action Log"
-        subtitle="Audit trail of ticket replies, order resolutions, pricing changes, and staff actions"
         onBack={onBackToDashboard}
         rightSlot={
           <span className="px-3 py-1.5 rounded-xl bg-slate-100 border border-slate-200 text-xs font-bold text-slate-700 tabular-nums">
@@ -1808,45 +1814,83 @@ export function AdminWorkspaceViews(props: AdminWorkspaceViewsProps) {
         </div>
       ) : (
         <div className="space-y-2.5">
-          {actionLogs.map((entry) => (
-            <article
-              key={entry.id}
-              className="bg-white border border-slate-200/80 rounded-2xl p-4 shadow-2xs flex items-start gap-3"
-            >
-              <span className="w-9 h-9 rounded-xl bg-slate-100 text-slate-600 flex items-center justify-center shrink-0 mt-0.5">
-                <Clock className="w-4 h-4" />
-              </span>
-              <div className="min-w-0 flex-1 space-y-1">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div className="flex flex-wrap items-center gap-2">
-                    <span className="text-xs font-extrabold text-slate-900">{entry.action}</span>
-                    <span
-                      className={`px-2 py-0.5 rounded-md text-[10px] font-bold uppercase ${
-                        entry.actorRole === 'owner'
-                          ? 'bg-purple-50 text-[#6D28D9]'
-                          : 'bg-amber-50 text-amber-700'
-                      }`}
-                    >
-                      {entry.actorRole}
+          {actionLogs.map((entry) => {
+            const cleanDetails = (entry.details || '')
+              .replace(/\s+and sent official Welcome Email\.?$/i, '')
+              .trim();
+            const isStaffSetupEntry =
+              entry.action === 'Activated Staff Support Account' ||
+              /completed one-time password setup/i.test(cleanDetails);
+            const isStaffVerified = verifiedStaffUids.includes(entry.actorUid);
+            const isCurrentStaffEntry = !isOwner && entry.actorUid === currentAdminUid;
+            const showTarget =
+              Boolean(entry.target?.trim()) &&
+              entry.target.trim().toLowerCase() !== entry.actorEmail.trim().toLowerCase();
+
+            return (
+              <article
+                key={entry.id}
+                className="bg-white border border-slate-200/80 rounded-2xl p-4 shadow-2xs flex items-start gap-3"
+              >
+                <span className="w-9 h-9 rounded-xl bg-slate-100 text-slate-600 flex items-center justify-center shrink-0 mt-0.5">
+                  <Clock className="w-4 h-4" />
+                </span>
+                <div className="min-w-0 flex-1 space-y-1.5">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="text-xs font-extrabold text-slate-900">{entry.action}</span>
+                      <span
+                        className={`px-2 py-0.5 rounded-md text-[10px] font-bold uppercase ${
+                          entry.actorRole === 'owner'
+                            ? 'bg-purple-50 text-[#6D28D9]'
+                            : 'bg-amber-50 text-amber-700'
+                        }`}
+                      >
+                        {entry.actorRole}
+                      </span>
+                    </div>
+                    <span className="text-[11px] text-slate-400">
+                      {formatDateTime(entry.createdAt)}
                     </span>
                   </div>
-                  <span className="text-[11px] text-slate-400">
-                    {formatDateTime(entry.createdAt)}
-                  </span>
+
+                  <div className="flex flex-wrap items-center gap-2">
+                    <p className="text-xs text-slate-600 break-words">{cleanDetails}</p>
+                    {isStaffSetupEntry &&
+                      (isStaffVerified ? (
+                        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-emerald-50 border border-emerald-200 text-emerald-700 text-[11px] font-bold shrink-0">
+                          <CheckCircle2 className="w-3.5 h-3.5" />
+                          <span>Verified</span>
+                        </span>
+                      ) : isCurrentStaffEntry ? (
+                        <button
+                          type="button"
+                          onClick={onOpenStaffVerifyModal}
+                          className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-amber-50 hover:bg-amber-100 border border-amber-300 text-amber-800 text-[11px] font-bold shrink-0 cursor-pointer transition-colors"
+                        >
+                          <ShieldCheck className="w-3.5 h-3.5" />
+                          <span>Tap to Verify</span>
+                        </button>
+                      ) : (
+                        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-amber-50 border border-amber-200 text-amber-800 text-[11px] font-bold shrink-0">
+                          <span>Pending Verification</span>
+                        </span>
+                      ))}
+                  </div>
+
+                  <div className="text-[11px] text-slate-400 flex flex-wrap items-center gap-2">
+                    <span className="truncate">{entry.actorEmail}</span>
+                    {showTarget && (
+                      <>
+                        <span>·</span>
+                        <span className="font-mono text-slate-500">{entry.target}</span>
+                      </>
+                    )}
+                  </div>
                 </div>
-                <p className="text-xs text-slate-600 break-words">{entry.details}</p>
-                <div className="text-[11px] text-slate-400 flex flex-wrap items-center gap-2">
-                  <span>{entry.actorEmail}</span>
-                  {entry.target && (
-                    <>
-                      <span>·</span>
-                      <span className="font-mono text-slate-500">{entry.target}</span>
-                    </>
-                  )}
-                </div>
-              </div>
-            </article>
-          ))}
+              </article>
+            );
+          })}
         </div>
       )}
     </section>

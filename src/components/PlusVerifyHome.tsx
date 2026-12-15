@@ -66,8 +66,25 @@ export function PlusVerifyHome({
     };
   }, []);
 
+  useEffect(() => {
+    const snapTop = () => {
+      window.scrollTo(0, 0);
+      document.documentElement.scrollTop = 0;
+      document.body.scrollTop = 0;
+    };
+    snapTop();
+    const rafId = window.requestAnimationFrame(snapTop);
+    const t1 = window.setTimeout(snapTop, 180);
+    const t2 = window.setTimeout(snapTop, 380);
+    return () => {
+      window.cancelAnimationFrame(rafId);
+      window.clearTimeout(t1);
+      window.clearTimeout(t2);
+    };
+  }, []);
+
   return (
-    <div className="max-w-xl mx-auto px-4 py-4 space-y-6 pb-24">
+    <div className="max-w-xl mx-auto px-4 pt-5 pb-24 space-y-6">
       {/* Purple Gradient Wallet Balance Card */}
       <section className="relative overflow-hidden rounded-3xl bg-gradient-to-br from-[#7C3AED] via-[#6D28D9] to-[#4C1D95] p-5 text-white shadow-xl shadow-purple-700/20">
         <img

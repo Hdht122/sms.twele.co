@@ -1,4 +1,5 @@
 import crypto from 'node:crypto';
+import { buildTweleEmailBrandHeader } from './threeTierAuth.ts';
 
 export interface EmailOtpConfigStatus {
   configured: boolean;
@@ -120,9 +121,7 @@ function buildVerificationEmailContent(code: string, recipientName: string): {
   const html = `
     <div style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; max-width: 520px; margin: 0 auto; padding: 24px; background: #f5f3ff; border-radius: 18px;">
       <div style="background: #ffffff; border: 1px solid #e9d5ff; border-radius: 16px; padding: 28px; color: #1e293b;">
-        <div style="font-size: 22px; font-weight: 800; color: #0f172a; margin-bottom: 18px; text-align: center;">
-          Twele<span style="color: #7C3AED;">SMS</span>
-        </div>
+        ${buildTweleEmailBrandHeader(18)}
         <p style="font-size: 14px; line-height: 1.6; margin: 0 0 12px;">Dear ${safeName},</p>
         <p style="font-size: 14px; line-height: 1.6; margin: 0 0 12px; font-weight: 600;">Welcome to TweleSMS!</p>
         <p style="font-size: 14px; line-height: 1.6; margin: 0 0 12px;">Thank you for creating an account with us.</p>

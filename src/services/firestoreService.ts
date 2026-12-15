@@ -20,6 +20,7 @@ import {
 } from 'firebase/firestore';
 import type { User } from 'firebase/auth';
 import { OperationType, db, handleFirestoreError } from '../firebase';
+import { authedFetchJson } from '../lib/authedFetch';
 import { generateCountryNumber, normalizeAddress } from '../lib/catalog';
 import {
   USERNAME_REGEX,
@@ -120,9 +121,73 @@ async function getDocWithRetry(ref: ReturnType<typeof doc>, retries = 2) {
   throw lastError;
 }
 
+export interface ServerWorkspaceSnapshot {
+  profile: UserProfile | null;
+  channels: Channel[];
+  messages: VerificationMessage[];
+  orders: OrderRecord[];
+  tickets: SupportTicket[];
+  platformSettings: PlatformSettings;
+}
+
+export async function fetchUserWorkspaceFromServer(): Promise<ServerWorkspaceSnapshot | null> {
+  try {
+    const { res, data } = await authedFetchJson<
+      Partial<ServerWorkspaceSnapshot> & { ok?: boolean }
+    >('/api/user/workspace');
+    if (res.ok && data.ok && data.platformSettings) {
+      return {
+        profile: data.profile || null,
+        channels: Array.isArray(data.channels) ? data.channels : [],
+        messages: Array.isArray(data.messages) ? data.messages : [],
+        orders: Array.isArray(data.orders) ? data.orders : [],
+        tickets: Array.isArray(data.tickets) ? data.tickets : [],
+        platformSettings: data.platformSettings,
+      };
+    }
+  } catch {
+    // Non-fatal fallback to client Firestore listeners
+  }
+  return null;
+}
+
 export async function ensureUserProfile(user: User): Promise<UserProfile> {
   const userRef = doc(db, 'users', user.uid);
   const pendingUsername = consumePendingSignupUsername();
+
+  // Prefer server-backed profile hydration so server-set fields never trigger client rule mismatches
+  try {
+    const { res, data } = await authedFetchJson<{ ok?: boolean; profile?: UserProfile }>(
+      '/api/user/profile/ensure',
+      {
+        method: 'POST',
+        body: JSON.stringify({
+          displayName: user.displayName || undefined,
+          preferredUsername: pendingUsername || undefined,
+          photoURL: user.photoURL || undefined,
+        }),
+      }
+    );
+    if (res.ok && data.ok && data.profile) {
+      return data.profile;
+    }
+    if (!(res.status === 503 && data.code === 'ADMIN_SDK_NOT_CONFIGURED')) {
+      // Fall through to client Firestore only if server Admin SDK isn't configured or unreachable
+      if (res.status >= 400 && res.status < 500 && res.status !== 401) {
+        throw new Error(data.error || 'Unable to load your profile.');
+      }
+    }
+  } catch (serverErr) {
+    if (
+      serverErr instanceof Error &&
+      !serverErr.message.toLowerCase().includes('failed to fetch') &&
+      !serverErr.message.toLowerCase().includes('load failed') &&
+      !serverErr.message.toLowerCase().includes('please sign in')
+    ) {
+      // Continue to client Firestore fallback so preview/offline resilience stays intact
+    }
+  }
+
   try {
     const snap = await getDocWithRetry(userRef);
     if (snap.exists()) {
@@ -222,6 +287,8 @@ export async function provisionVirtualChannel(
     platformName: string;
     rentalMode: RentalMode;
     costCents: number;
+    markupKobo?: number;
+    wholesaleKobo?: number;
     label?: string;
     customAlias?: string;
     rentalTier?: RentalTier;
@@ -269,6 +336,45 @@ export async function provisionVirtualChannel(
         ? Date.now() + thirtyDaysMs
         : null;
 
+  try {
+    const { res, data } = await authedFetchJson<{
+      ok?: boolean;
+      channelId?: string;
+      address?: string;
+    }>('/api/user/channels/provision', {
+      method: 'POST',
+      body: JSON.stringify({
+        type: input.type,
+        address: address.slice(0, 160),
+        normalizedAddress: normalizeAddress(address).slice(0, 160),
+        label,
+        region: input.region.slice(0, 32),
+        platformName: input.platformName.slice(0, 64),
+        rentalMode: input.rentalMode,
+        costCents: input.costCents,
+        markupKobo: input.markupKobo,
+        wholesaleKobo: input.wholesaleKobo,
+        rentalTier: input.rentalTier,
+        serviceScope: input.serviceScope,
+        voiceRouting: input.voiceRouting,
+        forwardingNumber: input.forwardingNumber,
+        expiresAtMs,
+        provider: input.provider,
+        providerOrderId: input.providerOrderId,
+      }),
+    });
+    if (res.ok && data.ok && data.channelId) {
+      return { channelId: data.channelId, address: data.address || address };
+    }
+    if (!(res.status === 503 && data.code === 'ADMIN_SDK_NOT_CONFIGURED')) {
+      throw new Error(data.error || 'Unable to provision number right now.');
+    }
+  } catch (err) {
+    if (!(err instanceof TypeError)) {
+      throw err;
+    }
+  }
+
   const batch = writeBatch(db);
   const channelRef = doc(db, 'users', userId, 'channels', channelId);
   const orderRef = doc(db, 'users', userId, 'orders', orderId);
@@ -311,7 +417,7 @@ export async function provisionVirtualChannel(
 
   batch.set(channelRef, channelDoc);
 
-  batch.set(orderRef, {
+  const orderDoc: Record<string, unknown> = {
     ownerId: userId,
     channelId,
     platformName: input.platformName.slice(0, 64),
@@ -321,7 +427,19 @@ export async function provisionVirtualChannel(
     costCents: input.costCents,
     status: 'active',
     createdAt: serverTimestamp(),
-  });
+  };
+  if (typeof input.markupKobo === 'number' && Number.isFinite(input.markupKobo) && input.markupKobo >= 0) {
+    orderDoc.markupKobo = Math.min(10000000, Math.round(input.markupKobo));
+  }
+  if (
+    typeof input.wholesaleKobo === 'number' &&
+    Number.isFinite(input.wholesaleKobo) &&
+    input.wholesaleKobo >= 0
+  ) {
+    orderDoc.wholesaleKobo = Math.min(10000000, Math.round(input.wholesaleKobo));
+  }
+
+  batch.set(orderRef, orderDoc);
 
   if (input.costCents > 0) {
     batch.update(userRef, {
@@ -342,7 +460,8 @@ export async function renewRentedChannel(
   userId: string,
   channel: Channel,
   currentBalanceCents: number,
-  renewCostCents: number
+  renewCostCents: number,
+  profitSnapshot?: { markupKobo?: number; wholesaleKobo?: number }
 ): Promise<number> {
   const thirtyDaysMs = 30 * 24 * 60 * 60 * 1000;
   const baseExpiry =
@@ -352,6 +471,30 @@ export async function renewRentedChannel(
   const nextExpiresAtMs = baseExpiry + thirtyDaysMs;
   const nextBalance = Math.max(0, currentBalanceCents - renewCostCents);
 
+  try {
+    const { res, data } = await authedFetchJson<{
+      ok?: boolean;
+      nextExpiresAtMs?: number;
+    }>(`/api/user/channels/${encodeURIComponent(channel.id)}/renew`, {
+      method: 'POST',
+      body: JSON.stringify({
+        renewCostCents,
+        markupKobo: profitSnapshot?.markupKobo,
+        wholesaleKobo: profitSnapshot?.wholesaleKobo,
+      }),
+    });
+    if (res.ok && data.ok && typeof data.nextExpiresAtMs === 'number') {
+      return data.nextExpiresAtMs;
+    }
+    if (!(res.status === 503 && data.code === 'ADMIN_SDK_NOT_CONFIGURED')) {
+      throw new Error(data.error || 'Unable to renew this number right now.');
+    }
+  } catch (err) {
+    if (!(err instanceof TypeError)) {
+      throw err;
+    }
+  }
+
   const channelRef = doc(db, 'users', userId, 'channels', channel.id);
   const orderRef = doc(db, 'users', userId, 'orders', makeId('ord'));
   const userRef = doc(db, 'users', userId);
@@ -360,7 +503,7 @@ export async function renewRentedChannel(
   batch.update(channelRef, {
     expiresAtMs: nextExpiresAtMs,
   });
-  batch.set(orderRef, {
+  const renewOrderDoc: Record<string, unknown> = {
     ownerId: userId,
     channelId: channel.id,
     platformName: `${channel.platformName} (30d Renewal)`.slice(0, 64),
@@ -370,7 +513,22 @@ export async function renewRentedChannel(
     costCents: renewCostCents,
     status: 'active',
     createdAt: serverTimestamp(),
-  });
+  };
+  if (
+    typeof profitSnapshot?.markupKobo === 'number' &&
+    Number.isFinite(profitSnapshot.markupKobo) &&
+    profitSnapshot.markupKobo >= 0
+  ) {
+    renewOrderDoc.markupKobo = Math.min(10000000, Math.round(profitSnapshot.markupKobo));
+  }
+  if (
+    typeof profitSnapshot?.wholesaleKobo === 'number' &&
+    Number.isFinite(profitSnapshot.wholesaleKobo) &&
+    profitSnapshot.wholesaleKobo >= 0
+  ) {
+    renewOrderDoc.wholesaleKobo = Math.min(10000000, Math.round(profitSnapshot.wholesaleKobo));
+  }
+  batch.set(orderRef, renewOrderDoc);
   if (renewCostCents > 0) {
     batch.update(userRef, {
       balanceCents: nextBalance,
@@ -392,6 +550,24 @@ export async function updateVoiceRouting(
   voiceRouting: VoiceRouting,
   forwardingNumber: string | null
 ): Promise<void> {
+  try {
+    const { res, data } = await authedFetchJson<{ ok?: boolean }>(
+      `/api/user/channels/${encodeURIComponent(channelId)}/voice-routing`,
+      {
+        method: 'PATCH',
+        body: JSON.stringify({ voiceRouting, forwardingNumber }),
+      }
+    );
+    if (res.ok && data.ok) return;
+    if (!(res.status === 503 && data.code === 'ADMIN_SDK_NOT_CONFIGURED')) {
+      throw new Error(data.error || 'Unable to update voice routing right now.');
+    }
+  } catch (err) {
+    if (!(err instanceof TypeError)) {
+      throw err;
+    }
+  }
+
   const channelRef = doc(db, 'users', userId, 'channels', channelId);
   try {
     await updateDoc(channelRef, {
@@ -413,6 +589,26 @@ export async function deductWalletBalance(
   if (costCents <= 0) {
     throw new Error('Invalid purchase amount.');
   }
+  try {
+    const { res, data } = await authedFetchJson<{
+      ok?: boolean;
+      newBalanceCents?: number;
+    }>('/api/user/wallet/deduct', {
+      method: 'POST',
+      body: JSON.stringify({ costCents }),
+    });
+    if (res.ok && data.ok && typeof data.newBalanceCents === 'number') {
+      return data.newBalanceCents;
+    }
+    if (!(res.status === 503 && data.code === 'ADMIN_SDK_NOT_CONFIGURED')) {
+      throw new Error(data.error || 'Unable to deduct wallet balance.');
+    }
+  } catch (err) {
+    if (!(err instanceof TypeError)) {
+      throw err;
+    }
+  }
+
   const userRef = doc(db, 'users', userId);
   try {
     const nextBalance = await runTransaction(db, async (tx) => {
@@ -455,6 +651,26 @@ export async function recordVerificationMessage(
     rawPayload: string;
   }
 ): Promise<string> {
+  try {
+    const { res, data } = await authedFetchJson<{ ok?: boolean; messageId?: string }>(
+      '/api/user/messages',
+      {
+        method: 'POST',
+        body: JSON.stringify(input),
+      }
+    );
+    if (res.ok && data.ok && data.messageId) {
+      return data.messageId;
+    }
+    if (!(res.status === 503 && data.code === 'ADMIN_SDK_NOT_CONFIGURED')) {
+      throw new Error(data.error || 'Unable to record verification message.');
+    }
+  } catch (err) {
+    if (!(err instanceof TypeError)) {
+      throw err;
+    }
+  }
+
   const messageId = makeId('msg');
   const msgRef = doc(db, 'users', userId, 'messages', messageId);
   try {
@@ -485,6 +701,21 @@ export async function deleteVerificationMessage(
   userId: string,
   messageId: string
 ): Promise<void> {
+  try {
+    const { res, data } = await authedFetchJson<{ ok?: boolean }>(
+      `/api/user/messages/${encodeURIComponent(messageId)}`,
+      { method: 'DELETE' }
+    );
+    if (res.ok && data.ok) return;
+    if (!(res.status === 503 && data.code === 'ADMIN_SDK_NOT_CONFIGURED')) {
+      throw new Error(data.error || 'Unable to delete message.');
+    }
+  } catch (err) {
+    if (!(err instanceof TypeError)) {
+      throw err;
+    }
+  }
+
   const msgRef = doc(db, 'users', userId, 'messages', messageId);
   try {
     await deleteDoc(msgRef);
@@ -497,6 +728,21 @@ export async function clearChannelMessages(
   userId: string,
   channelId: string
 ): Promise<void> {
+  try {
+    const { res, data } = await authedFetchJson<{ ok?: boolean }>(
+      `/api/user/channels/${encodeURIComponent(channelId)}/messages`,
+      { method: 'DELETE' }
+    );
+    if (res.ok && data.ok) return;
+    if (!(res.status === 503 && data.code === 'ADMIN_SDK_NOT_CONFIGURED')) {
+      throw new Error(data.error || 'Unable to clear messages.');
+    }
+  } catch (err) {
+    if (!(err instanceof TypeError)) {
+      throw err;
+    }
+  }
+
   const path = `users/${userId}/messages`;
   try {
     const q = query(
@@ -519,6 +765,21 @@ export async function deleteChannelAndMessages(
   userId: string,
   channelId: string
 ): Promise<void> {
+  try {
+    const { res, data } = await authedFetchJson<{ ok?: boolean }>(
+      `/api/user/channels/${encodeURIComponent(channelId)}`,
+      { method: 'DELETE' }
+    );
+    if (res.ok && data.ok) return;
+    if (!(res.status === 503 && data.code === 'ADMIN_SDK_NOT_CONFIGURED')) {
+      throw new Error(data.error || 'Unable to remove number.');
+    }
+  } catch (err) {
+    if (!(err instanceof TypeError)) {
+      throw err;
+    }
+  }
+
   await clearChannelMessages(userId, channelId);
   const channelRef = doc(db, 'users', userId, 'channels', channelId);
   try {
@@ -533,6 +794,24 @@ export async function completeOrder(
   orderId: string,
   channelId?: string
 ): Promise<void> {
+  try {
+    const { res, data } = await authedFetchJson<{ ok?: boolean }>(
+      `/api/user/orders/${encodeURIComponent(orderId)}/complete`,
+      {
+        method: 'POST',
+        body: JSON.stringify({ channelId }),
+      }
+    );
+    if (res.ok && data.ok) return;
+    if (!(res.status === 503 && data.code === 'ADMIN_SDK_NOT_CONFIGURED')) {
+      throw new Error(data.error || 'Unable to complete order.');
+    }
+  } catch (err) {
+    if (!(err instanceof TypeError)) {
+      throw err;
+    }
+  }
+
   const orderRef = doc(db, 'users', userId, 'orders', orderId);
   const batch = writeBatch(db);
   batch.update(orderRef, { status: 'completed' });
@@ -554,6 +833,24 @@ export async function refundOrderAndChannel(
   currentBalanceCents: number,
   refundCents: number
 ): Promise<void> {
+  try {
+    const { res, data } = await authedFetchJson<{ ok?: boolean }>(
+      `/api/user/orders/${encodeURIComponent(orderId)}/refund`,
+      {
+        method: 'POST',
+        body: JSON.stringify({ channelId }),
+      }
+    );
+    if (res.ok && data.ok) return;
+    if (!(res.status === 503 && data.code === 'ADMIN_SDK_NOT_CONFIGURED')) {
+      throw new Error(data.error || 'Unable to cancel and refund this order.');
+    }
+  } catch (err) {
+    if (!(err instanceof TypeError)) {
+      throw err;
+    }
+  }
+
   const orderRef = doc(db, 'users', userId, 'orders', orderId);
   const channelRef = doc(db, 'users', userId, 'channels', channelId);
   const userRef = doc(db, 'users', userId);
@@ -637,6 +934,21 @@ export async function updateUserDisplayName(uid: string, displayName: string): P
   const cleanName = displayName.trim().slice(0, 100);
   if (!cleanName) return;
   try {
+    const { res, data } = await authedFetchJson<{ ok?: boolean }>('/api/user/profile', {
+      method: 'PUT',
+      body: JSON.stringify({ displayName: cleanName }),
+    });
+    if (res.ok && data.ok) return;
+    if (!(res.status === 503 && data.code === 'ADMIN_SDK_NOT_CONFIGURED')) {
+      throw new Error(data.error || 'Unable to update profile name right now.');
+    }
+  } catch (err) {
+    if (!(err instanceof TypeError)) {
+      throw err;
+    }
+  }
+
+  try {
     await updateDoc(doc(db, 'users', uid), {
       displayName: cleanName,
       updatedAt: serverTimestamp(),
@@ -657,6 +969,27 @@ export async function updateUserUsername(
       'Username must be 3–30 characters using lowercase letters, numbers, dots, underscores, or hyphens.'
     );
   }
+
+  try {
+    const { res, data } = await authedFetchJson<{
+      ok?: boolean;
+      profile?: { username?: string };
+    }>('/api/user/profile', {
+      method: 'PUT',
+      body: JSON.stringify({ username: normalized }),
+    });
+    if (res.ok && data.ok) {
+      return data.profile?.username || normalized;
+    }
+    if (!(res.status === 503 && data.code === 'ADMIN_SDK_NOT_CONFIGURED')) {
+      throw new Error(data.error || 'Unable to update username right now.');
+    }
+  } catch (err) {
+    if (!(err instanceof TypeError)) {
+      throw err;
+    }
+  }
+
   const registered = await registerUsernameDirectory(normalized, email, uid);
   if (!registered.ok) {
     throw new Error(registered.error || 'That username is already taken.');
@@ -680,6 +1013,22 @@ export async function updateUserPhotoURL(
   if (photoURL !== null && !cleanUrl) {
     throw new Error('Invalid profile picture URL.');
   }
+
+  try {
+    const { res, data } = await authedFetchJson<{ ok?: boolean }>('/api/user/profile', {
+      method: 'PUT',
+      body: JSON.stringify({ photoURL: cleanUrl }),
+    });
+    if (res.ok && data.ok) return;
+    if (!(res.status === 503 && data.code === 'ADMIN_SDK_NOT_CONFIGURED')) {
+      throw new Error(data.error || 'Unable to update profile picture right now.');
+    }
+  } catch (err) {
+    if (!(err instanceof TypeError)) {
+      throw err;
+    }
+  }
+
   try {
     await updateDoc(doc(db, 'users', uid), {
       photoURL: cleanUrl,
@@ -740,6 +1089,21 @@ export async function createSupportTicket(
 }
 
 export async function deleteSupportTicket(userId: string, ticketId: string): Promise<void> {
+  try {
+    const { res, data } = await authedFetchJson<{ ok?: boolean }>(
+      `/api/support/tickets/${encodeURIComponent(ticketId)}`,
+      { method: 'DELETE' }
+    );
+    if (res.ok && data.ok) return;
+    if (!(res.status === 503 && data.code === 'ADMIN_SDK_NOT_CONFIGURED')) {
+      throw new Error(data.error || 'Unable to remove ticket right now.');
+    }
+  } catch (err) {
+    if (!(err instanceof TypeError)) {
+      throw err;
+    }
+  }
+
   const ticketRef = doc(db, 'users', userId, 'tickets', ticketId);
   try {
     await deleteDoc(ticketRef);

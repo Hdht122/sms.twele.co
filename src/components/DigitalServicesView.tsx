@@ -25,6 +25,7 @@ import {
 } from 'lucide-react';
 import { auth } from '../firebase';
 import { formatNaira } from '../lib/catalog';
+import { authedFetchJson } from '../lib/authedFetch';
 import { toUserFriendlyError } from '../lib/errorFormat';
 import {
   BETTING_AMOUNT_PRESETS,
@@ -547,7 +548,6 @@ export function DigitalServicesView({
 
     setIsSubmitting(true);
     try {
-      const idToken = await currentUser.getIdToken();
       let endpoint = '';
       let payload: Record<string, unknown> = {};
 
@@ -591,16 +591,7 @@ export function DigitalServicesView({
         };
       }
 
-      const res = await fetch(endpoint, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${idToken}`,
-        },
-        body: JSON.stringify(payload),
-      });
-
-      const data = (await res.json().catch(() => ({}))) as {
+      const { res, data } = await authedFetchJson<{
         error?: string;
         orderId?: string;
         providerRef?: string;
@@ -617,7 +608,10 @@ export function DigitalServicesView({
         meterNo?: string | null;
         meterType?: string | null;
         discoName?: string | null;
-      };
+      }>(endpoint, {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      });
 
       if (!res.ok) {
         throw new Error(data.error || 'Unable to complete purchase right now.');

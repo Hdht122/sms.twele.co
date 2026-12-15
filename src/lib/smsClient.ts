@@ -1,4 +1,4 @@
-import { auth } from '../firebase';
+import { authedFetchJson } from './authedFetch';
 import type { RentalMode, SmsProviderId } from '../types';
 
 export interface LiveProviderOrderResponse {
@@ -25,18 +25,6 @@ export interface LiveOrderPollResponse {
   messages: LiveProviderMessage[];
 }
 
-async function getAuthHeaders(): Promise<Record<string, string>> {
-  const user = auth.currentUser;
-  if (!user) {
-    throw new Error('You must be signed in.');
-  }
-  const token = await user.getIdToken();
-  return {
-    'Content-Type': 'application/json',
-    Authorization: `Bearer ${token}`,
-  };
-}
-
 export function isLiveSmsProvider(
   provider?: SmsProviderId | null
 ): provider is '5sim' | 'sms-activate' | 'daisysms' | 'smspool' {
@@ -53,15 +41,13 @@ export async function requestNumberFromBackend(input: {
   platformName: string;
   rentalMode: RentalMode;
 }): Promise<LiveProviderOrderResponse> {
-  const headers = await getAuthHeaders();
-  const res = await fetch('/api/sms/order', {
-    method: 'POST',
-    headers,
-    body: JSON.stringify(input),
-  });
-  const data = (await res.json().catch(() => ({}))) as Partial<LiveProviderOrderResponse> & {
-    error?: string;
-  };
+  const { res, data } = await authedFetchJson<Partial<LiveProviderOrderResponse>>(
+    '/api/sms/order',
+    {
+      method: 'POST',
+      body: JSON.stringify(input),
+    }
+  );
   if (!res.ok) {
     throw new Error(data.error || 'Unable to reserve a number from the SMS provider.');
   }
@@ -78,14 +64,9 @@ export async function pollLiveOrderMessages(
   provider: '5sim' | 'sms-activate' | 'daisysms' | 'smspool',
   providerOrderId: string
 ): Promise<LiveOrderPollResponse> {
-  const headers = await getAuthHeaders();
-  const res = await fetch(
-    `/api/sms/order/${encodeURIComponent(provider)}/${encodeURIComponent(providerOrderId)}`,
-    { headers }
+  const { res, data } = await authedFetchJson<Partial<LiveOrderPollResponse>>(
+    `/api/sms/order/${encodeURIComponent(provider)}/${encodeURIComponent(providerOrderId)}`
   );
-  const data = (await res.json().catch(() => ({}))) as Partial<LiveOrderPollResponse> & {
-    error?: string;
-  };
   if (!res.ok) {
     throw new Error(data.error || 'Unable to check incoming SMS right now.');
   }
@@ -101,12 +82,10 @@ export async function cancelLiveProviderOrder(
   provider: '5sim' | 'sms-activate' | 'daisysms' | 'smspool',
   providerOrderId: string
 ): Promise<{ ok: boolean; status: string }> {
-  const headers = await getAuthHeaders();
-  const res = await fetch(
+  const { data } = await authedFetchJson<{ ok?: boolean; status?: string }>(
     `/api/sms/order/${encodeURIComponent(provider)}/${encodeURIComponent(providerOrderId)}/cancel`,
-    { method: 'POST', headers }
+    { method: 'POST' }
   );
-  const data = (await res.json().catch(() => ({}))) as { ok?: boolean; status?: string };
   return { ok: Boolean(data.ok), status: data.status || 'unknown' };
 }
 
@@ -115,10 +94,9 @@ export async function finishLiveProviderOrder(
   providerOrderId: string
 ): Promise<void> {
   try {
-    const headers = await getAuthHeaders();
-    await fetch(
+    await authedFetchJson(
       `/api/sms/order/${encodeURIComponent(provider)}/${encodeURIComponent(providerOrderId)}/finish`,
-      { method: 'POST', headers }
+      { method: 'POST' }
     );
   } catch {
     // Non-fatal cleanup call

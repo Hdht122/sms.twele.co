@@ -44,6 +44,7 @@ import { SupportView } from './components/SupportView';
 import { TutorialView } from './components/TutorialView';
 import { usePWAInstall } from './hooks/usePWAInstall';
 import { auth, db } from './firebase';
+import { authedFetchJson } from './lib/authedFetch';
 import { SERVICE_OPTIONS, formatNaira, normalizeAddress } from './lib/catalog';
 import {
   cancelLiveProviderOrder,
@@ -60,6 +61,7 @@ import {
   deductWalletBalance,
   deleteSupportTicket,
   ensureUserProfile,
+  fetchUserWorkspaceFromServer,
   getUserAdminRole,
   mapChannelDoc,
   mapMessageDoc,
@@ -499,20 +501,68 @@ export default function App() {
     }
   }, [adminRole, wantsAdminRoute]);
 
+  const isOwnerEmailMatch =
+    (user?.email || '').trim().toLowerCase() === BOOTSTRAP_ADMIN_EMAIL.toLowerCase();
+  const isAdminShellVisible = Boolean(
+    isProfileReady &&
+      (isOwnerEmailMatch
+        ? isOwnerTotpVerified
+        : adminRole === 'staff'
+          ? isStaffOtpVerified
+          : false)
+  );
+  const isCustomerShellVisible = Boolean(
+    isProfileReady &&
+      !isOwnerEmailMatch &&
+      adminRole !== 'staff' &&
+      isUserOtpVerified &&
+      isEmailVerified
+  );
+
   useEffect(() => {
     const resetViewportTop = () => {
+      try {
+        const activeEl = document.activeElement as HTMLElement | null;
+        if (activeEl && (activeEl.tagName === 'INPUT' || activeEl.tagName === 'TEXTAREA')) {
+          activeEl.blur();
+        }
+      } catch {
+        // Ignore focus errors
+      }
       window.scrollTo(0, 0);
       document.documentElement.scrollTop = 0;
       document.body.scrollTop = 0;
     };
     resetViewportTop();
     const rafId = window.requestAnimationFrame(resetViewportTop);
-    const timerId = window.setTimeout(resetViewportTop, 140);
+    const timer1 = window.setTimeout(resetViewportTop, 160);
+    const timer2 = window.setTimeout(resetViewportTop, 380);
     return () => {
       window.cancelAnimationFrame(rafId);
-      window.clearTimeout(timerId);
+      window.clearTimeout(timer1);
+      window.clearTimeout(timer2);
     };
-  }, [isProfileReady, activeTab, homeSection]);
+  }, [isProfileReady, isCustomerShellVisible, isAdminShellVisible, activeTab, homeSection]);
+
+  const refreshCustomerWorkspace = useCallback(async () => {
+    const snap = await fetchUserWorkspaceFromServer();
+    if (!snap) return;
+    if (snap.profile) {
+      setUserProfile(snap.profile);
+    }
+    setChannels(snap.channels);
+    const activeOnly = snap.channels.filter((c) => c.status === 'active');
+    setSelectedChannelId((prev) => {
+      if (prev !== 'all' && activeOnly.some((c) => c.id === prev)) {
+        return prev;
+      }
+      return activeOnly[0]?.id || 'all';
+    });
+    setMessages(snap.messages);
+    setOrders(snap.orders);
+    setTickets(snap.tickets);
+    setPlatformSettings(snap.platformSettings);
+  }, []);
 
   useEffect(() => {
     if (!isProfileReady || !user) return;
@@ -531,6 +581,7 @@ export default function App() {
         // Ignore history API errors
       }
       showToast('Payment submitted! Your wallet updates automatically once confirmed.');
+      void refreshCustomerWorkspace();
       return;
     }
 
@@ -547,11 +598,14 @@ export default function App() {
           ? 'Crypto deposit was cancelled.'
           : 'Crypto transfer submitted! Your wallet updates automatically once confirmed.'
       );
+      void refreshCustomerWorkspace();
     }
-  }, [isProfileReady, user, showToast]);
+  }, [isProfileReady, user, showToast, refreshCustomerWorkspace]);
 
   useEffect(() => {
     if (!authReady || !uid || !isProfileReady || !isUserOtpVerified || adminRole) return;
+
+    void refreshCustomerWorkspace();
 
     const userUnsub = onSnapshot(
       doc(db, 'users', uid),
@@ -670,11 +724,19 @@ export default function App() {
       ticketsUnsub();
       settingsUnsub();
     };
-  }, [authReady, uid, isProfileReady, isEmailVerified, adminRole]);
+  }, [
+    authReady,
+    uid,
+    isProfileReady,
+    isUserOtpVerified,
+    isEmailVerified,
+    adminRole,
+    refreshCustomerWorkspace,
+  ]);
 
   // Listen for live external SMS/OTP deliveries via SSE (customer sessions only)
   useEffect(() => {
-    if (!user || !isEmailVerified || adminRole) return;
+    if (!user || !isUserOtpVerified || !isEmailVerified || adminRole) return;
     const eventSource = new EventSource('/api/stream');
 
     eventSource.addEventListener('message_received', async (evt) => {
@@ -702,6 +764,7 @@ export default function App() {
             codePattern: incoming.codePattern,
             rawPayload: incoming.rawPayload,
           });
+          void refreshCustomerWorkspace();
           showToast(`New OTP arrived for ${matchedChannel.platformName}`);
         }
       } catch {
@@ -712,7 +775,7 @@ export default function App() {
     return () => {
       eventSource.close();
     };
-  }, [user, isEmailVerified, adminRole, showToast]);
+  }, [user, isUserOtpVerified, isEmailVerified, adminRole, showToast, refreshCustomerWorkspace]);
 
   const handleGetNumber = async (input: {
     type: ChannelType;
@@ -746,8 +809,16 @@ export default function App() {
       }
     }
 
+    const markupKobo =
+      input.costCents > 0
+        ? Math.min(input.costCents, Math.max(0, Math.round((platformSettings.markupNgn || 0) * 100)))
+        : 0;
+    const wholesaleKobo = Math.max(0, input.costCents - markupKobo);
+
     const result = await provisionVirtualChannel(user.uid, userProfile.balanceCents, {
       ...input,
+      markupKobo,
+      wholesaleKobo,
       addressOverride,
       provider,
       providerOrderId,
@@ -758,6 +829,7 @@ export default function App() {
     setInboxInitialSubTab('active');
     setActiveTab('home');
     setHomeSection('inbox');
+    void refreshCustomerWorkspace();
     showToast(
       input.rentalMode === 'rental_30d'
         ? `Number rented: ${result.address}`
@@ -808,6 +880,7 @@ export default function App() {
             await completeOrder(user.uid, matchedOrder.id, channel.id);
             void finishLiveProviderOrder(channel.provider, channel.providerOrderId);
           }
+          void refreshCustomerWorkspace();
           showToast(firstCode ? `OTP ${firstCode} received!` : 'New SMS received!');
           return true;
         }
@@ -846,7 +919,16 @@ export default function App() {
 
   const handleRenewChannel = async (channel: Channel, renewCostCents: number) => {
     if (!user || !userProfile) return;
-    await renewRentedChannel(user.uid, channel, userProfile.balanceCents, renewCostCents);
+    const markupKobo =
+      renewCostCents > 0
+        ? Math.min(renewCostCents, Math.max(0, Math.round((platformSettings.markupNgn || 0) * 100)))
+        : 0;
+    const wholesaleKobo = Math.max(0, renewCostCents - markupKobo);
+    await renewRentedChannel(user.uid, channel, userProfile.balanceCents, renewCostCents, {
+      markupKobo,
+      wholesaleKobo,
+    });
+    void refreshCustomerWorkspace();
     showToast(`${channel.address} renewed for 30 days`);
   };
 
@@ -857,11 +939,13 @@ export default function App() {
   ) => {
     if (!user) return;
     await updateVoiceRouting(user.uid, channelId, voiceRouting, forwardingNumber);
+    void refreshCustomerWorkspace();
   };
 
   const handleDeductWallet = async (costKobo: number) => {
     if (!user) return;
     await deductWalletBalance(user.uid, costKobo);
+    void refreshCustomerWorkspace();
   };
 
   const handleSubmitSupportTicket = async (input: {
@@ -876,7 +960,49 @@ export default function App() {
     targetCountries?: string;
   }) => {
     if (!user) throw new Error('You must be signed in to submit a ticket.');
-    const ticketId = await createSupportTicket(user.uid, input);
+
+    let ticketId = '';
+    try {
+      const { res: response, data: payload } = await authedFetchJson<{
+        ticketId?: string;
+        error?: string;
+        code?: string;
+      }>('/api/support/tickets', {
+        method: 'POST',
+        body: JSON.stringify({
+          ticketType: input.ticketType,
+          category: input.category,
+          subject: input.subject,
+          message: input.message,
+          orderReference: input.orderReference,
+          businessName: input.businessName,
+          estimatedVolume: input.estimatedVolume,
+          targetCountries: input.targetCountries,
+        }),
+      });
+
+      if (response.ok && payload?.ticketId) {
+        ticketId = payload.ticketId;
+      } else if (response.status === 503 && payload?.code === 'ADMIN_SDK_NOT_CONFIGURED') {
+        ticketId = await createSupportTicket(user.uid, {
+          ...input,
+          contactInfo: userProfile?.email || user.email || input.contactInfo,
+        });
+      } else {
+        throw new Error(payload?.error || 'Unable to submit your support ticket right now.');
+      }
+    } catch (err) {
+      if (err instanceof TypeError) {
+        ticketId = await createSupportTicket(user.uid, {
+          ...input,
+          contactInfo: userProfile?.email || user.email || input.contactInfo,
+        });
+      } else {
+        throw err;
+      }
+    }
+
+    void refreshCustomerWorkspace();
     showToast(
       input.ticketType === 'wholesale'
         ? 'Wholesale request submitted'
@@ -888,6 +1014,8 @@ export default function App() {
   const handleDeleteSupportTicket = async (ticketId: string) => {
     if (!user) return;
     await deleteSupportTicket(user.uid, ticketId);
+    setTickets((prev) => prev.filter((t) => t.id !== ticketId));
+    void refreshCustomerWorkspace();
     showToast('Ticket removed');
   };
 
@@ -982,9 +1110,10 @@ export default function App() {
       if (order && order.status === 'active' && channel.rentalMode === 'one_time') {
         await completeOrder(user.uid, order.id, channel.id);
       }
+      void refreshCustomerWorkspace();
       showToast(`OTP ${otp} received!`);
     },
-    [user, showToast]
+    [user, showToast, refreshCustomerWorkspace]
   );
 
   const handleCancelAndRefund = useCallback(
@@ -1004,22 +1133,18 @@ export default function App() {
         userProfile.balanceCents,
         order.costCents
       );
+      void refreshCustomerWorkspace();
       showToast(`Refunded ${formatNaira(order.costCents)} to your wallet`);
     },
-    [user, userProfile, showToast, handleCheckLiveOtp]
+    [user, userProfile, showToast, handleCheckLiveOtp, refreshCustomerWorkspace]
   );
 
   const handleSavePlatformSettings = async (next: PlatformSettings) => {
     if (!user || adminRole !== 'owner') {
       throw new Error('Only the platform Owner can modify pricing and settings.');
     }
-    const token = await user.getIdToken();
-    const res = await fetch('/api/admin/pricing', {
+    const { res, data } = await authedFetchJson<{ error?: string }>('/api/admin/pricing', {
       method: 'PUT',
-      headers: {
-        Authorization: `Bearer ${token}`,
-        'Content-Type': 'application/json',
-      },
       body: JSON.stringify({
         exchangeRateNgn: next.exchangeRateNgn,
         markupNgn: next.markupNgn,
@@ -1027,7 +1152,6 @@ export default function App() {
         smsProvider: next.smsProvider,
       }),
     });
-    const data = (await res.json().catch(() => ({}))) as { error?: string };
     if (!res.ok) {
       throw new Error(data.error || 'Could not save pricing settings. Please retry.');
     }
@@ -1345,10 +1469,16 @@ export default function App() {
   const activeChannelsList = channels.filter((c) => c.status === 'active');
   const activeNumbersCount = activeChannelsList.length;
   const rawDisplayName = (userProfile.displayName || '').trim();
+  const emailLocalPart = (userProfile.email || '').split('@')[0]?.trim().toLowerCase() || '';
+  const cleanUsername = (userProfile.username || '').trim();
+  const isDisplayNameJustEmail =
+    !rawDisplayName ||
+    rawDisplayName.includes('@') ||
+    (emailLocalPart !== '' && rawDisplayName.toLowerCase() === emailLocalPart);
   const firstName =
-    rawDisplayName && !rawDisplayName.includes('@')
+    !isDisplayNameJustEmail
       ? rawDisplayName.split(/\s+/)[0]
-      : userProfile.username || rawDisplayName.split('@')[0] || 'User';
+      : cleanUsername || rawDisplayName.split('@')[0] || 'User';
 
   const notifications = [
     ...messages.slice(0, 10).map((msg) => ({
@@ -1698,12 +1828,15 @@ export default function App() {
         {activeTab === 'profile' && (
           <ProfileView
             userProfile={userProfile}
-            onUpdateDisplayName={(displayName) =>
-              updateUserDisplayName(user.uid, displayName)
-            }
-            onUpdateUsername={(username) =>
-              updateUserUsername(user.uid, userProfile.email, username)
-            }
+            onUpdateDisplayName={async (displayName) => {
+              await updateUserDisplayName(user.uid, displayName);
+              setUserProfile((prev) => (prev ? { ...prev, displayName } : prev));
+            }}
+            onUpdateUsername={async (username) => {
+              const saved = await updateUserUsername(user.uid, userProfile.email, username);
+              setUserProfile((prev) => (prev ? { ...prev, username: saved } : prev));
+              return saved;
+            }}
             onUpdatePhotoURL={async (photoURL) => {
               await updateUserPhotoURL(user.uid, photoURL);
               setUserProfile((prev) => (prev ? { ...prev, photoURL } : prev));

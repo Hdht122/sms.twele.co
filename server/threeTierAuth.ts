@@ -108,6 +108,36 @@ function escapeHtml(raw: string): string {
     .replace(/'/g, '&#39;');
 }
 
+const DEFAULT_PUBLIC_APP_URL = 'https://sms.twele.co';
+const EMAIL_BRAND_LOGO_PATH = '/assets/aistudio/IMG_6170_bc7a24d5.jpeg';
+
+export function buildTweleEmailBrandHeader(marginBottomPx = 18): string {
+  const configuredOrigin = (
+    process.env.PUBLIC_APP_URL ||
+    process.env.APP_URL ||
+    DEFAULT_PUBLIC_APP_URL
+  )
+    .trim()
+    .replace(/\/+$/, '');
+  const baseUrl = /^https?:\/\//i.test(configuredOrigin)
+    ? configuredOrigin
+    : DEFAULT_PUBLIC_APP_URL;
+  const logoUrl = escapeHtml(`${baseUrl}${EMAIL_BRAND_LOGO_PATH}`);
+
+  return `
+    <table role="presentation" cellpadding="0" cellspacing="0" border="0" align="center" style="margin: 0 auto ${marginBottomPx}px auto;">
+      <tr>
+        <td style="vertical-align: middle; padding-right: 10px;">
+          <img src="${logoUrl}" alt="TweleSMS" width="34" height="34" style="display: block; width: 34px; height: 34px; border-radius: 9px; border: 1px solid #e9d5ff;" />
+        </td>
+        <td style="vertical-align: middle; font-size: 22px; font-weight: 800; color: #0f172a; line-height: 1; font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif;">
+          Twele<span style="color: #7C3AED;">SMS</span>
+        </td>
+      </tr>
+    </table>
+  `.trim();
+}
+
 function resolveSecurityFromHeader(): string {
   const rawFrom = (process.env.EMAIL_FROM || '').trim();
   if (!rawFrom) {
@@ -180,9 +210,7 @@ function buildUserVerificationEmail(params: {
   const html = `
     <div style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; max-width: 520px; margin: 0 auto; padding: 24px; background: #f5f3ff; border-radius: 18px;">
       <div style="background: #ffffff; border: 1px solid #e9d5ff; border-radius: 16px; padding: 28px; color: #1e293b;">
-        <div style="font-size: 22px; font-weight: 800; color: #0f172a; margin-bottom: 18px; text-align: center;">
-          Twele<span style="color: #7C3AED;">SMS</span>
-        </div>
+        ${buildTweleEmailBrandHeader(18)}
         <p style="font-size: 14px; line-height: 1.6; margin: 0 0 12px;">Dear ${safeName},</p>
         <p style="font-size: 14px; line-height: 1.6; margin: 0 0 12px; font-weight: 600;">Welcome to TweleSMS!</p>
         <p style="font-size: 14px; line-height: 1.6; margin: 0 0 12px;">Thank you for creating an account with us.</p>
@@ -231,9 +259,7 @@ function buildStaffVerificationEmail(params: {
   const html = `
     <div style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; max-width: 520px; margin: 0 auto; padding: 24px; background: #f5f3ff; border-radius: 18px;">
       <div style="background: #ffffff; border: 1px solid #e9d5ff; border-radius: 16px; padding: 28px; color: #1e293b;">
-        <div style="font-size: 22px; font-weight: 800; color: #0f172a; margin-bottom: 18px; text-align: center;">
-          Twele<span style="color: #7C3AED;">SMS</span>
-        </div>
+        ${buildTweleEmailBrandHeader(18)}
         <p style="font-size: 14px; line-height: 1.6; margin: 0 0 12px;">Dear Administrator,</p>
         <p style="font-size: 14px; line-height: 1.6; margin: 0 0 18px;">Enter the 5-digit code below to sign in to your TweleSMS dashboard. It expires in 15 minutes.</p>
         <div style="background: #fdf2f8; border: 1px solid #fbcfe8; border-radius: 12px; padding: 16px 20px; text-align: center; margin: 0 0 18px;">
@@ -284,9 +310,7 @@ function buildStaffLoginNotificationEmail(params: {
   const html = `
     <div style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; max-width: 520px; margin: 0 auto; padding: 24px; background: #f5f3ff; border-radius: 18px;">
       <div style="background: #ffffff; border: 1px solid #e9d5ff; border-radius: 16px; padding: 28px; color: #1e293b;">
-        <div style="font-size: 22px; font-weight: 800; color: #0f172a; margin-bottom: 18px; text-align: center;">
-          Twele<span style="color: #7C3AED;">SMS</span>
-        </div>
+        ${buildTweleEmailBrandHeader(18)}
         <p style="font-size: 14px; line-height: 1.6; margin: 0 0 12px;">Dear Administrator,</p>
         <p style="font-size: 14px; line-height: 1.6; margin: 0 0 16px;">You successfully logged in to your TweleSMS account.</p>
         <div style="background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 12px; padding: 14px 18px; margin: 0 0 18px;">
@@ -431,9 +455,7 @@ export async function sendStaffInviteEmail(params: {
   const html = `
     <div style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; background: #f8fafc; padding: 32px 16px; color: #0f172a;">
       <div style="max-width: 540px; margin: 0 auto; background: #ffffff; border: 1px solid #e2e8f0; border-radius: 18px; padding: 30px 26px;">
-        <div style="font-size: 22px; font-weight: 800; color: #0f172a; margin-bottom: 16px; text-align: center;">
-          Twele<span style="color: #7C3AED;">SMS</span>
-        </div>
+        ${buildTweleEmailBrandHeader(16)}
         <div style="text-align: center; margin-bottom: 18px;">
           <span style="display: inline-block; background: #f3e8ff; color: #6d28d9; border: 1px solid #ddd6fe; border-radius: 999px; padding: 4px 12px; font-size: 11px; font-weight: 700; letter-spacing: 0.04em; text-transform: uppercase;">
             Staff Support Invitation
@@ -504,9 +526,7 @@ export async function sendStaffWelcomeEmail(params: {
   const html = `
     <div style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; background: #f8fafc; padding: 32px 16px; color: #0f172a;">
       <div style="max-width: 540px; margin: 0 auto; background: #ffffff; border: 1px solid #e2e8f0; border-radius: 18px; padding: 30px 26px;">
-        <div style="font-size: 22px; font-weight: 800; color: #0f172a; margin-bottom: 18px; text-align: center;">
-          Twele<span style="color: #7C3AED;">SMS</span>
-        </div>
+        ${buildTweleEmailBrandHeader(18)}
         <div style="font-size: 17px; font-weight: 700; color: #0f172a; margin: 0 0 14px; line-height: 1.5;">
           Hello ${safeName}
           <span style="display: inline-block; vertical-align: middle; margin-left: 6px; background: #ecfdf5; color: #047857; border: 1px solid #a7f3d0; border-radius: 999px; padding: 2px 10px; font-size: 11px; font-weight: 700;">
