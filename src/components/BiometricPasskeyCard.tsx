@@ -52,6 +52,7 @@ export function BiometricPasskeyCard({
     loadLocalBiometricProfile()
   );
   const [isLoadingList, setIsLoadingList] = useState(true);
+  const [serverConfigured, setServerConfigured] = useState(true);
   const [isToggling, setIsToggling] = useState(false);
   const [removingId, setRemovingId] = useState<string | null>(null);
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
@@ -71,6 +72,7 @@ export function BiometricPasskeyCard({
     setIsLoadingList(true);
     try {
       const res = await fetchRegisteredPasskeys();
+      setServerConfigured(res.configured);
       setPasskeys(res.passkeys);
 
       const savedLocal = loadLocalBiometricProfile();
@@ -119,7 +121,7 @@ export function BiometricPasskeyCard({
   );
 
   const handleToggleBiometrics = async () => {
-    if (isToggling || supported !== true) return;
+    if (isToggling || supported !== true || !serverConfigured) return;
     setErrorMessage(null);
     setStatusMessage(null);
     setIsToggling(true);
@@ -195,7 +197,7 @@ export function BiometricPasskeyCard({
     }
   };
 
-  const toggleDisabled = supported !== true || isToggling || isLoadingList;
+  const toggleDisabled = supported !== true || !serverConfigured || isToggling || isLoadingList;
 
   const renderSwitch = () => (
     <button
@@ -236,9 +238,11 @@ export function BiometricPasskeyCard({
               <div className="text-[11px] text-slate-500 leading-snug">
                 {supported === false
                   ? 'Not supported in this browser'
-                  : isEnabledOnThisDevice
-                    ? `Active on ${localProfile?.deviceName || detectClientDeviceLabel()}`
-                    : '1-tap unlock when you return'}
+                  : !serverConfigured
+                    ? 'Available once deployed on sms.twele.co'
+                    : isEnabledOnThisDevice
+                      ? `Active on ${localProfile?.deviceName || detectClientDeviceLabel()}`
+                      : '1-tap unlock when you return'}
               </div>
             </div>
           </div>
@@ -281,11 +285,13 @@ export function BiometricPasskeyCard({
             <p className="text-xs text-slate-500 leading-relaxed mt-0.5">
               {supported === false
                 ? 'Open sms.twele.co directly on a Face ID, Touch ID, Fingerprint, or Windows Hello device to enable.'
-                : isToggling
-                  ? 'Waiting for your device biometric confirmation...'
-                  : isEnabledOnThisDevice
-                    ? `Enabled on ${localProfile?.deviceName || detectClientDeviceLabel()} · Shows Face ID Unlock when you return`
-                    : 'Turn on to register this device and unlock instantly on your next visit.'}
+                : !serverConfigured
+                  ? 'Biometric passkey storage activates automatically on your live sms.twele.co server.'
+                  : isToggling
+                    ? 'Waiting for your device biometric confirmation...'
+                    : isEnabledOnThisDevice
+                      ? `Enabled on ${localProfile?.deviceName || detectClientDeviceLabel()} · Shows Face ID Unlock when you return`
+                      : 'Turn on to register this device and unlock instantly on your next visit.'}
             </p>
           </div>
         </div>

@@ -11,18 +11,15 @@ import {
   Plane,
   PlaySquare,
   Receipt,
-  ShieldCheck,
   Smartphone,
   User,
   X,
 } from 'lucide-react';
-import type { AdminRole } from '../types';
 import type { DigitalServiceKind } from './DigitalServicesView';
 
 interface SideDrawerMenuProps {
   isOpen: boolean;
   activeNumbersCount: number;
-  adminRole?: AdminRole | null;
   showGetApp?: boolean;
   onClose: () => void;
   onGoHome: () => void;
@@ -33,7 +30,6 @@ interface SideDrawerMenuProps {
   onGoTutorial: () => void;
   onGoSupport: () => void;
   onGoProfile: () => void;
-  onGoAdmin?: () => void;
   onOpenDigitalService: (service: DigitalServiceKind) => void;
   onGetApp?: () => void;
 }
@@ -41,7 +37,6 @@ interface SideDrawerMenuProps {
 export function SideDrawerMenu({
   isOpen,
   activeNumbersCount,
-  adminRole = null,
   showGetApp = false,
   onClose,
   onGoHome,
@@ -52,7 +47,6 @@ export function SideDrawerMenu({
   onGoTutorial,
   onGoSupport,
   onGoProfile,
-  onGoAdmin,
   onOpenDigitalService,
   onGetApp,
 }: SideDrawerMenuProps) {
@@ -101,15 +95,39 @@ export function SideDrawerMenu({
 
       <aside
         aria-label="Navigation menu"
-        className="relative z-10 w-72 max-w-[85vw] bg-white h-full shadow-2xl border-r border-slate-200 flex flex-col justify-between overflow-y-auto"
+        className="relative z-10 w-72 max-w-[85vw] bg-white h-full shadow-2xl border-r border-slate-200 flex flex-col overflow-y-auto"
       >
         <div className="p-4 space-y-3">
-          <div className="flex items-center justify-end">
+          <div className="flex items-center justify-between gap-3 pb-3 border-b border-purple-100/80">
+            <button
+              type="button"
+              onClick={() => {
+                onGoHome();
+                onClose();
+              }}
+              className="flex items-center gap-2.5 min-w-0 text-left cursor-pointer"
+            >
+              <div className="w-10 h-10 rounded-2xl overflow-hidden bg-[#5B21B6] shadow-sm shrink-0">
+                <img
+                  src="/assets/aistudio/IMG_6170_bc7a24d5.jpeg"
+                  alt="Twele SMS logo"
+                  className="w-full h-full object-cover object-[50%_46%] scale-[1.08]"
+                />
+              </div>
+              <div className="min-w-0">
+                <div className="text-[17px] font-extrabold text-[#6D28D9] leading-tight tracking-tight truncate">
+                  Twele SMS
+                </div>
+                <div className="text-[10px] font-semibold text-slate-500 truncate mt-0.5">
+                  Send • Receive • Stay Connected
+                </div>
+              </div>
+            </button>
             <button
               type="button"
               onClick={onClose}
               aria-label="Close menu"
-              className="min-w-[40px] min-h-[40px] flex items-center justify-center text-slate-500 hover:text-slate-900 bg-slate-100 rounded-xl cursor-pointer"
+              className="min-w-[40px] min-h-[40px] flex items-center justify-center text-slate-500 hover:text-slate-900 bg-slate-100 rounded-xl shrink-0 cursor-pointer"
             >
               <X className="w-4 h-4" />
             </button>
@@ -133,22 +151,6 @@ export function SideDrawerMenu({
             {showGetApp && onGetApp && navItem('Get App', Download, onGetApp)}
           </div>
         </div>
-
-        {adminRole && onGoAdmin && (
-          <div className="p-4 border-t border-slate-100">
-            <button
-              type="button"
-              onClick={() => {
-                onGoAdmin();
-                onClose();
-              }}
-              className="w-full flex items-center justify-center gap-2 px-3.5 py-2.5 rounded-xl text-sm font-bold text-white bg-gradient-to-r from-[#7C3AED] to-[#E11D74] hover:opacity-95 shadow-sm transition-opacity cursor-pointer"
-            >
-              <ShieldCheck className="w-4 h-4 shrink-0" />
-              <span>{adminRole === 'owner' ? 'Admin Dashboard' : 'Staff Dashboard'}</span>
-            </button>
-          </div>
-        )}
       </aside>
     </div>
   );

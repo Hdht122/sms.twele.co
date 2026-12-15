@@ -117,7 +117,7 @@
         },
         "provider": {
           "type": "string",
-          "enum": ["5sim", "sms-activate", "daisysms", "simulation"],
+          "enum": ["5sim", "sms-activate", "daisysms", "smspool", "simulation"],
           "maxLength": 24
         },
         "providerOrderId": {
@@ -381,7 +381,7 @@
         },
         "smsProvider": {
           "type": "string",
-          "enum": ["5sim", "sms-activate", "daisysms"],
+          "enum": ["5sim", "sms-activate", "daisysms", "smspool"],
           "maxLength": 24
         },
         "updatedBy": {

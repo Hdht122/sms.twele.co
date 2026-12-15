@@ -14,6 +14,7 @@ import {
   findAuthUserByEmailAdmin,
   findAuthUserByUidAdmin,
   getAdminActionLogsData,
+  getAdminDb,
   getAdminOrdersData,
   getAdminOverviewData,
   getAdminPaymentsData,
@@ -1915,6 +1916,14 @@ async function startServer() {
       res.status(401).json({ error: 'Authentication required to remove a biometric device.' });
       return;
     }
+    if (!isAdminFirestoreConfigured()) {
+      res.status(503).json({
+        ok: false,
+        configured: false,
+        error: 'Biometric sign-in is only available on the live deployed server (sms.twele.co).',
+      });
+      return;
+    }
     const credentialId = String(req.params.credentialId || '').trim();
     if (!credentialId) {
       res.status(400).json({ error: 'Invalid passkey identifier.' });
@@ -1940,6 +1949,14 @@ async function startServer() {
       res.status(401).json({ error: 'Please sign in before enabling Biometric Sign-In.' });
       return;
     }
+    if (!isAdminFirestoreConfigured()) {
+      res.status(503).json({
+        ok: false,
+        configured: false,
+        error: 'Biometric sign-in is only available on the live deployed server (sms.twele.co).',
+      });
+      return;
+    }
     try {
       const options = await createWebAuthnRegistrationOptions({
         req,
@@ -1951,7 +1968,7 @@ async function startServer() {
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Unable to start biometric setup.';
       console.error('[WebAuthn] register-options failed:', msg);
-      res.status(isAdminFirestoreConfigured() ? 500 : 503).json({ error: msg });
+      res.status(500).json({ error: msg });
     }
   });
 
@@ -1959,6 +1976,14 @@ async function startServer() {
     const authUser = await verifyFirebaseBearerToken(req);
     if (!authUser || !authUser.email) {
       res.status(401).json({ error: 'Please sign in before completing Biometric Sign-In setup.' });
+      return;
+    }
+    if (!isAdminFirestoreConfigured()) {
+      res.status(503).json({
+        ok: false,
+        configured: false,
+        error: 'Biometric sign-in is only available on the live deployed server (sms.twele.co).',
+      });
       return;
     }
     const payload =
@@ -2002,6 +2027,14 @@ async function startServer() {
       res.status(429).json({ error: 'Too many sign-in attempts. Please wait a minute and retry.' });
       return;
     }
+    if (!isAdminFirestoreConfigured()) {
+      res.status(503).json({
+        ok: false,
+        configured: false,
+        error: 'Biometric sign-in is only available on the live deployed server (sms.twele.co).',
+      });
+      return;
+    }
     const rawEmail = typeof req.body?.email === 'string' ? req.body.email.trim().toLowerCase() : '';
 
     try {
@@ -2037,13 +2070,21 @@ async function startServer() {
         return;
       }
       console.error('[WebAuthn] auth-options failed:', msg);
-      res.status(isAdminFirestoreConfigured() ? 500 : 503).json({ error: msg });
+      res.status(500).json({ error: msg });
     }
   });
 
   app.post('/api/auth/webauthn/verify-auth', async (req, res) => {
     if (!checkWebAuthnRateLimit(req)) {
       res.status(429).json({ error: 'Too many sign-in attempts. Please wait a minute and retry.' });
+      return;
+    }
+    if (!isAdminFirestoreConfigured()) {
+      res.status(503).json({
+        ok: false,
+        configured: false,
+        error: 'Biometric sign-in is only available on the live deployed server (sms.twele.co).',
+      });
       return;
     }
 
@@ -3127,13 +3168,25 @@ async function startServer() {
     }
   });
 
-  // Profile picture upload & serving
+  // Profile picture upload & serving (available to all authenticated Users, Staff, and Owner)
   const AVATARS_DIR = path.join(DATA_DIR, 'avatars');
   const SAFE_UID_PATTERN = /^[a-zA-Z0-9_-]{1,128}$/;
 
-  app.post('/api/profile/avatar', (req, res) => {
-    const uid = typeof req.body?.uid === 'string' ? req.body.uid.trim() : '';
+  app.post('/api/profile/avatar', async (req, res) => {
+    const authUser = await verifyFirebaseBearerToken(req);
+    const requestedUid = typeof req.body?.uid === 'string' ? req.body.uid.trim() : '';
+    const uid = authUser ? authUser.uid : requestedUid;
     const dataUrl = typeof req.body?.dataUrl === 'string' ? req.body.dataUrl.trim() : '';
+
+    if (!authUser) {
+      res.status(401).json({ error: 'Please sign in to upload a profile picture.' });
+      return;
+    }
+
+    if (requestedUid && requestedUid !== authUser.uid) {
+      res.status(403).json({ error: 'You can only update your own profile picture.' });
+      return;
+    }
 
     if (!SAFE_UID_PATTERN.test(uid)) {
       res.status(400).json({ error: 'Invalid user ID.' });
@@ -3173,7 +3226,19 @@ async function startServer() {
         return;
       }
       fs.writeFileSync(targetPath, buffer);
-      res.json({ ok: true, photoURL: `/api/avatars/${uid}?v=${Date.now()}` });
+      const photoURL = `/api/avatars/${uid}?v=${Date.now()}`;
+      if (isAdminFirestoreConfigured()) {
+        try {
+          const { FieldValue } = await import('firebase-admin/firestore');
+          await getAdminDb().collection('users').doc(uid).set(
+            { photoURL, updatedAt: FieldValue.serverTimestamp() },
+            { merge: true }
+          );
+        } catch {
+          // Client will also persist photoURL via Firestore SDK
+        }
+      }
+      res.json({ ok: true, photoURL });
     } catch {
       res.status(500).json({ error: 'Unable to save profile picture right now.' });
     }

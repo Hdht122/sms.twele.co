@@ -154,7 +154,8 @@ function maybeAlertOwnerOnStatusTransition(entry: ProviderHealthEntry): void {
 export function recordProviderSuccess(
   provider: MonitoredProviderId,
   latencyMs: number,
-  balanceFormatted?: string | null
+  balanceFormatted?: string | null,
+  infoNote?: string | null
 ): void {
   const current = providerStates[provider];
   const nextStatus: ProviderHealthStatus =
@@ -174,7 +175,9 @@ export function recordProviderSuccess(
     lastError:
       nextStatus === 'degraded'
         ? `Slow API response (${Math.round(latencyMs)} ms)`
-        : null,
+        : infoNote
+          ? infoNote.slice(0, 200)
+          : null,
   };
 
   persistProviderHealthSnapshot();
@@ -236,11 +239,11 @@ async function checkSmsProviderHealth(): Promise<void> {
     const balance = await getLiveSmsProviderBalance();
     const latencyMs = Date.now() - startedAt;
     if (balance.available) {
-      recordProviderSuccess('smspool', latencyMs, balance.formatted);
+      recordProviderSuccess('smspool', latencyMs, balance.formatted, balance.note || null);
     } else {
       recordProviderFailure(
         'smspool',
-        `Unable to reach ${cfg.provider.toUpperCase()} balance API`,
+        balance.error || `Unable to reach ${cfg.provider.toUpperCase()} balance API`,
         latencyMs
       );
     }

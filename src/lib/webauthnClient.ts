@@ -167,6 +167,9 @@ export function formatBiometricError(err: unknown, context: 'signin' | 'register
   if (/not supported|NotSupportedError|SecurityError/i.test(msg)) {
     return 'Biometric authentication is not available in this browser window. Open sms.twele.co directly on a supported device.';
   }
+  if (/FIREBASE_SERVICE_ACCOUNT|server database configuration/i.test(msg)) {
+    return 'Biometric sign-in is available on the live deployed server (sms.twele.co).';
+  }
   return msg.trim() || (context === 'signin'
     ? 'Biometric sign-in canceled. You can sign in using your password.'
     : 'Unable to enable Biometric Sign-In right now. Please try again.');

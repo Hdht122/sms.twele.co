@@ -695,8 +695,21 @@ export function AdminDashboardView({
     setIsUploadingAvatar(true);
     try {
       const dataUrl = await resizeAvatarFileToDataUrl(file);
-      await onUpdateAdminPhotoURL(dataUrl);
-      onCopyToast('Admin profile photo updated');
+      const uploaded = await adminApiFetch<{ ok?: boolean; photoURL?: string }>(
+        '/api/profile/avatar',
+        {
+          method: 'POST',
+          body: JSON.stringify({
+            uid: currentAdminUid,
+            dataUrl,
+          }),
+        }
+      );
+      if (!uploaded.photoURL) {
+        throw new Error('Could not upload profile picture.');
+      }
+      await onUpdateAdminPhotoURL(uploaded.photoURL);
+      onCopyToast('Profile picture updated');
     } catch (err) {
       onCopyToast(sanitizeAdminError(err, 'Could not update profile photo.'));
     } finally {

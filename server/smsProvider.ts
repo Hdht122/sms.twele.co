@@ -875,6 +875,8 @@ export interface LiveProviderBalanceResult {
   balance: number | null;
   currency: string;
   formatted: string;
+  error?: string | null;
+  note?: string | null;
 }
 
 export async function getLiveSmsProviderBalance(): Promise<LiveProviderBalanceResult> {
@@ -886,6 +888,7 @@ export async function getLiveSmsProviderBalance(): Promise<LiveProviderBalanceRe
       balance: null,
       currency: 'USD',
       formatted: '$0.00',
+      error: 'SMS provider API key is not configured.',
     };
   }
 
@@ -895,27 +898,117 @@ export async function getLiveSmsProviderBalance(): Promise<LiveProviderBalanceRe
       const form = new URLSearchParams({ key: apiKey });
       const res = await fetch('https://api.smspool.net/request/balance', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/x-www-form-urlencoded', Accept: 'application/json' },
+        headers: {
+          'Content-Type': 'application/x-www-form-urlencoded',
+          Accept: 'application/json, text/plain;q=0.9',
+        },
         body: form.toString(),
-        signal: AbortSignal.timeout(4500),
+        signal: AbortSignal.timeout(8000),
       });
-      const json = (await res.json().catch(() => ({}))) as { balance?: string | number };
-      const num = Number(json.balance);
+
+      const rawText = (await res.text().catch(() => '')).trim();
+      type SmsPoolBalancePayload = {
+        balance?: string | number | null;
+        success?: number | string | boolean;
+        message?: unknown;
+        errors?: Array<{ message?: unknown }> | unknown;
+      };
+      let json: SmsPoolBalancePayload | null = null;
+
+      try {
+        const parsed = JSON.parse(rawText);
+        if (parsed && typeof parsed === 'object') {
+          json = parsed as SmsPoolBalancePayload;
+        }
+      } catch {
+        json = null;
+      }
+
+      const upstreamMsg = json ? extractSmsPoolErrorMessage(json) : '';
+      const explicitFailure =
+        json !== null &&
+        (json.success === 0 || json.success === '0' || json.success === false);
+
+      if (!res.ok || explicitFailure) {
+        const detail =
+          upstreamMsg ||
+          (rawText ? rawText.slice(0, 180) : `HTTP ${res.status} with empty body`);
+        return {
+          available: false,
+          provider: 'smspool',
+          balance: null,
+          currency: 'USD',
+          formatted: '$0.00',
+          error: `SMSPool HTTP ${res.status}: ${detail}`,
+        };
+      }
+
+      const rawBalance = json?.balance;
+      const cleanedBalance =
+        rawBalance !== undefined && rawBalance !== null
+          ? String(rawBalance).replace(/[^0-9.-]/g, '').trim()
+          : '';
+      const num = cleanedBalance !== '' ? Number(cleanedBalance) : Number.NaN;
+
       if (Number.isFinite(num)) {
+        const formatted = `$${num.toFixed(2)}`;
+        const zeroNote =
+          num <= 0
+            ? upstreamMsg
+              ? `SMSPool balance is ${formatted} (${upstreamMsg})`
+              : `SMSPool API operational — account balance is ${formatted} (top up SMSPool to fulfill live orders)`
+            : null;
         return {
           available: true,
           provider: 'smspool',
           balance: num,
           currency: 'USD',
-          formatted: `$${num.toFixed(2)}`,
+          formatted,
+          error: null,
+          note: zeroNote,
         };
       }
+
+      const detail =
+        upstreamMsg ||
+        (rawText ? rawText.slice(0, 180) : 'Empty response from SMSPool balance endpoint');
+      return {
+        available: false,
+        provider: 'smspool',
+        balance: null,
+        currency: 'USD',
+        formatted: '$0.00',
+        error: `SMSPool unexpected balance response (HTTP ${res.status}): ${detail}`,
+      };
     } else if (cfg.provider === '5sim') {
       const res = await fetch('https://5sim.net/v1/user/profile', {
         headers: { Authorization: `Bearer ${apiKey}`, Accept: 'application/json' },
-        signal: AbortSignal.timeout(4500),
+        signal: AbortSignal.timeout(8000),
       });
-      const json = (await res.json().catch(() => ({}))) as { balance?: string | number };
+      const rawText = (await res.text().catch(() => '')).trim();
+      if (!res.ok) {
+        return {
+          available: false,
+          provider: '5sim',
+          balance: null,
+          currency: 'RUB',
+          formatted: '0.00 RUB',
+          error: `5sim HTTP ${res.status}: ${rawText.slice(0, 160) || 'Request failed'}`,
+        };
+      }
+      let json: { balance?: string | number } = {};
+      try {
+        json = JSON.parse(rawText) as { balance?: string | number };
+      } catch {
+        return {
+          available: false,
+          provider: '5sim',
+          balance: null,
+          currency: 'RUB',
+          formatted: '0.00 RUB',
+          error: `5sim unexpected response: ${rawText.slice(0, 160)}`,
+        };
+      }
       const num = Number(json.balance);
       if (Number.isFinite(num)) {
         return {
@@ -924,8 +1017,18 @@ export async function getLiveSmsProviderBalance(): Promise<LiveProviderBalanceRe
           balance: num,
           currency: 'RUB',
           formatted: `${num.toFixed(2)} RUB`,
+          error: null,
+          note: num <= 0 ? '5sim API operational — account balance is 0.00 RUB' : null,
         };
       }
+      return {
+        available: false,
+        provider: '5sim',
+        balance: null,
+        currency: 'RUB',
+        formatted: '0.00 RUB',
+        error: `5sim missing balance field: ${rawText.slice(0, 160)}`,
+      };
     } else {
       const baseUrl =
         cfg.provider === 'daisysms'
@@ -933,33 +1036,54 @@ export async function getLiveSmsProviderBalance(): Promise<LiveProviderBalanceRe
           : 'https://api.sms-activate.ae/stubs/handler_api.php';
       const params = new URLSearchParams({ api_key: apiKey, action: 'getBalance' });
       const res = await fetch(`${baseUrl}?${params.toString()}`, {
-        signal: AbortSignal.timeout(4500),
+        signal: AbortSignal.timeout(8000),
       });
-      const text = (await res.text()).trim();
+      const text = (await res.text().catch(() => '')).trim();
+      if (!res.ok) {
+        return {
+          available: false,
+          provider: cfg.provider,
+          balance: null,
+          currency: 'USD',
+          formatted: '$0.00',
+          error: `${cfg.provider.toUpperCase()} HTTP ${res.status}: ${text.slice(0, 160)}`,
+        };
+      }
       const match = text.match(/ACCESS_BALANCE:([\d.]+)/i);
       if (match) {
         const num = Number(match[1]);
         if (Number.isFinite(num)) {
+          const formatted = `$${num.toFixed(2)}`;
           return {
             available: true,
             provider: cfg.provider,
             balance: num,
             currency: 'USD',
-            formatted: `$${num.toFixed(2)}`,
+            formatted,
+            error: null,
+            note: num <= 0 ? `${cfg.provider.toUpperCase()} API operational — account balance is ${formatted}` : null,
           };
         }
       }
+      return {
+        available: false,
+        provider: cfg.provider,
+        balance: null,
+        currency: 'USD',
+        formatted: '$0.00',
+        error: `${cfg.provider.toUpperCase()} response: ${text.slice(0, 160) || 'Empty response'}`,
+      };
     }
-  } catch {
-    // Non-fatal fallback when upstream provider is unreachable
+  } catch (err) {
+    const errMsg = err instanceof Error ? err.message : String(err || 'Network error');
+    return {
+      available: false,
+      provider: cfg.provider,
+      balance: null,
+      currency: 'USD',
+      formatted: '$0.00',
+      error: `${cfg.provider.toUpperCase()} request failed: ${errMsg.slice(0, 180)}`,
+    };
   }
-
-  return {
-    available: false,
-    provider: cfg.provider,
-    balance: null,
-    currency: 'USD',
-    formatted: '$0.00',
-  };
 }
 

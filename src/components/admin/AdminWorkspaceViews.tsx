@@ -1619,7 +1619,7 @@ export function AdminWorkspaceViews(props: AdminWorkspaceViewsProps) {
               className="h-8 px-3 rounded-xl bg-purple-50 hover:bg-purple-100 border border-purple-200 text-[#6D28D9] text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-60"
             >
               <RefreshCw className={`w-3.5 h-3.5 ${isCheckingHealth ? 'animate-spin' : ''}`} />
-              <span>{isCheckingHealth ? 'Checking...' : 'Run On-Demand Check'}</span>
+              <span>{isCheckingHealth ? 'Checking...' : 'Run Health Check Now'}</span>
             </button>
           </div>
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">

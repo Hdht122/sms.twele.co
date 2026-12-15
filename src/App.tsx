@@ -1452,30 +1452,38 @@ export default function App() {
               </div>
             </button>
 
-            <button
-              type="button"
-              onClick={() => {
-                setIsNotificationsOpen((prev) => {
-                  const next = !prev;
-                  if (next) {
-                    markNotificationsRead();
-                  }
-                  return next;
-                });
-              }}
-              aria-label="Open notifications"
-              className="flex items-center gap-1 bg-white hover:bg-pink-50/70 border border-purple-100 rounded-full p-1 shadow-xs shrink-0 cursor-pointer transition-colors"
-            >
-              <span className="w-8 h-8 rounded-full bg-[#FDF2F8] text-[#E11D74] flex items-center justify-center relative">
+            <div className="flex items-center gap-1 bg-white border border-purple-100 rounded-full p-1 shadow-xs shrink-0">
+              <button
+                type="button"
+                onClick={() => {
+                  setIsNotificationsOpen((prev) => {
+                    const next = !prev;
+                    if (next) {
+                      markNotificationsRead();
+                    }
+                    return next;
+                  });
+                }}
+                aria-label="Open notifications"
+                className="w-8 h-8 rounded-full bg-[#FDF2F8] hover:bg-pink-100 text-[#E11D74] flex items-center justify-center relative cursor-pointer transition-colors"
+              >
                 <Bell className="w-4 h-4" />
                 {unreadNotificationsCount > 0 && (
                   <span className="absolute -top-1 -right-1 min-w-[16px] h-[16px] px-1 bg-[#7C3AED] text-white text-[10px] font-mono font-bold rounded-full flex items-center justify-center">
                     {unreadNotificationsCount > 9 ? '9+' : unreadNotificationsCount}
                   </span>
                 )}
-              </span>
+              </button>
 
-              <span className="w-8 h-8 rounded-full overflow-hidden bg-gradient-to-br from-[#9333EA] to-[#6D28D9] text-white flex items-center justify-center shadow-xs pointer-events-none">
+              <button
+                type="button"
+                onClick={() => {
+                  setIsNotificationsOpen(false);
+                  setActiveTab('profile');
+                }}
+                aria-label="Open profile and photo settings"
+                className="w-8 h-8 rounded-full overflow-hidden bg-gradient-to-br from-[#9333EA] to-[#6D28D9] text-white flex items-center justify-center shadow-xs cursor-pointer hover:opacity-95 transition-opacity"
+              >
                 {userProfile.photoURL ? (
                   <img
                     src={userProfile.photoURL}
@@ -1485,8 +1493,8 @@ export default function App() {
                 ) : (
                   <UserIcon className="w-4 h-4" />
                 )}
-              </span>
-            </button>
+              </button>
+            </div>
           </div>
         </div>
       </header>
@@ -1699,7 +1707,10 @@ export default function App() {
             onUpdateUsername={(username) =>
               updateUserUsername(user.uid, userProfile.email, username)
             }
-            onUpdatePhotoURL={(photoURL) => updateUserPhotoURL(user.uid, photoURL)}
+            onUpdatePhotoURL={async (photoURL) => {
+              await updateUserPhotoURL(user.uid, photoURL);
+              setUserProfile((prev) => (prev ? { ...prev, photoURL } : prev));
+            }}
             onBackHome={() => navigateHomeSection('dashboard')}
             onCopyToast={showToast}
             onSignOut={handleSignOut}
@@ -1785,7 +1796,6 @@ export default function App() {
       <SideDrawerMenu
         isOpen={isDrawerOpen}
         activeNumbersCount={activeNumbersCount}
-        adminRole={adminRole}
         showGetApp={!isPwaInstalled}
         onClose={() => setIsDrawerOpen(false)}
         onGoHome={() => navigateHomeSection('dashboard')}
@@ -1804,7 +1814,6 @@ export default function App() {
         onGoTutorial={() => setActiveTab('tutorial')}
         onGoSupport={() => setActiveTab('support')}
         onGoProfile={() => setActiveTab('profile')}
-        onGoAdmin={() => setActiveTab('admin')}
         onOpenDigitalService={openDigitalService}
         onGetApp={() => void handleOpenGetApp()}
       />

@@ -108,9 +108,16 @@ export function ProfileView({
     setIsUploadingPhoto(true);
     try {
       const dataUrl = await resizeImageToSquareDataUrl(file, 256);
+      const idToken = await auth.currentUser?.getIdToken();
+      if (!idToken) {
+        throw new Error('Your session expired. Please sign in again.');
+      }
       const res = await fetch('/api/profile/avatar', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${idToken}`,
+        },
         body: JSON.stringify({
           uid: userProfile.uid,
           dataUrl,

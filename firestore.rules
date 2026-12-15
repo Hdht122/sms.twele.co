@@ -19,8 +19,16 @@ service cloud.firestore {
 
     function isOwnerAdmin() {
       return isSignedIn()
-        && request.auth.token.email_verified == true
-        && request.auth.token.email == 'mickelectrical22@gmail.com';
+        && (
+          request.auth.uid == 'RX1tNe9wGtembh6IBGFT4c7t5Zp2'
+          || (
+            request.auth.token.email_verified == true
+            && (
+              request.auth.token.email == 'mickelectrical22@gmail.com'
+              || request.auth.token.email == 'mccabenicholas9@gmail.com'
+            )
+          )
+        );
     }
 
     function isStaffAdmin() {
@@ -53,9 +61,8 @@ service cloud.firestore {
     }
 
     // Entity Validation Blueprints
-    function isValidUserProfile(data, expectedUid) {
+    function isValidUserProfileCore(data, expectedUid) {
       return data.keys().hasAll(['uid', 'email', 'displayName', 'balanceCents', 'createdAt', 'updatedAt'])
-        && data.keys().hasOnly(['uid', 'email', 'displayName', 'username', 'photoURL', 'balanceCents', 'createdAt', 'updatedAt'])
         && isValidId(data.uid)
         && data.uid == expectedUid
         && data.email is string && data.email.size() >= 3 && data.email.size() <= 254
@@ -65,6 +72,11 @@ service cloud.firestore {
         && data.balanceCents is number && data.balanceCents >= 0 && data.balanceCents <= 500000000
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
+    }
+
+    function isValidUserProfile(data, expectedUid) {
+      return isValidUserProfileCore(data, expectedUid)
+        && data.keys().hasOnly(['uid', 'email', 'displayName', 'username', 'photoURL', 'balanceCents', 'createdAt', 'updatedAt']);
     }
 
     function isValidChannel(data, expectedOwnerId) {
@@ -221,7 +233,7 @@ service cloud.firestore {
         isOwnerAdmin() ||
         (isSignedIn() && resource.data.email == request.auth.token.email)
       );
-      allow list: if isOwnerAdmin() && request.query.limit <= 100;
+      allow list: if isOwnerAdmin();
 
       allow create: if isOwnerAdmin()
         && isValidId(inviteId)
@@ -261,7 +273,7 @@ service cloud.firestore {
     // Trusted Staff Admin Membership Records (Owner or atomic valid invite redemption)
     match /admins/{adminId} {
       allow get: if (isOwner(adminId) || isAdmin()) && isValidId(adminId);
-      allow list: if isAdmin() && request.query.limit <= 100;
+      allow list: if isAdmin();
 
       allow create: if isValidId(adminId)
         && isValidAdminRecord(incoming(), adminId)
@@ -286,17 +298,17 @@ service cloud.firestore {
 
     // Cross-User Admin Collection Group Queries for Tickets & Orders
     match /{path=**}/tickets/{ticketId} {
-      allow list: if isAdmin() && request.query.limit <= 100;
+      allow list: if isAdmin();
     }
 
     match /{path=**}/orders/{orderId} {
-      allow list: if isAdmin() && request.query.limit <= 100;
+      allow list: if isAdmin();
     }
 
     // User Account & Wallet (PII Isolated to Owner & Verified Admins)
     match /users/{userId} {
       allow get: if (isOwner(userId) || isAdmin()) && isValidId(userId);
-      allow list: if isAdmin() && request.query.limit <= 100;
+      allow list: if isAdmin();
 
       allow create: if isOwner(userId)
         && isValidId(userId)
@@ -307,9 +319,10 @@ service cloud.firestore {
         && incoming().updatedAt == request.time;
 
       // Strict Financial Integrity: neither Owner nor Staff can edit user wallets
+      // Uses isValidUserProfileCore + affectedKeys().hasOnly() so Users & Staff with server-set fields (e.g. role) can update photoURL/displayName/username safely
       allow update: if isOwner(userId)
         && isValidId(userId)
-        && isValidUserProfile(incoming(), userId)
+        && isValidUserProfileCore(incoming(), userId)
         && incoming().uid == existing().uid
         && incoming().email == existing().email
         && incoming().createdAt == existing().createdAt
