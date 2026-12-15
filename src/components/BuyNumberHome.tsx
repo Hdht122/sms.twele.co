@@ -1,5 +1,6 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import {
+  AlertTriangle,
   ArrowLeft,
   Bot,
   CalendarClock,
@@ -24,6 +25,7 @@ import {
   calculateDynamicNairaPrice,
   formatNaira,
 } from '../lib/catalog';
+import { toUserFriendlyError } from '../lib/errorFormat';
 import type { ChannelType, RentalMode, UserProfile } from '../types';
 
 interface BuyNumberHomeProps {
@@ -76,6 +78,42 @@ export function BuyNumberHome({
 
   const [isPurchasing, setIsPurchasing] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [smsProviderDown, setSmsProviderDown] = useState(false);
+  const [smsMaintenanceMessage, setSmsMaintenanceMessage] = useState<string | null>(null);
+
+  useEffect(() => {
+    let active = true;
+    fetch('/api/services/status')
+      .then((r) => (r.ok ? r.json() : null))
+      .then(
+        (
+          data: {
+            smspool?: { status?: string; operational?: boolean };
+            services?: { sms?: { operational?: boolean; status?: string; message?: string | null } };
+          } | null
+        ) => {
+          if (!active || !data) return;
+          const isDown =
+            data.services?.sms?.operational === false ||
+            data.services?.sms?.status === 'down' ||
+            data.smspool?.operational === false ||
+            data.smspool?.status === 'down';
+          setSmsProviderDown(isDown);
+          setSmsMaintenanceMessage(
+            isDown
+              ? data.services?.sms?.message ||
+                  'Temporarily under provider maintenance; please check back shortly.'
+              : null
+          );
+        }
+      )
+      .catch(() => {
+        // Non-fatal
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
 
   const filteredServices = useMemo(() => {
     const q = serviceSearch.trim().toLowerCase();
@@ -123,6 +161,13 @@ export function BuyNumberHome({
   const ActiveServiceIcon = SERVICE_ICONS[activeService.id] || Smartphone;
 
   const handleGetNumber = async () => {
+    if (smsProviderDown) {
+      setError(
+        smsMaintenanceMessage ||
+          'Temporarily under provider maintenance; please check back shortly.'
+      );
+      return;
+    }
     if (!hasEnoughBalance) {
       onOpenFund();
       return;
@@ -144,7 +189,7 @@ export function BuyNumberHome({
         costCents: pricing.totalKobo,
       });
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Unable to buy number.');
+      setError(toUserFriendlyError(err, 'Unable to buy number right now. Please try again.'));
     } finally {
       setIsPurchasing(false);
     }
@@ -456,6 +501,19 @@ export function BuyNumberHome({
           </div>
         </div>
 
+        {smsProviderDown && (
+          <div
+            role="status"
+            className="p-3 text-xs font-semibold text-amber-900 bg-amber-50 border border-amber-200 rounded-xl flex items-start gap-2"
+          >
+            <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
+            <span>
+              {smsMaintenanceMessage ||
+                'Temporarily under provider maintenance; please check back shortly.'}
+            </span>
+          </div>
+        )}
+
         {error && (
           <div className="p-3 text-xs text-red-700 bg-red-50 border border-red-200 rounded-xl">
             {error}
@@ -466,21 +524,28 @@ export function BuyNumberHome({
           <button
             type="button"
             onClick={handleGetNumber}
-            disabled={isPurchasing}
-            className="w-full py-3.5 px-4 text-sm font-bold text-white bg-[#E11D74] hover:bg-pink-700 disabled:opacity-60 rounded-xl transition-colors cursor-pointer"
+            disabled={isPurchasing || smsProviderDown}
+            className="w-full py-3.5 px-4 text-sm font-bold text-white bg-[#E11D74] hover:bg-pink-700 disabled:opacity-50 disabled:cursor-not-allowed rounded-xl transition-colors cursor-pointer"
           >
             {isPurchasing
               ? 'Buying Number...'
-              : `Buy Number • ${formatNaira(pricing.totalKobo)}`}
+              : smsProviderDown
+                ? 'Service Under Maintenance'
+                : `Buy Number • ${formatNaira(pricing.totalKobo)}`}
           </button>
         ) : (
           <button
             type="button"
             onClick={onOpenFund}
-            className="w-full inline-flex items-center justify-center gap-2 py-3.5 px-4 text-sm font-bold text-white bg-[#E11D74] hover:bg-pink-700 rounded-xl transition-colors cursor-pointer"
+            disabled={smsProviderDown}
+            className="w-full inline-flex items-center justify-center gap-2 py-3.5 px-4 text-sm font-bold text-white bg-[#E11D74] hover:bg-pink-700 disabled:opacity-50 disabled:cursor-not-allowed rounded-xl transition-colors cursor-pointer"
           >
             <Wallet className="w-4 h-4" />
-            <span>Fund Wallet ({formatNaira(pricing.totalKobo)} required)</span>
+            <span>
+              {smsProviderDown
+                ? 'Service Under Maintenance'
+                : `Fund Wallet (${formatNaira(pricing.totalKobo)} required)`}
+            </span>
           </button>
         )}
       </section>

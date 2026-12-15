@@ -6,10 +6,19 @@ import crypto from 'crypto';
 import dotenv from 'dotenv';
 import {
   completeServiceOrder,
+  completeStaffInviteAdmin,
+  createCustomAuthTokenAdmin,
   createPendingCryptoTransaction,
   createPendingPaystackTransaction,
   createStaffInviteAdmin,
+  findAuthUserByEmailAdmin,
+  findAuthUserByUidAdmin,
+  getAdminActionLogsData,
+  getAdminOrdersData,
   getAdminOverviewData,
+  getAdminPaymentsData,
+  getAdminTicketsData,
+  getAdminUsersData,
   getPlatformPricingAdmin,
   getStoredMoniepointAccount,
   getUserRoleAdmin,
@@ -18,6 +27,7 @@ import {
   markCryptoTransactionFailed,
   markPaystackTransactionFailed,
   markUserEmailVerifiedAdmin,
+  recordAdminActionLog,
   refundFailedServiceOrder,
   removeStaffAccountAdmin,
   resolveOrderAdmin,
@@ -31,6 +41,44 @@ import {
   verifyAdminIdToken,
   type VerifiedAdminToken,
 } from './server/firebaseAdmin.ts';
+import {
+  createWebAuthnAuthenticationOptions,
+  createWebAuthnRegistrationOptions,
+  deleteUserPasskeyAdmin,
+  listUserPublicPasskeysAdmin,
+  verifyAndSaveWebAuthnRegistration,
+  verifyWebAuthnAuthentication,
+} from './server/webauthn.ts';
+import {
+  getProviderHealthSnapshot,
+  getPublicServicesOperationalStatus,
+  recordProviderFailure,
+  recordProviderSuccess,
+  runProviderHealthChecks,
+  startProviderHealthMonitor,
+} from './server/providerHealth.ts';
+import {
+  PRIMARY_REFUND_REASONS,
+  RefundValidationError,
+  approveRefundRequestOwnerOnly,
+  checkDisputeProviderStatusAdmin,
+  createCustomerDisputeAdmin,
+  getStaffActivityLogsOwnerOnly,
+  issueStrictWalletRefund,
+  listDisputesAdmin,
+  listRefundRequestsOwnerOnly,
+  markDisputeResolvedAdmin,
+  recordSensitiveStaffActivity,
+  rejectDisputeAdmin,
+  rejectRefundRequestOwnerOnly,
+  submitRefundRequestAdmin,
+  type DisputeServiceType,
+} from './server/opsSecurity.ts';
+import {
+  clearUserSessionActivity,
+  resetUserSessionActivity,
+  verifyAndTouchSessionActivity,
+} from './server/sessionTimeout.ts';
 import {
   getEmailOtpConfigStatus,
   issueAndSendEmailOtp,
@@ -47,6 +95,9 @@ import {
   isValidEmailAddress,
   issueTierEmailOtp,
   resolveEmailTier,
+  sendStaffInviteEmail,
+  sendStaffLoginNotificationEmail,
+  sendStaffWelcomeEmail,
   verifyOwnerTotpOrBackup,
   verifyTierEmailOtp,
 } from './server/threeTierAuth.ts';
@@ -88,17 +139,21 @@ import {
   cancelLiveOrder,
   checkLiveOrderStatus,
   finishLiveOrder,
+  getLiveSmsProviderBalance,
   getSmsProviderConfig,
   orderLiveNumber,
   type LiveSmsProvider,
 } from './server/smsProvider.ts';
 import {
-  buildVtpassRequestId,
-  executeVtpassPurchase,
-  getVtpassConfigStatus,
+  buildClubkonnectRequestId,
+  CLUBKONNECT_BETTING_COMPANIES,
+  CLUBKONNECT_CABLE_PACKAGES,
+  CLUBKONNECT_DISCOS,
+  executeClubkonnectPurchase,
+  getClubkonnectConfigStatus,
   normalizeNigerianPhone,
-  type VtpassBillMode,
-} from './server/vtpass.ts';
+  type ClubkonnectBillMode,
+} from './server/clubkonnect.ts';
 import {
   executeReloadlyOrder,
   getReloadlyConfigStatus,
@@ -174,6 +229,8 @@ async function verifyFirebaseBearerToken(
       role: cached.role,
       totpVerified: cached.totpVerified,
       otpVerified: cached.otpVerified,
+      webauthnVerified: cached.webauthnVerified,
+      authTimeSec: cached.authTimeSec,
     };
   }
 
@@ -202,14 +259,30 @@ async function verifyOwner(
     return;
   }
 
+  const idleCheck = verifyAndTouchSessionActivity({
+    uid: authUser.uid,
+    role: 'owner',
+    authTimeSec: authUser.authTimeSec,
+  });
+  if (idleCheck.expired) {
+    res.status(401).json({
+      code: 'SESSION_IDLE_TIMEOUT',
+      error: idleCheck.message || 'Owner session expired due to inactivity. Please sign in again.',
+    });
+    return;
+  }
+
   if (isAdminFirestoreConfigured()) {
-    const totpStatus = await getOwnerTotpStatus(authUser.uid);
-    if (!totpStatus.totpEnabled || !authUser.totpVerified || authUser.role !== 'owner') {
-      res.status(403).json({
-        code: 'OWNER_TOTP_REQUIRED',
-        error: 'Owner Authenticator (TOTP) verification is required for this action.',
-      });
-      return;
+    const passkeyAuthorized = authUser.webauthnVerified && authUser.role === 'owner';
+    if (!passkeyAuthorized) {
+      const totpStatus = await getOwnerTotpStatus(authUser.uid);
+      if (!totpStatus.totpEnabled || !authUser.totpVerified || authUser.role !== 'owner') {
+        res.status(403).json({
+          code: 'OWNER_TOTP_REQUIRED',
+          error: 'Owner Authenticator (TOTP) verification is required for this action.',
+        });
+        return;
+      }
     }
   } else if (!authUser.emailVerified) {
     res.status(403).json({ error: 'Owner email verification required.' });
@@ -237,19 +310,40 @@ async function verifyAdmin(
     return;
   }
 
+  const idleCheck = verifyAndTouchSessionActivity({
+    uid: authUser.uid,
+    role: resolvedRole,
+    authTimeSec: authUser.authTimeSec,
+  });
+  if (idleCheck.expired) {
+    res.status(401).json({
+      code: 'SESSION_IDLE_TIMEOUT',
+      error: idleCheck.message || 'Session expired due to inactivity. Please sign in again.',
+    });
+    return;
+  }
+
   if (resolvedRole === 'owner') {
     if (isAdminFirestoreConfigured()) {
-      const totpStatus = await getOwnerTotpStatus(authUser.uid);
-      if (!totpStatus.totpEnabled || !authUser.totpVerified || authUser.role !== 'owner') {
-        res.status(403).json({
-          code: 'OWNER_TOTP_REQUIRED',
-          error: 'Owner Authenticator (TOTP) verification is required.',
-        });
-        return;
+      const passkeyAuthorized = authUser.webauthnVerified && authUser.role === 'owner';
+      if (!passkeyAuthorized) {
+        const totpStatus = await getOwnerTotpStatus(authUser.uid);
+        if (!totpStatus.totpEnabled || !authUser.totpVerified || authUser.role !== 'owner') {
+          res.status(403).json({
+            code: 'OWNER_TOTP_REQUIRED',
+            error: 'Owner Authenticator (TOTP) verification is required.',
+          });
+          return;
+        }
       }
     }
   } else if (resolvedRole === 'staff') {
-    if (isAdminFirestoreConfigured() && !authUser.otpVerified && !authUser.emailVerified) {
+    if (
+      isAdminFirestoreConfigured() &&
+      !authUser.otpVerified &&
+      !authUser.webauthnVerified &&
+      !authUser.emailVerified
+    ) {
       res.status(403).json({
         code: 'STAFF_OTP_REQUIRED',
         error: 'Staff 5-digit email OTP verification is required.',
@@ -1066,7 +1160,7 @@ async function startServer() {
     res.json({ email: record.email });
   });
 
-  // 4-Digit Email Verification OTP Routes (Firebase Bearer token required)
+  // 6-Digit Email Verification OTP Routes (Firebase Bearer token required)
   app.get('/api/auth/email-otp/status', (_req, res) => {
     const cfg = getEmailOtpConfigStatus();
     res.json({
@@ -1088,7 +1182,7 @@ async function startServer() {
       res.status(503).json({
         code: 'EMAIL_OTP_NOT_CONFIGURED',
         error:
-          '4-digit email code delivery is waiting for RESEND_API_KEY (or BREVO_API_KEY) in server environment variables.',
+          '6-digit email code delivery is waiting for RESEND_API_KEY in server environment variables.',
       });
       return;
     }
@@ -1097,9 +1191,9 @@ async function startServer() {
       const result = await issueAndSendEmailOtp({
         uid: authUser.uid,
         email: authUser.email,
-        name: authUser.name || authUser.email.split('@')[0] || 'there',
+        name: authUser.name || authUser.email.split('@')[0] || 'Customer',
       });
-      console.log(`[EmailOTP] Sent 4-digit verification code to ${authUser.email} (${authUser.uid}).`);
+      console.log(`[EmailOTP] Sent 6-digit verification code to ${authUser.email} (${authUser.uid}).`);
       res.json({
         ok: true,
         email: authUser.email,
@@ -1269,10 +1363,91 @@ async function startServer() {
     }
   });
 
+  function extractClientLoginDetails(req: express.Request): {
+    loginTime: string;
+    ipAddress: string;
+    deviceInfo: string;
+    approxLocation: string;
+  } {
+    const loginTime = `${new Date().toLocaleString('en-GB', {
+      year: 'numeric',
+      month: 'short',
+      day: '2-digit',
+      hour: '2-digit',
+      minute: '2-digit',
+      second: '2-digit',
+      hour12: true,
+      timeZone: 'Africa/Lagos',
+    })} (WAT)`;
+
+    const forwardedFor = req.headers['x-forwarded-for'];
+    const rawForwarded = Array.isArray(forwardedFor)
+      ? forwardedFor[0]
+      : typeof forwardedFor === 'string'
+        ? forwardedFor.split(',')[0]
+        : '';
+    const rawIp = (rawForwarded || req.ip || req.socket?.remoteAddress || 'Unknown').trim();
+    const ipAddress = rawIp.replace(/^::ffff:/, '').slice(0, 64) || 'Unknown';
+
+    const ua = String(req.headers['user-agent'] || '').trim();
+    let browser = 'Web Browser';
+    if (/Edg\//i.test(ua)) browser = 'Microsoft Edge';
+    else if (/OPR\/|Opera/i.test(ua)) browser = 'Opera';
+    else if (/Firefox\//i.test(ua)) browser = 'Firefox';
+    else if (/CriOS\/|Chrome\//i.test(ua) && !/Edg\//i.test(ua)) browser = 'Chrome';
+    else if (/Safari\//i.test(ua) && !/Chrome\//i.test(ua)) browser = 'Safari';
+
+    let os = 'Unknown OS';
+    if (/iPhone/i.test(ua)) os = 'iPhone (iOS)';
+    else if (/iPad/i.test(ua)) os = 'iPad (iPadOS)';
+    else if (/Android/i.test(ua)) os = 'Android';
+    else if (/Mac OS X|Macintosh/i.test(ua)) os = 'macOS';
+    else if (/Windows NT/i.test(ua)) os = 'Windows';
+    else if (/Linux/i.test(ua)) os = 'Linux';
+
+    const deviceInfo = ua ? `${browser} on ${os}` : 'Unknown device';
+
+    const city = String(
+      req.headers['cf-ipcity'] ||
+        req.headers['x-vercel-ip-city'] ||
+        req.headers['x-appengine-city'] ||
+        req.headers['x-geo-city'] ||
+        ''
+    ).trim();
+    const region = String(
+      req.headers['cf-region'] ||
+        req.headers['x-vercel-ip-country-region'] ||
+        req.headers['x-appengine-region'] ||
+        ''
+    ).trim();
+    const country = String(
+      req.headers['cf-ipcountry'] ||
+        req.headers['x-vercel-ip-country'] ||
+        req.headers['x-appengine-country'] ||
+        req.headers['x-geo-country'] ||
+        ''
+    ).trim();
+
+    const locParts = [city, region, country].filter(
+      (part) => part && part.toUpperCase() !== 'XX' && part.toUpperCase() !== 'ZZ'
+    );
+    const approxLocation = locParts.length > 0 ? locParts.join(', ') : 'Approximate location unavailable';
+
+    return { loginTime, ipAddress, deviceInfo, approxLocation };
+  }
+
   app.post('/api/auth/login-initiate', async (req, res) => {
-    const rawEmail = typeof req.body?.email === 'string' ? req.body.email.trim().toLowerCase() : '';
+    const authUser = await verifyFirebaseBearerToken(req);
+    if (!authUser || !authUser.email) {
+      res.status(401).json({ error: 'Password authentication is required before verification.' });
+      return;
+    }
+
+    const rawEmail = authUser.email.trim().toLowerCase();
     const displayName =
-      typeof req.body?.displayName === 'string' ? req.body.displayName.trim().slice(0, 100) : '';
+      typeof req.body?.displayName === 'string' && req.body.displayName.trim()
+        ? req.body.displayName.trim().slice(0, 100)
+        : authUser.name || '';
 
     if (!isValidEmailAddress(rawEmail)) {
       res.status(400).json({ error: 'Please enter a valid email address.' });
@@ -1280,10 +1455,10 @@ async function startServer() {
     }
 
     try {
-      const tier = await resolveEmailTier(rawEmail);
+      const role = await getUserRoleAdmin(authUser.uid, rawEmail);
 
       // TIER 1: OWNER — Mandatory TOTP (NEVER send email OTP for normal Owner login)
-      if (tier.role === 'owner') {
+      if (role === 'owner') {
         const ownerState = await getOwnerTotpEnrolledByEmail();
         res.json({
           ok: true,
@@ -1296,10 +1471,10 @@ async function startServer() {
         return;
       }
 
-      // TIER 2 (Staff Admin: 5 digits, 5 min) & TIER 3 (Ordinary User: 6 digits, 10 min)
+      // TIER 2 (Staff Admin: 5 digits, 15 min) & TIER 3 (Ordinary User: 6 digits, 15 min)
       const otpResult = await issueTierEmailOtp({
         email: rawEmail,
-        role: tier.role,
+        role,
         displayName,
       });
 
@@ -1314,7 +1489,7 @@ async function startServer() {
       res.json({
         ok: true,
         method: 'email_otp',
-        role: tier.role,
+        role,
         email: rawEmail,
         codeLength: otpResult.codeLength,
         expiresInSeconds: otpResult.expiresInSeconds,
@@ -1328,9 +1503,17 @@ async function startServer() {
   });
 
   app.post('/api/auth/resend-otp', async (req, res) => {
-    const rawEmail = typeof req.body?.email === 'string' ? req.body.email.trim().toLowerCase() : '';
+    const authUser = await verifyFirebaseBearerToken(req);
+    if (!authUser || !authUser.email) {
+      res.status(401).json({ error: 'Authentication required to resend verification code.' });
+      return;
+    }
+
+    const rawEmail = authUser.email.trim().toLowerCase();
     const displayName =
-      typeof req.body?.displayName === 'string' ? req.body.displayName.trim().slice(0, 100) : '';
+      typeof req.body?.displayName === 'string' && req.body.displayName.trim()
+        ? req.body.displayName.trim().slice(0, 100)
+        : authUser.name || '';
 
     if (!isValidEmailAddress(rawEmail)) {
       res.status(400).json({ error: 'Please enter a valid email address.' });
@@ -1345,8 +1528,8 @@ async function startServer() {
     }
 
     try {
-      const tier = await resolveEmailTier(rawEmail);
-      const role: 'staff' | 'user' = tier.role === 'staff' ? 'staff' : 'user';
+      const resolved = await getUserRoleAdmin(authUser.uid, rawEmail);
+      const role: 'staff' | 'user' = resolved === 'staff' ? 'staff' : 'user';
       const result = await issueTierEmailOtp({
         email: rawEmail,
         role,
@@ -1378,10 +1561,18 @@ async function startServer() {
   });
 
   app.post('/api/auth/verify-email-otp', async (req, res) => {
-    const rawEmail = typeof req.body?.email === 'string' ? req.body.email.trim().toLowerCase() : '';
+    const authUser = await verifyFirebaseBearerToken(req);
+    if (!authUser || !authUser.email) {
+      res.status(401).json({ error: 'Password authentication is required before verifying OTP.' });
+      return;
+    }
+
+    const rawEmail = authUser.email.trim().toLowerCase();
     const code = typeof req.body?.code === 'string' ? req.body.code.trim() : '';
     const displayName =
-      typeof req.body?.displayName === 'string' ? req.body.displayName.trim().slice(0, 100) : '';
+      typeof req.body?.displayName === 'string' && req.body.displayName.trim()
+        ? req.body.displayName.trim().slice(0, 100)
+        : authUser.name || '';
     const username =
       typeof req.body?.username === 'string' ? req.body.username.trim().slice(0, 30) : '';
 
@@ -1410,6 +1601,24 @@ async function startServer() {
         return;
       }
 
+      // Reset inactivity timer on fresh OTP verification
+      resetUserSessionActivity(result.uid);
+
+      // Immediately dispatch Staff/Second Admin login alert email (non-blocking)
+      if (result.role === 'staff') {
+        const loginMeta = extractClientLoginDetails(req);
+        void sendStaffLoginNotificationEmail({
+          to: result.email,
+          loginTime: loginMeta.loginTime,
+          ipAddress: loginMeta.ipAddress,
+          deviceInfo: loginMeta.deviceInfo,
+          approxLocation: loginMeta.approxLocation,
+        }).catch((notifyErr) => {
+          const notifyMsg = notifyErr instanceof Error ? notifyErr.message : String(notifyErr);
+          console.error('[ThreeTierAuth] Staff login notification email failed:', notifyMsg);
+        });
+      }
+
       res.json({
         ok: true,
         role: result.role,
@@ -1421,6 +1630,116 @@ async function startServer() {
       const msg = err instanceof Error ? err.message : 'Unable to verify email code.';
       console.error('[ThreeTierAuth] verify-email-otp failed:', msg);
       res.status(500).json({ error: 'Unable to verify code right now. Please try again.' });
+    }
+  });
+
+  // Session inactivity heartbeat & explicit server logout cleanup
+  app.post('/api/auth/session-activity', async (req, res) => {
+    const authUser = await verifyFirebaseBearerToken(req);
+    if (!authUser || !authUser.email) {
+      res.status(401).json({ error: 'Authentication required.' });
+      return;
+    }
+    try {
+      const role = await getUserRoleAdmin(authUser.uid, authUser.email);
+      const check = verifyAndTouchSessionActivity({
+        uid: authUser.uid,
+        role,
+        authTimeSec: authUser.authTimeSec,
+      });
+      if (check.expired) {
+        res.status(401).json({
+          code: 'SESSION_IDLE_TIMEOUT',
+          error: check.message || 'Session expired due to inactivity. Please sign in again.',
+        });
+        return;
+      }
+      res.json({ ok: true, role, timeoutMs: check.timeoutMs });
+    } catch {
+      res.json({ ok: true });
+    }
+  });
+
+  app.post('/api/auth/session-logout', async (req, res) => {
+    const authUser = await verifyFirebaseBearerToken(req);
+    if (authUser?.uid) {
+      clearUserSessionActivity(authUser.uid);
+    }
+    res.json({ ok: true });
+  });
+
+  // One-time Staff Invite Completion + Official Resend Welcome Email
+  app.post('/api/auth/staff/complete-invite', async (req, res) => {
+    const authUser = await verifyFirebaseBearerToken(req);
+    if (!authUser || !authUser.email) {
+      res.status(401).json({ error: 'Please authenticate with your invited email first.' });
+      return;
+    }
+
+    if (!isAdminFirestoreConfigured()) {
+      res.status(503).json({
+        code: 'ADMIN_SDK_NOT_CONFIGURED',
+        error: 'Server admin credentials are not configured yet.',
+      });
+      return;
+    }
+
+    const token = typeof req.body?.token === 'string' ? req.body.token.trim() : '';
+    const displayName =
+      typeof req.body?.displayName === 'string' && req.body.displayName.trim()
+        ? req.body.displayName.trim().slice(0, 80)
+        : authUser.name || authUser.email.split('@')[0] || 'Staff Member';
+
+    if (!/^[a-zA-Z0-9_-]{16,128}$/.test(token)) {
+      res.status(400).json({ error: 'Invalid staff invitation token.' });
+      return;
+    }
+
+    try {
+      const activated = await completeStaffInviteAdmin({
+        uid: authUser.uid,
+        email: authUser.email,
+        displayName,
+        token,
+      });
+
+      resetUserSessionActivity(activated.uid);
+
+      let welcomeEmailSent = false;
+      try {
+        const emailResult = await sendStaffWelcomeEmail({
+          to: activated.email,
+          staffName: activated.displayName,
+        });
+        welcomeEmailSent = emailResult.sent;
+      } catch (mailErr) {
+        const mailMsg = mailErr instanceof Error ? mailErr.message : String(mailErr);
+        console.warn('[StaffInvite] Official welcome email failed:', mailMsg);
+      }
+
+      void recordAdminActionLog({
+        actorUid: activated.uid,
+        actorEmail: activated.email,
+        actorRole: 'staff',
+        action: 'Activated Staff Support Account',
+        target: activated.email,
+        details: welcomeEmailSent
+          ? 'Completed one-time password setup and sent official Welcome Email'
+          : 'Completed one-time password setup',
+      });
+
+      res.json({
+        ok: true,
+        role: 'staff',
+        uid: activated.uid,
+        email: activated.email,
+        displayName: activated.displayName,
+        customToken: activated.customToken,
+        welcomeEmailSent,
+      });
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Unable to activate staff invitation.';
+      res.status(400).json({ error: msg });
     }
   });
 
@@ -1438,7 +1757,7 @@ async function startServer() {
         totpEnabled: status.totpEnabled,
         remainingBackupCodes: status.remainingBackupCodes,
         lockedUntilMs: status.lockedUntilMs,
-        sessionTotpVerified: authUser.totpVerified,
+        sessionTotpVerified: authUser.totpVerified || authUser.webauthnVerified,
         adminReady: isAdminFirestoreConfigured(),
       });
     } catch (err) {
@@ -1531,6 +1850,8 @@ async function startServer() {
         return;
       }
 
+      resetUserSessionActivity(authUser.uid);
+
       res.json({
         ok: true,
         role: 'owner',
@@ -1546,36 +1867,418 @@ async function startServer() {
   });
 
   // =========================================================================
+  // Passkeys / WebAuthn Biometric Authentication (/api/auth/webauthn)
+  // Face ID, Touch ID, Android Fingerprint/Face Unlock, Windows Hello
+  // =========================================================================
+  const webauthnPublicRateMap = new Map<string, { count: number; resetAtMs: number }>();
+
+  function checkWebAuthnRateLimit(req: express.Request): boolean {
+    const meta = extractClientLoginDetails(req);
+    const key = meta.ipAddress || 'unknown';
+    const now = Date.now();
+    const existing = webauthnPublicRateMap.get(key);
+    if (!existing || existing.resetAtMs <= now) {
+      webauthnPublicRateMap.set(key, { count: 1, resetAtMs: now + 60_000 });
+      if (webauthnPublicRateMap.size > 1000) webauthnPublicRateMap.clear();
+      return true;
+    }
+    if (existing.count >= 25) {
+      return false;
+    }
+    existing.count += 1;
+    return true;
+  }
+
+  app.get('/api/auth/webauthn/passkeys', async (req, res) => {
+    const authUser = await verifyFirebaseBearerToken(req);
+    if (!authUser) {
+      res.status(401).json({ error: 'Authentication required to view registered passkeys.' });
+      return;
+    }
+    if (!isAdminFirestoreConfigured()) {
+      res.json({ ok: true, passkeys: [], configured: false });
+      return;
+    }
+    try {
+      const passkeys = await listUserPublicPasskeysAdmin(authUser.uid);
+      res.json({ ok: true, passkeys, configured: true });
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Unable to load biometric devices.';
+      console.error('[WebAuthn] list passkeys failed:', msg);
+      res.status(500).json({ error: 'Unable to load biometric devices right now.' });
+    }
+  });
+
+  app.delete('/api/auth/webauthn/passkeys/:credentialId', async (req, res) => {
+    const authUser = await verifyFirebaseBearerToken(req);
+    if (!authUser) {
+      res.status(401).json({ error: 'Authentication required to remove a biometric device.' });
+      return;
+    }
+    const credentialId = String(req.params.credentialId || '').trim();
+    if (!credentialId) {
+      res.status(400).json({ error: 'Invalid passkey identifier.' });
+      return;
+    }
+    try {
+      const result = await deleteUserPasskeyAdmin(authUser.uid, credentialId);
+      if (!result.deleted) {
+        res.status(404).json({ error: 'Biometric device not found.' });
+        return;
+      }
+      res.json({ ok: true, success: true, credentialId });
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Unable to remove biometric device.';
+      console.error('[WebAuthn] delete passkey failed:', msg);
+      res.status(500).json({ error: msg });
+    }
+  });
+
+  app.post('/api/auth/webauthn/register-options', async (req, res) => {
+    const authUser = await verifyFirebaseBearerToken(req);
+    if (!authUser || !authUser.email) {
+      res.status(401).json({ error: 'Please sign in before enabling Biometric Sign-In.' });
+      return;
+    }
+    try {
+      const options = await createWebAuthnRegistrationOptions({
+        req,
+        uid: authUser.uid,
+        email: authUser.email,
+        displayName: authUser.name || authUser.email,
+      });
+      res.json(options);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Unable to start biometric setup.';
+      console.error('[WebAuthn] register-options failed:', msg);
+      res.status(isAdminFirestoreConfigured() ? 500 : 503).json({ error: msg });
+    }
+  });
+
+  app.post('/api/auth/webauthn/verify-registration', async (req, res) => {
+    const authUser = await verifyFirebaseBearerToken(req);
+    if (!authUser || !authUser.email) {
+      res.status(401).json({ error: 'Please sign in before completing Biometric Sign-In setup.' });
+      return;
+    }
+    const payload =
+      req.body && typeof req.body === 'object' && 'response' in req.body && req.body.credential
+        ? req.body.credential
+        : req.body?.response && req.body?.id
+          ? req.body
+          : req.body?.attestationResponse;
+
+    if (!payload || typeof payload !== 'object' || !payload.id || !payload.response) {
+      res.status(400).json({ error: 'Invalid biometric registration response.' });
+      return;
+    }
+
+    const deviceNameOverride =
+      typeof req.body?.deviceName === 'string' ? req.body.deviceName.trim() : undefined;
+
+    try {
+      const passkey = await verifyAndSaveWebAuthnRegistration({
+        req,
+        uid: authUser.uid,
+        email: authUser.email,
+        response: payload,
+        deviceNameOverride,
+      });
+      res.json({
+        ok: true,
+        success: true,
+        message: 'Biometric login enabled successfully!',
+        passkey,
+      });
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Unable to verify biometric registration.';
+      console.error('[WebAuthn] verify-registration failed:', msg);
+      res.status(400).json({ error: msg });
+    }
+  });
+
+  app.post('/api/auth/webauthn/auth-options', async (req, res) => {
+    if (!checkWebAuthnRateLimit(req)) {
+      res.status(429).json({ error: 'Too many sign-in attempts. Please wait a minute and retry.' });
+      return;
+    }
+    const rawEmail = typeof req.body?.email === 'string' ? req.body.email.trim().toLowerCase() : '';
+
+    try {
+      let targetUid: string | null = null;
+      if (rawEmail) {
+        if (!isValidEmailAddress(rawEmail)) {
+          res.status(400).json({ error: 'Please enter a valid email address or leave it blank.' });
+          return;
+        }
+        const userRecord = await findAuthUserByEmailAdmin(rawEmail);
+        if (!userRecord) {
+          res.status(404).json({
+            error:
+              'No biometric passkey is registered for this email yet. Sign in with your password and enable Biometric Sign-In in settings.',
+          });
+          return;
+        }
+        targetUid = userRecord.uid;
+      }
+
+      const options = await createWebAuthnAuthenticationOptions({
+        req,
+        uid: targetUid,
+      });
+      res.json(options);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Unable to start biometric sign-in.';
+      if (msg === 'NO_PASSKEY_FOR_ACCOUNT') {
+        res.status(404).json({
+          error:
+            'No biometric passkey is registered for this account yet. Sign in with your password and enable Biometric Sign-In in settings.',
+        });
+        return;
+      }
+      console.error('[WebAuthn] auth-options failed:', msg);
+      res.status(isAdminFirestoreConfigured() ? 500 : 503).json({ error: msg });
+    }
+  });
+
+  app.post('/api/auth/webauthn/verify-auth', async (req, res) => {
+    if (!checkWebAuthnRateLimit(req)) {
+      res.status(429).json({ error: 'Too many sign-in attempts. Please wait a minute and retry.' });
+      return;
+    }
+
+    const payload =
+      req.body && typeof req.body === 'object' && req.body.id && req.body.response
+        ? req.body
+        : req.body?.assertionResponse;
+
+    if (!payload || typeof payload !== 'object' || !payload.id || !payload.response) {
+      res.status(400).json({ error: 'Invalid biometric sign-in response.' });
+      return;
+    }
+
+    try {
+      const verified = await verifyWebAuthnAuthentication({ response: payload });
+      const authUser = await findAuthUserByUidAdmin(verified.uid);
+      if (!authUser || !authUser.email) {
+        res.status(404).json({ error: 'Account linked to this passkey was not found.' });
+        return;
+      }
+
+      const role = await getUserRoleAdmin(authUser.uid, authUser.email);
+
+      if (role === 'user' && !authUser.emailVerified) {
+        await markUserEmailVerifiedAdmin(authUser.uid).catch(() => {});
+      }
+
+      const claims: Record<string, unknown> =
+        role === 'owner'
+          ? {
+              role: 'owner',
+              totpVerified: true,
+              webauthnVerified: true,
+              totpVerifiedAt: Date.now(),
+            }
+          : role === 'staff'
+            ? {
+                role: 'staff',
+                otpVerified: true,
+                webauthnVerified: true,
+                otpVerifiedAt: Date.now(),
+              }
+            : {
+                role: 'user',
+                otpVerified: true,
+                webauthnVerified: true,
+              };
+
+      const customToken = await createCustomAuthTokenAdmin(authUser.uid, claims);
+
+      resetUserSessionActivity(authUser.uid);
+
+      // Keep Staff login notification alerts active even for biometric logins
+      if (role === 'staff') {
+        const loginMeta = extractClientLoginDetails(req);
+        void sendStaffLoginNotificationEmail({
+          to: authUser.email,
+          loginTime: loginMeta.loginTime,
+          ipAddress: loginMeta.ipAddress,
+          deviceInfo: `${verified.deviceName} (${loginMeta.deviceInfo})`,
+          approxLocation: loginMeta.approxLocation,
+        }).catch((notifyErr) => {
+          const notifyMsg = notifyErr instanceof Error ? notifyErr.message : String(notifyErr);
+          console.error('[WebAuthn] Staff login notification email failed:', notifyMsg);
+        });
+      }
+
+      res.json({
+        ok: true,
+        success: true,
+        role,
+        uid: authUser.uid,
+        email: authUser.email,
+        deviceName: verified.deviceName,
+        customToken,
+        redirectTo: role === 'owner' || role === 'staff' ? '/admin' : '/',
+      });
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Biometric sign-in verification failed.';
+      console.error('[WebAuthn] verify-auth failed:', msg);
+      res.status(401).json({ error: msg });
+    }
+  });
+
+  // =========================================================================
   // Admin Dashboard Backend Data & Action Endpoints (Firebase Admin SDK)
   // Bypasses client Firestore rules safely behind strict verifyAdmin / verifyOwner
   // =========================================================================
   app.get('/api/admin/overview', verifyAdmin, async (_req, res) => {
+    const adminRole = res.locals.adminRole as 'owner' | 'staff';
+    const adminUser = res.locals.adminUser as VerifiedAdminToken;
+    const isOwner = adminRole === 'owner';
+
+    const smsCfg = getSmsProviderConfig();
+    const paystackCfg = getPaystackConfigStatus();
+    const monnifyCfg = getMonnifyConfigStatus();
+    const cryptoCfg = getCryptoConfigStatus();
+    const clubkonnectCfg = getClubkonnectConfigStatus();
+    const reloadlyCfg = getReloadlyConfigStatus();
+    const emailCfg = getThreeTierEmailConfig();
+
+    const gatewayStatus = {
+      sms: { configured: smsCfg.configured, provider: smsCfg.provider },
+      paystack: paystackCfg.configured,
+      monnify: monnifyCfg.configured,
+      crypto: cryptoCfg.configured,
+      clubkonnect: clubkonnectCfg.configured,
+      reloadly: reloadlyCfg.configured,
+      emailOtp: emailCfg.configured,
+    };
+
+    if (!isAdminFirestoreConfigured()) {
+      res.status(503).json({
+        code: 'ADMIN_SDK_NOT_CONFIGURED',
+        error: 'The admin database connection is not configured on this server yet.',
+        smsStatus: { configured: smsCfg.configured, provider: smsCfg.provider },
+        gatewayStatus,
+      });
+      return;
+    }
+
+    try {
+      const [overview, smsBalance] = await Promise.all([
+        getAdminOverviewData(isOwner, adminUser?.uid),
+        isOwner ? getLiveSmsProviderBalance() : Promise.resolve(null),
+      ]);
+      res.json({
+        ok: true,
+        ...overview,
+        smsStatus: { configured: smsCfg.configured, provider: smsCfg.provider },
+        smsBalance,
+        gatewayStatus,
+      });
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Unable to load admin overview.';
+      console.error('[AdminAPI] GET /api/admin/overview failed:', msg);
+      res.status(500).json({ error: 'Unable to load dashboard metrics right now. Please retry.' });
+    }
+  });
+
+  app.get('/api/admin/payments', verifyOwner, async (_req, res) => {
+    if (!isAdminFirestoreConfigured()) {
+      res.status(503).json({
+        code: 'ADMIN_SDK_NOT_CONFIGURED',
+        error: 'The admin database connection is not configured on this server yet.',
+      });
+      return;
+    }
+    try {
+      const data = await getAdminPaymentsData();
+      res.json({ ok: true, ...data });
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Unable to load payments.';
+      console.error('[AdminAPI] GET /api/admin/payments failed:', msg);
+      res.status(500).json({ error: 'Unable to load payments right now. Please retry.' });
+    }
+  });
+
+  app.get('/api/admin/action-logs', verifyAdmin, async (_req, res) => {
+    const adminRole = res.locals.adminRole as 'owner' | 'staff';
+    const adminUser = res.locals.adminUser as VerifiedAdminToken;
+    if (!isAdminFirestoreConfigured()) {
+      res.status(503).json({
+        code: 'ADMIN_SDK_NOT_CONFIGURED',
+        error: 'The admin database connection is not configured on this server yet.',
+      });
+      return;
+    }
+    try {
+      const data = await getAdminActionLogsData(adminUser.uid, adminRole === 'owner');
+      res.json({ ok: true, ...data });
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Unable to load action log.';
+      console.error('[AdminAPI] GET /api/admin/action-logs failed:', msg);
+      res.status(500).json({ error: 'Unable to load action log right now. Please retry.' });
+    }
+  });
+
+  app.get('/api/admin/tickets', verifyAdmin, async (_req, res) => {
+    if (!isAdminFirestoreConfigured()) {
+      res.status(503).json({
+        code: 'ADMIN_SDK_NOT_CONFIGURED',
+        error: 'The admin database connection is not configured on this server yet.',
+      });
+      return;
+    }
+
+    try {
+      const data = await getAdminTicketsData();
+      res.json({ ok: true, ...data });
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Unable to load tickets.';
+      console.error('[AdminAPI] GET /api/admin/tickets failed:', msg);
+      res.status(500).json({ error: 'Unable to load support tickets right now. Please retry.' });
+    }
+  });
+
+  app.get('/api/admin/orders', verifyAdmin, async (_req, res) => {
     const adminRole = res.locals.adminRole as 'owner' | 'staff';
     const isOwner = adminRole === 'owner';
 
     if (!isAdminFirestoreConfigured()) {
       res.status(503).json({
         code: 'ADMIN_SDK_NOT_CONFIGURED',
-        error:
-          'Server database credentials (FIREBASE_SERVICE_ACCOUNT) are not configured on this server.',
+        error: 'The admin database connection is not configured on this server yet.',
       });
       return;
     }
 
     try {
-      const overview = await getAdminOverviewData(isOwner);
-      const smsCfg = isOwner ? getSmsProviderConfig() : null;
-      res.json({
-        ok: true,
-        ...overview,
-        smsStatus: smsCfg
-          ? { configured: smsCfg.configured, provider: smsCfg.provider }
-          : null,
-      });
+      const data = await getAdminOrdersData(isOwner);
+      res.json({ ok: true, ...data });
     } catch (err) {
-      const msg = err instanceof Error ? err.message : 'Unable to load admin overview.';
-      console.error('[AdminAPI] GET /api/admin/overview failed:', msg);
-      res.status(500).json({ error: 'Unable to load dashboard metrics right now.' });
+      const msg = err instanceof Error ? err.message : 'Unable to load orders.';
+      console.error('[AdminAPI] GET /api/admin/orders failed:', msg);
+      res.status(500).json({ error: 'Unable to load orders right now. Please retry.' });
+    }
+  });
+
+  app.get('/api/admin/users', verifyOwner, async (_req, res) => {
+    if (!isAdminFirestoreConfigured()) {
+      res.status(503).json({
+        code: 'ADMIN_SDK_NOT_CONFIGURED',
+        error: 'The admin database connection is not configured on this server yet.',
+      });
+      return;
+    }
+
+    try {
+      const data = await getAdminUsersData();
+      res.json({ ok: true, ...data });
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Unable to load users.';
+      console.error('[AdminAPI] GET /api/admin/users failed:', msg);
+      res.status(500).json({ error: 'Unable to load user accounts right now. Please retry.' });
     }
   });
 
@@ -1603,6 +2306,16 @@ async function startServer() {
         status,
         adminReply,
       });
+      const adminUser = res.locals.adminUser as VerifiedAdminToken;
+      const adminRole = res.locals.adminRole as 'owner' | 'staff';
+      void recordAdminActionLog({
+        actorUid: adminUser.uid,
+        actorEmail: adminUser.email,
+        actorRole: adminRole,
+        action: 'Updated Ticket',
+        target: ticketId,
+        details: `Marked ticket ${status}${adminReply.trim() ? ' with reply' : ''}`,
+      });
       res.json({ ok: true, ownerId, ticketId, status, adminReply: adminReply.trim() || null });
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Unable to update ticket.';
@@ -1626,11 +2339,623 @@ async function startServer() {
 
     try {
       await resolveOrderAdmin({ ownerId, orderId, channelId });
+      const adminUser = res.locals.adminUser as VerifiedAdminToken;
+      const adminRole = res.locals.adminRole as 'owner' | 'staff';
+      void recordAdminActionLog({
+        actorUid: adminUser.uid,
+        actorEmail: adminUser.email,
+        actorRole: adminRole,
+        action: 'Resolved SMS Order',
+        target: orderId,
+        details: 'Marked active number order as completed',
+      });
+      const forwardedFor = req.headers['x-forwarded-for'];
+      const rawForwarded = Array.isArray(forwardedFor)
+        ? forwardedFor[0]
+        : typeof forwardedFor === 'string'
+          ? forwardedFor.split(',')[0]
+          : '';
+      const requestIp = (rawForwarded || req.ip || req.socket?.remoteAddress || 'Unknown').trim();
+      void recordSensitiveStaffActivity({
+        action: 'Order Status Altered',
+        staffId: adminUser.uid,
+        staffName: adminUser.name || adminUser.email,
+        staffEmail: adminUser.email,
+        staffRole: adminRole,
+        targetUser: ownerId,
+        transactionRef: orderId,
+        amountNaira: null,
+        reason: 'Marked active SMS number order as completed',
+        ipAddress: requestIp,
+        notifyOwner: false,
+      });
       res.json({ ok: true, ownerId, orderId, status: 'completed' });
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Unable to resolve order.';
       console.error('[AdminAPI] Resolve order failed:', msg);
       res.status(500).json({ error: 'Unable to resolve order right now.' });
+    }
+  });
+
+  // =========================================================================
+  // Operational & Security Systems:
+  // 1) Strict Refund Accountability (refund_logs)
+  // 2) Provider Health Monitoring (SMSPool & Clubkonnect -> system_status/providers)
+  // 3) Customer Dispute Management (Staff Desk)
+  // 4) Owner Real-Time Notifications & Immutable Staff Activity Log
+  // =========================================================================
+  const extractClientIp = (req: express.Request): string => {
+    const forwardedFor = req.headers['x-forwarded-for'];
+    const rawForwarded = Array.isArray(forwardedFor)
+      ? forwardedFor[0]
+      : typeof forwardedFor === 'string'
+        ? forwardedFor.split(',')[0]
+        : '';
+    return (rawForwarded || req.ip || req.socket?.remoteAddress || 'Unknown').trim();
+  };
+
+  app.get('/api/admin/providers/health', verifyAdmin, async (req, res) => {
+    const adminRole = res.locals.adminRole as 'owner' | 'staff';
+    try {
+      if (String(req.query.refresh || '') === '1' || String(req.query.refresh || '') === 'true') {
+        await runProviderHealthChecks();
+      }
+      res.json({
+        ok: true,
+        providers: getProviderHealthSnapshot(adminRole === 'owner'),
+        services: getPublicServicesOperationalStatus(),
+      });
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Unable to fetch provider health.';
+      res.status(500).json({ error: msg });
+    }
+  });
+
+  app.post('/api/admin/providers/health/check', verifyAdmin, async (_req, res) => {
+    const adminRole = res.locals.adminRole as 'owner' | 'staff';
+    try {
+      await runProviderHealthChecks();
+      res.json({
+        ok: true,
+        providers: getProviderHealthSnapshot(adminRole === 'owner'),
+        services: getPublicServicesOperationalStatus(),
+      });
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Unable to run provider health check.';
+      res.status(500).json({ error: msg });
+    }
+  });
+
+  app.get('/api/admin/disputes', verifyAdmin, async (_req, res) => {
+    try {
+      const data = await listDisputesAdmin();
+      res.json({
+        ok: true,
+        disputes: data.disputes,
+        refundReasons: PRIMARY_REFUND_REASONS,
+      });
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Unable to load customer disputes.';
+      res.status(500).json({ error: msg });
+    }
+  });
+
+  app.post('/api/disputes', async (req, res) => {
+    const authUser = await verifyFirebaseBearerToken(req);
+    if (!authUser || !authUser.email) {
+      res.status(401).json({ error: 'Please sign in to submit a dispute.' });
+      return;
+    }
+
+    const orderId = typeof req.body?.orderId === 'string' ? req.body.orderId.trim() : '';
+    const complaint = typeof req.body?.complaint === 'string' ? req.body.complaint.trim() : '';
+    const orderSource = req.body?.orderSource === 'service' ? 'service' : 'sms';
+    const rawServiceType = typeof req.body?.serviceType === 'string' ? req.body.serviceType.trim() : 'SMS';
+    const allowedServices: DisputeServiceType[] = [
+      'SMS',
+      'Airtime',
+      'Data',
+      'Electricity',
+      'Cable',
+      'Gift Card',
+    ];
+    const serviceType = allowedServices.includes(rawServiceType as DisputeServiceType)
+      ? (rawServiceType as DisputeServiceType)
+      : 'SMS';
+
+    if (!orderId || orderId.length > 128) {
+      res.status(400).json({ error: 'Please provide a valid order ID.' });
+      return;
+    }
+    if (complaint.length < 5 || complaint.length > 1000) {
+      res.status(400).json({ error: 'Please describe your issue (5–1000 characters).' });
+      return;
+    }
+
+    try {
+      const dispute = await createCustomerDisputeAdmin({
+        customerUserId: authUser.uid,
+        customerEmail: authUser.email,
+        orderId,
+        orderSource,
+        serviceType,
+        complaint,
+      });
+      res.status(201).json({ ok: true, dispute });
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Unable to open dispute right now.';
+      res.status(500).json({ error: msg });
+    }
+  });
+
+  app.post('/api/admin/disputes', verifyAdmin, async (req, res) => {
+    const customerUserId =
+      typeof req.body?.customerUserId === 'string' ? req.body.customerUserId.trim() : '';
+    const customerEmail =
+      typeof req.body?.customerEmail === 'string' ? req.body.customerEmail.trim().toLowerCase() : '';
+    const orderId = typeof req.body?.orderId === 'string' ? req.body.orderId.trim() : '';
+    const complaint = typeof req.body?.complaint === 'string' ? req.body.complaint.trim() : '';
+    const orderSource = req.body?.orderSource === 'service' ? 'service' : 'sms';
+    const rawServiceType = typeof req.body?.serviceType === 'string' ? req.body.serviceType.trim() : 'SMS';
+    const allowedServices: DisputeServiceType[] = [
+      'SMS',
+      'Airtime',
+      'Data',
+      'Electricity',
+      'Cable',
+      'Gift Card',
+    ];
+    const serviceType = allowedServices.includes(rawServiceType as DisputeServiceType)
+      ? (rawServiceType as DisputeServiceType)
+      : 'SMS';
+    const amountNaira = Number(req.body?.amountNaira ?? 0);
+
+    if (!SAFE_DOC_ID_RE.test(customerUserId) || !orderId || !complaint) {
+      res.status(400).json({ error: 'Customer UID, Order ID, and complaint description are required.' });
+      return;
+    }
+
+    try {
+      const dispute = await createCustomerDisputeAdmin({
+        customerUserId,
+        customerEmail: customerEmail || 'customer@twele.co',
+        orderId,
+        orderSource,
+        serviceType,
+        complaint,
+        amountNaira: Number.isFinite(amountNaira) && amountNaira > 0 ? amountNaira : undefined,
+      });
+      res.status(201).json({ ok: true, dispute });
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Unable to create dispute record.';
+      res.status(500).json({ error: msg });
+    }
+  });
+
+  app.post('/api/admin/disputes/:disputeId/check-provider', verifyAdmin, async (req, res) => {
+    const disputeId = String(req.params.disputeId || '').trim();
+    if (!SAFE_DOC_ID_RE.test(disputeId)) {
+      res.status(400).json({ error: 'Invalid dispute ID.' });
+      return;
+    }
+    const adminUser = res.locals.adminUser as VerifiedAdminToken;
+    try {
+      const result = await checkDisputeProviderStatusAdmin({
+        disputeId,
+        staffAdminId: adminUser.uid,
+        staffAdminName: adminUser.name || adminUser.email,
+      });
+      res.json({ ok: true, ...result });
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Unable to check provider status.';
+      res.status(500).json({ error: msg });
+    }
+  });
+
+  // Direct dispute refund execution is STRICTLY OWNER-ONLY (Staff must submit a Refund Request)
+  app.post('/api/admin/disputes/:disputeId/refund', verifyOwner, async (req, res) => {
+    const disputeId = String(req.params.disputeId || '').trim();
+    if (!SAFE_DOC_ID_RE.test(disputeId)) {
+      res.status(400).json({ error: 'Invalid dispute ID.' });
+      return;
+    }
+    const ownerUser = res.locals.ownerUser as VerifiedAdminToken;
+
+    const orderSource = req.body?.orderSource === 'service' ? 'service' : 'sms';
+    const originalTransactionRef =
+      typeof req.body?.originalTransactionRef === 'string'
+        ? req.body.originalTransactionRef.trim()
+        : typeof req.body?.orderId === 'string'
+          ? req.body.orderId.trim()
+          : '';
+    const transactionRef =
+      typeof req.body?.transactionRef === 'string' ? req.body.transactionRef.trim() : undefined;
+    const customerUserId =
+      typeof req.body?.customerUserId === 'string'
+        ? req.body.customerUserId.trim()
+        : typeof req.body?.customerUid === 'string'
+          ? req.body.customerUid.trim()
+          : '';
+    const amountNaira = Number(req.body?.amountNaira ?? req.body?.amountRefunded ?? req.body?.amount);
+    const reason = typeof req.body?.reason === 'string' ? req.body.reason.trim() : '';
+    const notes = typeof req.body?.notes === 'string' ? req.body.notes.trim() : '';
+
+    try {
+      const result = await issueStrictWalletRefund({
+        orderSource,
+        originalTransactionRef,
+        transactionRef,
+        customerUserId,
+        amountNaira,
+        reason,
+        notes,
+        disputeId,
+        staffAdminId: ownerUser.uid,
+        staffAdminName: ownerUser.name || ownerUser.email,
+        staffAdminEmail: ownerUser.email,
+        staffAdminRole: 'owner',
+        ipAddress: extractClientIp(req),
+      });
+
+      void recordAdminActionLog({
+        actorUid: ownerUser.uid,
+        actorEmail: ownerUser.email,
+        actorRole: 'owner',
+        action: 'Issued Wallet Refund',
+        target: `${originalTransactionRef} (${result.refundAudit.refundId})`,
+        details: `₦${result.refundAudit.amountRefunded.toLocaleString('en-NG')} · ${reason}`,
+      });
+
+      res.json({
+        ok: true,
+        refundAudit: result.refundAudit,
+        newCustomerBalanceKobo: result.newCustomerBalanceKobo,
+      });
+    } catch (err) {
+      if (err instanceof RefundValidationError) {
+        res.status(err.statusCode).json({ error: err.message });
+        return;
+      }
+      const msg = err instanceof Error ? err.message : 'Unable to process refund right now.';
+      console.error('[AdminAPI] Dispute refund failed:', msg);
+      res.status(500).json({ error: msg });
+    }
+  });
+
+  app.post('/api/admin/disputes/:disputeId/resolve', verifyAdmin, async (req, res) => {
+    const disputeId = String(req.params.disputeId || '').trim();
+    if (!SAFE_DOC_ID_RE.test(disputeId)) {
+      res.status(400).json({ error: 'Invalid dispute ID.' });
+      return;
+    }
+    const adminUser = res.locals.adminUser as VerifiedAdminToken;
+    const adminRole = res.locals.adminRole as 'owner' | 'staff';
+    const resolutionReason =
+      typeof req.body?.resolutionReason === 'string'
+        ? req.body.resolutionReason.trim()
+        : typeof req.body?.reason === 'string'
+          ? req.body.reason.trim()
+          : '';
+    const resolutionNote =
+      typeof req.body?.resolutionNote === 'string'
+        ? req.body.resolutionNote.trim()
+        : typeof req.body?.notes === 'string'
+          ? req.body.notes.trim()
+          : '';
+
+    try {
+      const result = await markDisputeResolvedAdmin({
+        disputeId,
+        resolutionReason,
+        resolutionNote,
+        staffAdminId: adminUser.uid,
+        staffAdminName: adminUser.name || adminUser.email,
+        staffAdminEmail: adminUser.email,
+        staffAdminRole: adminRole,
+        ipAddress: extractClientIp(req),
+      });
+      void recordAdminActionLog({
+        actorUid: adminUser.uid,
+        actorEmail: adminUser.email,
+        actorRole: adminRole,
+        action: 'Resolved Customer Dispute',
+        target: disputeId,
+        details: `${result.resolutionReason}: ${result.resolutionNote}`,
+      });
+      res.json({ ok: true, ...result });
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Unable to resolve dispute.';
+      res.status(400).json({ error: msg });
+    }
+  });
+
+  app.post('/api/admin/disputes/:disputeId/reject', verifyAdmin, async (req, res) => {
+    const disputeId = String(req.params.disputeId || '').trim();
+    if (!SAFE_DOC_ID_RE.test(disputeId)) {
+      res.status(400).json({ error: 'Invalid dispute ID.' });
+      return;
+    }
+    const adminUser = res.locals.adminUser as VerifiedAdminToken;
+    const adminRole = res.locals.adminRole as 'owner' | 'staff';
+    const rejectionReason =
+      typeof req.body?.rejectionReason === 'string' ? req.body.rejectionReason.trim() : '';
+
+    try {
+      const result = await rejectDisputeAdmin({
+        disputeId,
+        rejectionReason,
+        staffAdminId: adminUser.uid,
+        staffAdminName: adminUser.name || adminUser.email,
+        staffAdminEmail: adminUser.email,
+        staffAdminRole: adminRole,
+        ipAddress: extractClientIp(req),
+      });
+      void recordAdminActionLog({
+        actorUid: adminUser.uid,
+        actorEmail: adminUser.email,
+        actorRole: adminRole,
+        action: 'Rejected Customer Dispute',
+        target: disputeId,
+        details: result.rejectionReason,
+      });
+      res.json({ ok: true, ...result });
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Unable to reject dispute.';
+      res.status(400).json({ error: msg });
+    }
+  });
+
+  // Direct wallet refund execution is STRICTLY OWNER-ONLY (Staff receives 403)
+  app.post('/api/admin/refunds', verifyOwner, async (req, res) => {
+    const ownerUser = res.locals.ownerUser as VerifiedAdminToken;
+    const orderSource = req.body?.orderSource === 'service' ? 'service' : 'sms';
+    const originalTransactionRef =
+      typeof req.body?.originalTransactionRef === 'string'
+        ? req.body.originalTransactionRef.trim()
+        : typeof req.body?.orderId === 'string'
+          ? req.body.orderId.trim()
+          : '';
+    const transactionRef =
+      typeof req.body?.transactionRef === 'string' ? req.body.transactionRef.trim() : undefined;
+    const customerUserId =
+      typeof req.body?.customerUserId === 'string'
+        ? req.body.customerUserId.trim()
+        : typeof req.body?.customerUid === 'string'
+          ? req.body.customerUid.trim()
+          : '';
+    const amountNaira = Number(req.body?.amountNaira ?? req.body?.amountRefunded ?? req.body?.amount);
+    const reason = typeof req.body?.reason === 'string' ? req.body.reason.trim() : '';
+    const notes = typeof req.body?.notes === 'string' ? req.body.notes.trim() : '';
+    const disputeId =
+      typeof req.body?.disputeId === 'string' && SAFE_DOC_ID_RE.test(req.body.disputeId.trim())
+        ? req.body.disputeId.trim()
+        : null;
+
+    try {
+      const result = await issueStrictWalletRefund({
+        orderSource,
+        originalTransactionRef,
+        transactionRef,
+        customerUserId,
+        amountNaira,
+        reason,
+        notes,
+        disputeId,
+        staffAdminId: ownerUser.uid,
+        staffAdminName: ownerUser.name || ownerUser.email,
+        staffAdminEmail: ownerUser.email,
+        staffAdminRole: 'owner',
+        ipAddress: extractClientIp(req),
+      });
+
+      void recordAdminActionLog({
+        actorUid: ownerUser.uid,
+        actorEmail: ownerUser.email,
+        actorRole: 'owner',
+        action: 'Issued Wallet Refund',
+        target: `${originalTransactionRef} (${result.refundAudit.refundId})`,
+        details: `₦${result.refundAudit.amountRefunded.toLocaleString('en-NG')} · ${reason}`,
+      });
+
+      res.status(201).json({
+        ok: true,
+        refundAudit: result.refundAudit,
+        newCustomerBalanceKobo: result.newCustomerBalanceKobo,
+      });
+    } catch (err) {
+      if (err instanceof RefundValidationError) {
+        res.status(err.statusCode).json({ error: err.message });
+        return;
+      }
+      const msg = err instanceof Error ? err.message : 'Unable to issue refund.';
+      res.status(500).json({ error: msg });
+    }
+  });
+
+  // Staff/Admin Refund Request Submission (ZERO money moves; sends instant Owner email alert)
+  app.post('/api/admin/refund-requests', verifyAdmin, async (req, res) => {
+    const adminUser = res.locals.adminUser as VerifiedAdminToken;
+    const adminRole = res.locals.adminRole as 'owner' | 'staff';
+    const orderSource = req.body?.orderSource === 'service' ? 'service' : 'sms';
+    const orderId =
+      typeof req.body?.orderId === 'string'
+        ? req.body.orderId.trim()
+        : typeof req.body?.originalTransactionRef === 'string'
+          ? req.body.originalTransactionRef.trim()
+          : '';
+    const transactionRef =
+      typeof req.body?.transactionRef === 'string' ? req.body.transactionRef.trim() : undefined;
+    const customerUserId =
+      typeof req.body?.customerUserId === 'string'
+        ? req.body.customerUserId.trim()
+        : typeof req.body?.customerUid === 'string'
+          ? req.body.customerUid.trim()
+          : '';
+    const amountNaira = Number(req.body?.amountNaira ?? req.body?.amountRefunded ?? req.body?.amount);
+    const reason = typeof req.body?.reason === 'string' ? req.body.reason.trim() : '';
+    const notes = typeof req.body?.notes === 'string' ? req.body.notes.trim() : '';
+    const disputeId =
+      typeof req.body?.disputeId === 'string' && SAFE_DOC_ID_RE.test(req.body.disputeId.trim())
+        ? req.body.disputeId.trim()
+        : null;
+    const allowedServices: DisputeServiceType[] = [
+      'SMS',
+      'Airtime',
+      'Data',
+      'Electricity',
+      'Cable',
+      'Gift Card',
+    ];
+    const rawServiceType = typeof req.body?.serviceType === 'string' ? req.body.serviceType.trim() : '';
+    const serviceType = allowedServices.includes(rawServiceType as DisputeServiceType)
+      ? (rawServiceType as DisputeServiceType)
+      : undefined;
+
+    try {
+      const requestRecord = await submitRefundRequestAdmin({
+        orderSource,
+        orderId,
+        transactionRef,
+        serviceType,
+        customerUserId,
+        amountNaira,
+        reason,
+        notes,
+        disputeId,
+        staffAdminId: adminUser.uid,
+        staffAdminName: adminUser.name || adminUser.email,
+        staffAdminEmail: adminUser.email,
+        staffAdminRole: adminRole,
+        ipAddress: extractClientIp(req),
+      });
+
+      void recordAdminActionLog({
+        actorUid: adminUser.uid,
+        actorEmail: adminUser.email,
+        actorRole: adminRole,
+        action: 'Submitted Refund Request to Owner',
+        target: `${orderId} (${requestRecord.id})`,
+        details: `Pending Owner Approval · ₦${requestRecord.amountNaira.toLocaleString('en-NG')} · ${reason}`,
+      });
+
+      res.status(201).json({
+        ok: true,
+        refundRequest: requestRecord,
+      });
+    } catch (err) {
+      if (err instanceof RefundValidationError) {
+        res.status(err.statusCode).json({ error: err.message });
+        return;
+      }
+      const msg = err instanceof Error ? err.message : 'Unable to submit refund request.';
+      res.status(500).json({ error: msg });
+    }
+  });
+
+  // Strict Owner-Only Pending Refund Approvals Hub
+  app.get('/api/admin/refund-requests', verifyOwner, async (_req, res) => {
+    try {
+      const requests = await listRefundRequestsOwnerOnly();
+      res.json({ ok: true, requests });
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Unable to load pending refund approvals.';
+      res.status(500).json({ error: msg });
+    }
+  });
+
+  app.post('/api/admin/refund-requests/:requestId/approve', verifyOwner, async (req, res) => {
+    const requestId = String(req.params.requestId || '').trim();
+    if (!SAFE_DOC_ID_RE.test(requestId)) {
+      res.status(400).json({ error: 'Invalid refund request ID.' });
+      return;
+    }
+    const ownerUser = res.locals.ownerUser as VerifiedAdminToken;
+    try {
+      const result = await approveRefundRequestOwnerOnly({
+        requestId,
+        ownerUid: ownerUser.uid,
+        ownerName: ownerUser.name || ownerUser.email,
+        ownerEmail: ownerUser.email,
+        ipAddress: extractClientIp(req),
+      });
+
+      void recordAdminActionLog({
+        actorUid: ownerUser.uid,
+        actorEmail: ownerUser.email,
+        actorRole: 'owner',
+        action: 'Approved Refund Request',
+        target: `${requestId} -> ${result.refundAudit.refundId}`,
+        details: `Credited ₦${result.refundAudit.amountRefunded.toLocaleString('en-NG')} to ${result.refundAudit.maskedCustomerEmail}`,
+      });
+
+      res.json({
+        ok: true,
+        request: result.request,
+        refundAudit: result.refundAudit,
+        newCustomerBalanceKobo: result.newCustomerBalanceKobo,
+      });
+    } catch (err) {
+      if (err instanceof RefundValidationError) {
+        res.status(err.statusCode).json({ error: err.message });
+        return;
+      }
+      const msg = err instanceof Error ? err.message : 'Unable to approve refund request.';
+      res.status(500).json({ error: msg });
+    }
+  });
+
+  app.post('/api/admin/refund-requests/:requestId/reject', verifyOwner, async (req, res) => {
+    const requestId = String(req.params.requestId || '').trim();
+    if (!SAFE_DOC_ID_RE.test(requestId)) {
+      res.status(400).json({ error: 'Invalid refund request ID.' });
+      return;
+    }
+    const ownerUser = res.locals.ownerUser as VerifiedAdminToken;
+    const rejectionNote =
+      typeof req.body?.rejectionNote === 'string' ? req.body.rejectionNote.trim() : '';
+
+    try {
+      const updated = await rejectRefundRequestOwnerOnly({
+        requestId,
+        rejectionNote,
+        ownerUid: ownerUser.uid,
+        ownerName: ownerUser.name || ownerUser.email,
+        ownerEmail: ownerUser.email,
+        ipAddress: extractClientIp(req),
+      });
+
+      void recordAdminActionLog({
+        actorUid: ownerUser.uid,
+        actorEmail: ownerUser.email,
+        actorRole: 'owner',
+        action: 'Rejected Refund Request',
+        target: requestId,
+        details: updated.rejectionNote || 'Declined by Owner (zero wallet credit moved)',
+      });
+
+      res.json({ ok: true, request: updated });
+    } catch (err) {
+      if (err instanceof RefundValidationError) {
+        res.status(err.statusCode).json({ error: err.message });
+        return;
+      }
+      const msg = err instanceof Error ? err.message : 'Unable to reject refund request.';
+      res.status(500).json({ error: msg });
+    }
+  });
+
+  // Strict Owner-only immutable Staff Activity Log & Refund Logs viewer (Staff receives 403)
+  app.get('/api/admin/staff-activity-logs', verifyOwner, async (_req, res) => {
+    try {
+      const data = await getStaffActivityLogsOwnerOnly();
+      res.json({
+        ok: true,
+        logs: data.logs,
+        refundAudits: data.refundAudits,
+      });
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Unable to load staff activity logs.';
+      res.status(500).json({ error: msg });
     }
   });
 
@@ -1673,6 +2998,14 @@ async function startServer() {
         bankName,
         smsProvider,
       });
+      void recordAdminActionLog({
+        actorUid: ownerUser.uid,
+        actorEmail: ownerUser.email,
+        actorRole: 'owner',
+        action: 'Updated Pricing & Provider',
+        target: smsProvider,
+        details: `Rate ₦${exchangeRateNgn}/$, Markup +₦${markupNgn}, Bank ${bankName}`,
+      });
       res.json({
         ok: true,
         settings: {
@@ -1709,7 +3042,33 @@ async function startServer() {
 
     try {
       const invite = await createStaffInviteAdmin(ownerUser.uid, targetEmail);
-      res.status(201).json({ ok: true, invite });
+      const baseOrigin = resolvePublicAppBaseUrl(req) || 'https://sms.twele.co';
+      const inviteUrl = `${baseOrigin}/?staff_invite=${encodeURIComponent(invite.token)}&email=${encodeURIComponent(invite.email)}`;
+
+      let emailSent = false;
+      try {
+        const mailRes = await sendStaffInviteEmail({
+          to: invite.email,
+          inviteUrl,
+          invitedByEmail: ownerUser.email,
+        });
+        emailSent = mailRes.sent;
+      } catch (mailErr) {
+        const mailMsg = mailErr instanceof Error ? mailErr.message : String(mailErr);
+        console.warn('[AdminAPI] Staff invite Resend email failed:', mailMsg);
+      }
+
+      void recordAdminActionLog({
+        actorUid: ownerUser.uid,
+        actorEmail: ownerUser.email,
+        actorRole: 'owner',
+        action: 'Invited Staff Member',
+        target: targetEmail,
+        details: emailSent
+          ? 'Generated one-time Staff setup link and emailed via Resend'
+          : 'Generated one-time Staff setup link',
+      });
+      res.status(201).json({ ok: true, invite, inviteUrl, emailSent });
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Unable to create staff invite.';
       res.status(500).json({ error: msg });
@@ -1717,6 +3076,7 @@ async function startServer() {
   });
 
   app.post('/api/admin/staff/revoke', verifyOwner, async (req, res) => {
+    const ownerUser = res.locals.ownerUser as VerifiedAdminToken;
     const token = typeof req.body?.token === 'string' ? req.body.token.trim() : '';
     if (!/^[a-zA-Z0-9_-]{16,128}$/.test(token)) {
       res.status(400).json({ error: 'Invalid invite token.' });
@@ -1724,6 +3084,14 @@ async function startServer() {
     }
     try {
       await revokeStaffInviteAdmin(token);
+      void recordAdminActionLog({
+        actorUid: ownerUser.uid,
+        actorEmail: ownerUser.email,
+        actorRole: 'owner',
+        action: 'Revoked Staff Invite',
+        target: token.slice(0, 14),
+        details: 'Revoked pending Staff invitation',
+      });
       res.json({ ok: true, token });
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Unable to revoke invite.';
@@ -1744,6 +3112,14 @@ async function startServer() {
     }
     try {
       await removeStaffAccountAdmin(targetUid);
+      void recordAdminActionLog({
+        actorUid: ownerUser.uid,
+        actorEmail: ownerUser.email,
+        actorRole: 'owner',
+        action: 'Removed Staff Role',
+        target: targetUid,
+        details: 'Revoked Staff Admin permissions',
+      });
       res.json({ ok: true, uid: targetUid });
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Unable to remove staff account.';
@@ -2217,8 +3593,20 @@ async function startServer() {
         ? req.body.rentalMode
         : 'one_time';
 
+    const smsOpStatus = getPublicServicesOperationalStatus().sms;
+    if (!smsOpStatus.operational) {
+      res.status(503).json({
+        error:
+          smsOpStatus.message ||
+          'Temporarily under provider maintenance; please check back shortly.',
+      });
+      return;
+    }
+
+    const smsStartedAt = Date.now();
     try {
       const order = await orderLiveNumber({ region, platformName, rentalMode });
+      recordProviderSuccess('smspool', Date.now() - smsStartedAt);
       store.liveOrderOwners[`${order.provider}:${order.providerOrderId}`] = authUser.uid;
       saveStore(store);
       res.status(201).json({
@@ -2229,8 +3617,10 @@ async function startServer() {
         expiresAtMs: order.expiresAtMs ?? null,
       });
     } catch (err) {
+      const errMsg = err instanceof Error ? err.message : 'Unable to order live number right now.';
+      recordProviderFailure('smspool', errMsg, Date.now() - smsStartedAt);
       res.status(502).json({
-        error: err instanceof Error ? err.message : 'Unable to order live number right now.',
+        error: errMsg,
       });
     }
   });
@@ -2342,10 +3732,10 @@ async function startServer() {
     }
   });
 
-  // Live Digital Services Routes: #1 VTpass (Airtime, Data, Bills, Betting) + #3/#4 Reloadly (Game Top Up & Gift Cards)
+  // Live Digital Services Routes: Clubkonnect (Airtime, Data, Electricity, Cable TV & Betting) + Reloadly (Game Top Up & Gift Cards)
   // Server-authoritative pricing + atomic wallet debit + automatic refund if provider rejects the order.
-  const VTPASS_NETWORKS = new Set(['MTN', 'Airtel', 'Glo', '9mobile']);
-  const VTPASS_DATA_BUNDLES: Record<string, { label: string; priceNgn: number }> = {
+  const VTU_NETWORKS = new Set(['MTN', 'Airtel', 'Glo', '9mobile']);
+  const VTU_DATA_BUNDLES: Record<string, { label: string; priceNgn: number }> = {
     '500mb': { label: '500MB · 30 Days', priceNgn: 220 },
     '1gb': { label: '1GB · 30 Days', priceNgn: 380 },
     '2gb': { label: '2GB · 30 Days', priceNgn: 740 },
@@ -2353,26 +3743,19 @@ async function startServer() {
     '10gb': { label: '10GB · 30 Days', priceNgn: 3400 },
     '20gb': { label: '20GB · 30 Days', priceNgn: 6500 },
   };
-  const VTPASS_BILLERS: Record<string, string> = {
+  const VTU_BILLERS: Record<string, string> = {
     dstv: 'DSTV',
     gotv: 'GOtv',
-    startimes: 'Startimes',
-    ekedc: 'EKEDC Prepaid',
-    ikedc: 'IKEDC Prepaid',
-    aedc: 'AEDC Prepaid',
+    startimes: 'StarTimes',
+    ekedc: CLUBKONNECT_DISCOS.ekedc.name,
+    ikedc: CLUBKONNECT_DISCOS.ikedc.name,
+    aedc: CLUBKONNECT_DISCOS.aedc.name,
+    kedco: CLUBKONNECT_DISCOS.kedco.name,
+    phed: CLUBKONNECT_DISCOS.phed.name,
+    eedc: CLUBKONNECT_DISCOS.eedc.name,
+    ibedc: CLUBKONNECT_DISCOS.ibedc.name,
   };
-  const VTPASS_BETTING_NAMES: Record<string, string> = {
-    bet9ja: 'Bet9ja',
-    sportybet: 'SportyBet',
-    '1xbet': '1xBet',
-    betking: 'BetKing',
-    msport: 'MSport',
-    betway: 'Betway',
-    nairabet: 'NairaBet',
-    merrybet: 'MerryBet',
-    bangbet: 'BangBet',
-    paripesa: 'PariPesa',
-  };
+  const VTU_BETTING_NAMES: Record<string, string> = CLUBKONNECT_BETTING_COMPANIES;
 
   const RELOADLY_GAME_CATALOG: Record<
     string,
@@ -2460,10 +3843,30 @@ async function startServer() {
   const RELOADLY_GIFT_VALUES = new Set([10, 25, 50, 100]);
 
   app.get('/api/services/status', (_req, res) => {
+    const providerSnap = getProviderHealthSnapshot(false);
+    const smsHealth = providerSnap.find((p) => p.provider === 'smspool');
+    const ckHealth = providerSnap.find((p) => p.provider === 'clubkonnect');
+    const services = getPublicServicesOperationalStatus();
     res.json({
-      vtpass: getVtpassConfigStatus(),
+      smspool: {
+        configured: Boolean(smsHealth?.configured),
+        status: smsHealth?.status || 'operational',
+        operational: services.sms.operational,
+        latencyMs: smsHealth?.latencyMs ?? null,
+        lastChecked: smsHealth?.lastChecked ?? null,
+      },
+      clubkonnect: {
+        configured:
+          Boolean(process.env.CLUBKONNECT_USER_ID && process.env.CLUBKONNECT_API_KEY) &&
+          getClubkonnectConfigStatus().configured,
+        status: ckHealth?.status || 'operational',
+        operational: services.airtime.operational,
+        latencyMs: ckHealth?.latencyMs ?? null,
+        lastChecked: ckHealth?.lastChecked ?? null,
+      },
       reloadly: getReloadlyConfigStatus(),
       adminReady: isAdminFirestoreConfigured(),
+      services,
     });
   });
 
@@ -2474,18 +3877,28 @@ async function startServer() {
       return;
     }
 
-    const vtpassStatus = getVtpassConfigStatus();
-    if (!vtpassStatus.configured) {
+    const clubkonnectStatus = getClubkonnectConfigStatus();
+    if (!clubkonnectStatus.configured) {
       res.status(503).json({
         error:
-          'Airtime, Data, Bills & Betting API is not connected yet. Add VTPASS_API_KEY and VTPASS_SECRET_KEY in Render Environment to go live.',
+          'Nigerian VTU bill payment gateway is temporarily unavailable while API credentials are being finalized.',
+      });
+      return;
+    }
+
+    const vtuOpStatus = getPublicServicesOperationalStatus().airtime;
+    if (!vtuOpStatus.operational) {
+      res.status(503).json({
+        error:
+          vtuOpStatus.message ||
+          'Temporarily under provider maintenance; please check back shortly.',
       });
       return;
     }
 
     if (!isAdminFirestoreConfigured()) {
       res.status(503).json({
-        error: 'Server wallet database credentials are not configured yet.',
+        error: 'Wallet service is temporarily unavailable. Please try again shortly.',
       });
       return;
     }
@@ -2500,13 +3913,14 @@ async function startServer() {
       res.status(400).json({ error: 'Invalid service mode selected.' });
       return;
     }
-    const mode = rawMode as VtpassBillMode;
+    const mode = rawMode as ClubkonnectBillMode;
 
     let amountNgn = 0;
     let title = '';
     let targetLabel = '';
     const telco = typeof req.body?.telco === 'string' ? req.body.telco.trim() : 'MTN';
-    const bundleId = typeof req.body?.bundleId === 'string' ? req.body.bundleId.trim().toLowerCase() : '';
+    const bundleId =
+      typeof req.body?.bundleId === 'string' ? req.body.bundleId.trim().toLowerCase() : '';
     const rawPhone = typeof req.body?.phone === 'string' ? req.body.phone.trim() : '';
     const normalizedPhone = rawPhone ? normalizeNigerianPhone(rawPhone) : '08011111111';
     const billProviderId =
@@ -2517,6 +3931,12 @@ async function startServer() {
       typeof req.body?.billAccountNumber === 'string'
         ? req.body.billAccountNumber.trim().slice(0, 40)
         : '';
+    const meterType: '01' | '02' =
+      String(req.body?.meterType || '').trim() === '02' ? '02' : '01';
+    const cablePackageId =
+      typeof req.body?.cablePackageId === 'string'
+        ? req.body.cablePackageId.trim().toLowerCase().slice(0, 40)
+        : undefined;
     const bettingProviderId =
       typeof req.body?.bettingProviderId === 'string'
         ? req.body.bettingProviderId.trim().toLowerCase()
@@ -2527,7 +3947,7 @@ async function startServer() {
         : '';
 
     if (mode === 'airtime') {
-      if (!VTPASS_NETWORKS.has(telco)) {
+      if (!VTU_NETWORKS.has(telco)) {
         res.status(400).json({ error: 'Select a supported Nigerian mobile network.' });
         return;
       }
@@ -2543,7 +3963,7 @@ async function startServer() {
       title = `${telco} Airtime · ₦${amountNgn.toLocaleString('en-NG')}`;
       targetLabel = normalizedPhone;
     } else if (mode === 'data') {
-      if (!VTPASS_NETWORKS.has(telco)) {
+      if (!VTU_NETWORKS.has(telco)) {
         res.status(400).json({ error: 'Select a supported Nigerian mobile network.' });
         return;
       }
@@ -2551,7 +3971,7 @@ async function startServer() {
         res.status(400).json({ error: 'Enter a valid Nigerian phone number (e.g. 08031234567).' });
         return;
       }
-      const bundle = VTPASS_DATA_BUNDLES[bundleId];
+      const bundle = VTU_DATA_BUNDLES[bundleId];
       if (!bundle) {
         res.status(400).json({ error: 'Select a valid data bundle plan.' });
         return;
@@ -2560,7 +3980,7 @@ async function startServer() {
       title = `${telco} Data · ${bundle.label}`;
       targetLabel = normalizedPhone;
     } else if (mode === 'betting') {
-      const providerName = VTPASS_BETTING_NAMES[bettingProviderId];
+      const providerName = VTU_BETTING_NAMES[bettingProviderId];
       if (!providerName) {
         res.status(400).json({ error: 'Select a supported betting platform.' });
         return;
@@ -2577,7 +3997,7 @@ async function startServer() {
       title = `${providerName} · ₦${amountNgn.toLocaleString('en-NG')}`;
       targetLabel = `User ID: ${bettingCustomerId}`;
     } else {
-      const billerName = VTPASS_BILLERS[billProviderId];
+      const billerName = VTU_BILLERS[billProviderId];
       if (!billerName) {
         res.status(400).json({ error: 'Select a supported Cable TV or Electricity biller.' });
         return;
@@ -2586,24 +4006,38 @@ async function startServer() {
         res.status(400).json({ error: `Enter a valid ${billerName} meter or smartcard number.` });
         return;
       }
-      amountNgn = Math.round(Number(req.body?.amountNgn));
-      if (!Number.isFinite(amountNgn) || amountNgn < 500 || amountNgn > 200000) {
-        res.status(400).json({ error: 'Bill amount must be between ₦500 and ₦200,000.' });
-        return;
+      if (billProviderId === 'dstv' || billProviderId === 'gotv' || billProviderId === 'startimes') {
+        const cableKey: 'dstv' | 'gotv' | 'startimes' = billProviderId;
+        const packages = CLUBKONNECT_CABLE_PACKAGES[cableKey];
+        const matchedPkg = cablePackageId
+          ? packages.find((p) => p.id === cablePackageId)
+          : undefined;
+        amountNgn = matchedPkg ? matchedPkg.priceNgn : Math.round(Number(req.body?.amountNgn));
+        if (!Number.isFinite(amountNgn) || amountNgn < 500 || amountNgn > 200000) {
+          res.status(400).json({ error: 'Cable TV amount must be between ₦500 and ₦200,000.' });
+          return;
+        }
+        title = `${matchedPkg ? matchedPkg.label : billerName} · ₦${amountNgn.toLocaleString('en-NG')}`;
+      } else {
+        amountNgn = Math.round(Number(req.body?.amountNgn));
+        if (!Number.isFinite(amountNgn) || amountNgn < 500 || amountNgn > 200000) {
+          res.status(400).json({ error: 'Electricity bill amount must be between ₦500 and ₦200,000.' });
+          return;
+        }
+        title = `${billerName} ${meterType === '01' ? 'Prepaid' : 'Postpaid'} · ₦${amountNgn.toLocaleString('en-NG')}`;
       }
-      title = `${billerName} · ₦${amountNgn.toLocaleString('en-NG')}`;
       targetLabel = billAccountNumber;
     }
 
     const costKobo = amountNgn * 100;
-    const requestId = buildVtpassRequestId();
+    const requestId = buildClubkonnectRequestId();
 
     let holdResult: { previousBalanceKobo: number; newBalanceKobo: number };
     try {
       holdResult = await holdWalletForServiceOrder({
         orderId: requestId,
         userId: authUser.uid,
-        provider: 'vtpass',
+        provider: 'clubkonnect',
         serviceKind: 'airtime-bills',
         title,
         targetLabel,
@@ -2615,8 +4049,9 @@ async function startServer() {
       return;
     }
 
+    const vtuStartedAt = Date.now();
     try {
-      const result = await executeVtpassPurchase({
+      const result = await executeClubkonnectPurchase({
         mode,
         requestId,
         telco,
@@ -2624,10 +4059,13 @@ async function startServer() {
         phone: normalizedPhone,
         billProviderId,
         billAccountNumber,
+        meterType,
+        cablePackageId,
         bettingProviderId,
         bettingCustomerId,
         amountNgn,
       });
+      recordProviderSuccess('clubkonnect', Date.now() - vtuStartedAt);
 
       try {
         await completeServiceOrder({
@@ -2637,15 +4075,18 @@ async function startServer() {
           fulfillmentCode: result.fulfillmentCode,
         });
       } catch (completeErr) {
-        console.error(`[VTpass] Order ${requestId} delivered but Firestore update failed:`, completeErr);
+        console.error(
+          `[Clubkonnect] Order ${requestId} delivered but Firestore update failed:`,
+          completeErr
+        );
       }
 
       console.log(
-        `[VTpass] Delivered ${mode} order ${requestId} (₦${amountNgn}) for user ${authUser.uid}.`
+        `[Clubkonnect] Delivered ${mode} order ${requestId} (₦${amountNgn}) for user ${authUser.uid}.`
       );
       res.status(201).json({
         orderId: requestId,
-        provider: 'vtpass',
+        provider: 'clubkonnect',
         providerRef: result.providerRef,
         status: result.status,
         title,
@@ -2654,11 +4095,20 @@ async function startServer() {
         costKobo,
         fulfillmentLabel: result.fulfillmentLabel,
         fulfillmentCode: result.fulfillmentCode,
+        isElectricity: Boolean(result.isElectricity),
+        token: result.meterToken || null,
+        meterToken: result.meterToken || null,
+        units: result.units || null,
+        meterNo: result.meterNo || null,
+        meterType: result.meterType || null,
+        discoName: result.discoName || null,
         newBalanceKobo: holdResult.newBalanceKobo,
       });
     } catch (err) {
-      const reason = err instanceof Error ? err.message : 'VTpass fulfillment failed.';
-      console.error(`[VTpass] Order ${requestId} failed for user ${authUser.uid}:`, reason);
+      const reason =
+        err instanceof Error ? err.message : 'Bill payment could not be completed.';
+      recordProviderFailure('clubkonnect', reason, Date.now() - vtuStartedAt);
+      console.error(`[Clubkonnect] Order ${requestId} failed for user ${authUser.uid}:`, reason);
       let refunded = false;
       try {
         const refRes = await refundFailedServiceOrder({
@@ -2668,7 +4118,7 @@ async function startServer() {
         });
         refunded = refRes.refunded;
       } catch (refundErr) {
-        console.error(`[VTpass] CRITICAL: Auto-refund failed for ${requestId}:`, refundErr);
+        console.error(`[Clubkonnect] CRITICAL: Auto-refund failed for ${requestId}:`, refundErr);
       }
       res.status(502).json({
         error: refunded
@@ -3121,6 +4571,7 @@ async function startServer() {
 
   httpServer.listen(PORT, '0.0.0.0', () => {
     console.log(`Twele SMS server running on http://0.0.0.0:${PORT}`);
+    startProviderHealthMonitor();
   });
 }
 

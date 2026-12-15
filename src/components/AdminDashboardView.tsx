@@ -1,43 +1,43 @@
-import { useCallback, useEffect, useMemo, useState, type FormEvent } from 'react';
 import {
-  ArrowLeft,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ChangeEvent,
+  type FormEvent,
+} from 'react';
+import {
+  Activity,
+  AlertCircle,
+  Bell,
+  Building2,
   Calendar,
-  Check,
-  CheckCircle2,
+  Camera,
   ChevronRight,
-  Coins,
-  Copy,
+  ChevronsUpDown,
+  Clock,
+  CreditCard,
+  DollarSign,
+  Gavel,
+  Home,
   KeyRound,
-  Link2,
-  Mail,
-  MessageSquareReply,
+  LogOut,
+  Menu,
+  Phone,
   RefreshCw,
-  Save,
-  Search,
-  Server,
+  Settings,
+  Shield,
+  ShieldAlert,
   ShieldCheck,
-  ShoppingBag,
-  Sliders,
+  SlidersHorizontal,
   Ticket,
-  Trash2,
-  UserPlus,
+  User,
   Users,
   Wallet,
   X,
 } from 'lucide-react';
-import { auth } from '../firebase';
-import { formatNaira } from '../lib/catalog';
-import {
-  BOOTSTRAP_ADMIN_EMAIL,
-  adminResolveOrder,
-  adminUpdateSupportTicket,
-  createStaffInvite,
-  fetchAdminDashboardData,
-  fetchOwnerStaffInvites,
-  ownerRemoveStaffAccount,
-  revokeStaffInvite,
-  type AdminDashboardStats,
-} from '../services/firestoreService';
+import { BOOTSTRAP_ADMIN_EMAIL } from '../services/firestoreService';
 import type {
   AdminRecord,
   AdminRole,
@@ -47,65 +47,147 @@ import type {
   SupportTicket,
   UserProfile,
 } from '../types';
+import { AdminWorkspaceViews } from './admin/AdminWorkspaceViews';
+import { BiometricPasskeyCard } from './BiometricPasskeyCard';
+import {
+  adminApiFetch,
+  buildInviteUrl,
+  formatProviderLabel,
+  isOtpDisputeTicket,
+  isWithinDateRange,
+  sanitizeAdminError,
+  type AdminActionLogRecord,
+  type AdminOverviewResponse,
+  type AdminPaymentRecord,
+  type AdminSection,
+  type AdminStatsSnapshot,
+  type DateRangeKey,
+  type DirectoryEntry,
+  type DisputeRecord,
+  type DisputeServiceType,
+  type GatewayStatusSummary,
+  type OrderFilter,
+  type PaymentFilter,
+  type ProviderHealthEntry,
+  type RefundAuditRecord,
+  type RefundRequestRecord,
+  type SmsBalanceInfo,
+  type SmsGatewayStatus,
+  type StaffActivityLogRecord,
+  type TicketFilter,
+  type UserSortMode,
+} from './admin/adminTypes';
 
-type AdminTab = 'tickets' | 'users' | 'orders' | 'pricing';
-type TicketFilter = 'all' | 'open' | 'complaint' | 'wholesale' | 'resolved';
-type OrderFilter = 'all' | 'active' | 'completed' | 'refunded';
-type UserSortMode = 'newest' | 'wallet';
-
-interface SmsGatewayStatus {
-  configured: boolean;
-  provider: string;
-}
-
-interface AdminDashboardViewProps {
+export interface AdminDashboardViewProps {
   adminRole: AdminRole;
   currentAdminUid: string;
   currentAdminEmail: string;
+  currentAdminName?: string;
+  currentAdminPhotoURL?: string | null;
+  onUpdateAdminPhotoURL?: (photoURL: string | null) => Promise<void>;
   platformSettings: PlatformSettings;
+  onPlatformSettingsLoaded?: (settings: PlatformSettings) => void;
   onSavePlatformSettings: (next: PlatformSettings) => Promise<void>;
   onOpenOwnerTotpSetup?: () => void;
-  onBackHome: () => void;
+  onSignOut: () => Promise<void>;
   onCopyToast: (msg: string) => void;
 }
 
-function buildInviteUrl(token: string, email: string): string {
-  const configuredOrigin =
-    typeof import.meta.env.VITE_PUBLIC_APP_URL === 'string'
-      ? import.meta.env.VITE_PUBLIC_APP_URL.trim().replace(/\/+$/, '')
-      : '';
-  const origin =
-    configuredOrigin && configuredOrigin.startsWith('https://')
-      ? configuredOrigin
-      : typeof window !== 'undefined'
-        ? window.location.origin
-        : 'https://sms.twele.co';
-  return `${origin}/?staff_invite=${encodeURIComponent(token)}&email=${encodeURIComponent(email)}`;
+const OWNER_ONLY_SECTIONS = new Set<AdminSection>([
+  'approvals',
+  'payments',
+  'users',
+  'pricing',
+  'staff',
+  'providers',
+  'staff-activity',
+]);
+
+function formatNairaWhole(kobo: number): string {
+  const naira = Math.round(Math.max(0, kobo) / 100);
+  return `₦${naira.toLocaleString()}`;
+}
+
+async function resizeAvatarFileToDataUrl(file: File): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onerror = () => reject(new Error('Could not read the selected image.'));
+    reader.onload = () => {
+      const img = new Image();
+      img.onerror = () => reject(new Error('Unsupported image format.'));
+      img.onload = () => {
+        const size = 256;
+        const canvas = document.createElement('canvas');
+        canvas.width = size;
+        canvas.height = size;
+        const ctx = canvas.getContext('2d');
+        if (!ctx) {
+          reject(new Error('Canvas not supported.'));
+          return;
+        }
+        const minSide = Math.min(img.width, img.height);
+        const sx = (img.width - minSide) / 2;
+        const sy = (img.height - minSide) / 2;
+        ctx.drawImage(img, sx, sy, minSide, minSide, 0, 0, size, size);
+        resolve(canvas.toDataURL('image/jpeg', 0.85));
+      };
+      img.src = String(reader.result || '');
+    };
+    reader.readAsDataURL(file);
+  });
 }
 
 export function AdminDashboardView({
   adminRole,
   currentAdminUid,
   currentAdminEmail,
+  currentAdminName,
+  currentAdminPhotoURL,
+  onUpdateAdminPhotoURL,
   platformSettings,
+  onPlatformSettingsLoaded,
   onSavePlatformSettings,
   onOpenOwnerTotpSetup,
-  onBackHome,
+  onSignOut,
   onCopyToast,
 }: AdminDashboardViewProps) {
   const isOwner = adminRole === 'owner';
 
-  const [activeTab, setActiveTab] = useState<AdminTab>('tickets');
+  const [activeSection, setActiveSection] = useState<AdminSection>('dashboard');
+  const [drawerOpen, setDrawerOpen] = useState(false);
+  const [dateRange, setDateRange] = useState<DateRangeKey>('7d');
+  const [showNotifMenu, setShowNotifMenu] = useState(false);
+  const [showSecurityMenu, setShowSecurityMenu] = useState(false);
+  const [isUploadingAvatar, setIsUploadingAvatar] = useState(false);
+
   const [isLoading, setIsLoading] = useState(true);
+  const [isSigningOut, setIsSigningOut] = useState(false);
   const [loadError, setLoadError] = useState<string | null>(null);
 
   const [users, setUsers] = useState<UserProfile[]>([]);
+  const [userDirectory, setUserDirectory] = useState<Record<string, DirectoryEntry>>({});
   const [tickets, setTickets] = useState<SupportTicket[]>([]);
   const [orders, setOrders] = useState<OrderRecord[]>([]);
+  const [payments, setPayments] = useState<AdminPaymentRecord[]>([]);
+  const [actionLogs, setActionLogs] = useState<AdminActionLogRecord[]>([]);
   const [staffRecords, setStaffRecords] = useState<AdminRecord[]>([]);
   const [staffInvites, setStaffInvites] = useState<StaffInvite[]>([]);
-  const [liveStats, setLiveStats] = useState<AdminDashboardStats | null>(null);
+  const [liveStats, setLiveStats] = useState<AdminStatsSnapshot | null>(null);
   const [smsStatus, setSmsStatus] = useState<SmsGatewayStatus | null>(null);
+  const [smsBalance, setSmsBalance] = useState<SmsBalanceInfo | null>(null);
+  const [gatewayStatus, setGatewayStatus] = useState<GatewayStatusSummary | null>(null);
+
+  // Operational & Security systems state
+  const [providerHealth, setProviderHealth] = useState<ProviderHealthEntry[]>([]);
+  const [isCheckingHealth, setIsCheckingHealth] = useState(false);
+  const [disputes, setDisputes] = useState<DisputeRecord[]>([]);
+  const [busyDisputeId, setBusyDisputeId] = useState<string | null>(null);
+  const [staffActivityLogs, setStaffActivityLogs] = useState<StaffActivityLogRecord[]>([]);
+  const [refundAudits, setRefundAudits] = useState<RefundAuditRecord[]>([]);
+  const [isLoadingStaffActivity, setIsLoadingStaffActivity] = useState(false);
+  const [refundRequests, setRefundRequests] = useState<RefundRequestRecord[]>([]);
+  const [isLoadingRefundRequests, setIsLoadingRefundRequests] = useState(false);
+  const [busyRefundRequestId, setBusyRefundRequestId] = useState<string | null>(null);
 
   // Tickets state
   const [ticketFilter, setTicketFilter] = useState<TicketFilter>('all');
@@ -114,10 +196,9 @@ export function AdminDashboardView({
   const [statusDrafts, setStatusDrafts] = useState<Record<string, SupportTicket['status']>>({});
   const [savingTicketId, setSavingTicketId] = useState<string | null>(null);
 
-  // Users state
+  // Users state (Owner only)
   const [userSearch, setUserSearch] = useState('');
   const [userSort, setUserSort] = useState<UserSortMode>('newest');
-  const [expandedUserUid, setExpandedUserUid] = useState<string | null>(null);
   const [busyUid, setBusyUid] = useState<string | null>(null);
 
   // Staff Invite form state (Owner only)
@@ -132,7 +213,11 @@ export function AdminDashboardView({
   const [orderOwnerFilter, setOrderOwnerFilter] = useState<string | null>(null);
   const [resolvingOrderId, setResolvingOrderId] = useState<string | null>(null);
 
-  // Pricing form state (Owner only)
+  // Payments state (Owner only)
+  const [paymentFilter, setPaymentFilter] = useState<PaymentFilter>('all');
+  const [paymentSearch, setPaymentSearch] = useState('');
+
+  // Pricing & Provider form state (Owner only)
   const [exchangeRateNgn, setExchangeRateNgn] = useState(String(platformSettings.exchangeRateNgn));
   const [markupNgn, setMarkupNgn] = useState(String(platformSettings.markupNgn));
   const [bankName, setBankName] = useState<PlatformSettings['bankName']>(platformSettings.bankName);
@@ -142,12 +227,14 @@ export function AdminDashboardView({
   const [isSavingPricing, setIsSavingPricing] = useState(false);
   const [pricingSavedAt, setPricingSavedAt] = useState<string | null>(null);
 
-  // Guard: Staff can strictly access Tickets & Orders only (never Pricing or User/Role management)
+  const avatarInputRef = useRef<HTMLInputElement | null>(null);
+
+  // Enforce strict Owner vs Staff section guard
   useEffect(() => {
-    if (!isOwner && (activeTab === 'pricing' || activeTab === 'users')) {
-      setActiveTab('tickets');
+    if (!isOwner && OWNER_ONLY_SECTIONS.has(activeSection)) {
+      setActiveSection('dashboard');
     }
-  }, [isOwner, activeTab]);
+  }, [isOwner, activeSection]);
 
   useEffect(() => {
     setExchangeRateNgn(String(platformSettings.exchangeRateNgn));
@@ -156,62 +243,279 @@ export function AdminDashboardView({
     setSmsProvider(platformSettings.smsProvider);
   }, [platformSettings]);
 
+  const appendLocalActionLog = useCallback(
+    (action: string, target: string, details: string) => {
+      const next: AdminActionLogRecord = {
+        id: `local_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+        actorUid: currentAdminUid,
+        actorEmail: currentAdminEmail,
+        actorRole: isOwner ? 'owner' : 'staff',
+        action,
+        target,
+        details,
+        createdAt: new Date().toISOString(),
+      };
+      setActionLogs((prev) => [next, ...prev]);
+    },
+    [currentAdminEmail, currentAdminUid, isOwner]
+  );
+
+  const syncTicketDrafts = useCallback((nextTickets: SupportTicket[]) => {
+    const nextReplies: Record<string, string> = {};
+    const nextStatuses: Record<string, SupportTicket['status']> = {};
+    for (const t of nextTickets) {
+      nextReplies[t.id] = t.adminReply || '';
+      nextStatuses[t.id] = t.status;
+    }
+    setReplyDrafts(nextReplies);
+    setStatusDrafts(nextStatuses);
+  }, []);
+
+  const fetchProviderHealth = useCallback(async (forceRefresh = false) => {
+    setIsCheckingHealth(true);
+    try {
+      const data = forceRefresh
+        ? await adminApiFetch<{ ok?: boolean; providers?: ProviderHealthEntry[] }>(
+            '/api/admin/providers/health/check',
+            { method: 'POST' }
+          )
+        : await adminApiFetch<{ ok?: boolean; providers?: ProviderHealthEntry[] }>(
+            '/api/admin/providers/health'
+          );
+      if (Array.isArray(data.providers)) {
+        setProviderHealth(data.providers);
+      }
+      if (forceRefresh) {
+        onCopyToast('Provider health check completed');
+      }
+    } catch (err) {
+      if (forceRefresh) {
+        onCopyToast(sanitizeAdminError(err, 'Unable to run provider health check.'));
+      }
+    } finally {
+      setIsCheckingHealth(false);
+    }
+  }, [onCopyToast]);
+
+  const fetchDisputesList = useCallback(async () => {
+    try {
+      const data = await adminApiFetch<{ ok?: boolean; disputes?: DisputeRecord[] }>(
+        '/api/admin/disputes'
+      );
+      if (Array.isArray(data.disputes)) {
+        setDisputes(data.disputes);
+      }
+    } catch {
+      // Keep existing disputes list on background failure
+    }
+  }, []);
+
+  const fetchStaffActivityLogs = useCallback(async () => {
+    if (!isOwner) return;
+    setIsLoadingStaffActivity(true);
+    try {
+      const data = await adminApiFetch<{
+        ok?: boolean;
+        logs?: StaffActivityLogRecord[];
+        refundAudits?: RefundAuditRecord[];
+      }>('/api/admin/staff-activity-logs');
+      if (Array.isArray(data.logs)) setStaffActivityLogs(data.logs);
+      if (Array.isArray(data.refundAudits)) setRefundAudits(data.refundAudits);
+    } catch {
+      // Non-fatal
+    } finally {
+      setIsLoadingStaffActivity(false);
+    }
+  }, [isOwner]);
+
+  const fetchRefundRequests = useCallback(async () => {
+    if (!isOwner) return;
+    setIsLoadingRefundRequests(true);
+    try {
+      const data = await adminApiFetch<{
+        ok?: boolean;
+        requests?: RefundRequestRecord[];
+      }>('/api/admin/refund-requests');
+      if (Array.isArray(data.requests)) {
+        setRefundRequests(data.requests);
+      }
+    } catch {
+      // Non-fatal
+    } finally {
+      setIsLoadingRefundRequests(false);
+    }
+  }, [isOwner]);
+
   const loadData = useCallback(async () => {
     setIsLoading(true);
     setLoadError(null);
     try {
-      const [dashboardData, invitesList, statusRes] = await Promise.all([
-        fetchAdminDashboardData(isOwner),
-        isOwner ? fetchOwnerStaffInvites() : Promise.resolve<StaffInvite[]>([]),
-        isOwner
-          ? fetch('/api/sms/status')
-              .then((r) => (r.ok ? r.json() : null))
-              .catch(() => null)
-          : Promise.resolve(null),
-      ]);
+      const data = await adminApiFetch<AdminOverviewResponse>('/api/admin/overview');
 
-      setUsers(dashboardData.users);
-      setTickets(dashboardData.tickets);
-      setOrders(dashboardData.orders);
-      setStaffRecords(dashboardData.admins);
-      setLiveStats(dashboardData.stats);
-      setStaffInvites(invitesList);
+      const nextUsers = Array.isArray(data.users) ? data.users : [];
+      const nextTickets = Array.isArray(data.tickets) ? data.tickets : [];
+      const nextOrders = Array.isArray(data.orders) ? data.orders : [];
+      const nextPayments = Array.isArray(data.payments) ? data.payments : [];
+      const nextLogs = Array.isArray(data.actionLogs) ? data.actionLogs : [];
+      const nextAdmins = Array.isArray(data.admins) ? data.admins : [];
+      const nextInvites = Array.isArray(data.staffInvites) ? data.staffInvites : [];
 
-      const nextReplies: Record<string, string> = {};
-      const nextStatuses: Record<string, SupportTicket['status']> = {};
-      for (const t of dashboardData.tickets) {
-        nextReplies[t.id] = t.adminReply || '';
-        nextStatuses[t.id] = t.status;
+      setUsers(nextUsers);
+      setUserDirectory(data.userDirectory || {});
+      setTickets(nextTickets);
+      setOrders(nextOrders);
+      setPayments(nextPayments);
+      setActionLogs(nextLogs);
+      setStaffRecords(nextAdmins);
+      setStaffInvites(nextInvites);
+      if (data.stats) setLiveStats(data.stats);
+      if (data.smsStatus) setSmsStatus(data.smsStatus);
+      if (data.smsBalance) setSmsBalance(data.smsBalance);
+      if (data.gatewayStatus) setGatewayStatus(data.gatewayStatus);
+      if (data.platformSettings && onPlatformSettingsLoaded) {
+        onPlatformSettingsLoaded(data.platformSettings);
       }
-      setReplyDrafts(nextReplies);
-      setStatusDrafts(nextStatuses);
-
-      if (statusRes && typeof statusRes.configured === 'boolean') {
-        setSmsStatus({
-          configured: statusRes.configured,
-          provider: String(statusRes.provider || 'simulation'),
-        });
+      syncTicketDrafts(nextTickets);
+      void fetchProviderHealth(false);
+      void fetchDisputesList();
+      if (isOwner) {
+        void fetchStaffActivityLogs();
+        void fetchRefundRequests();
       }
     } catch (err) {
       setLoadError(
-        err instanceof Error ? err.message : 'Unable to load admin dashboard data.'
+        sanitizeAdminError(
+          err,
+          'Unable to load admin dashboard data right now. Please tap Retry.'
+        )
       );
     } finally {
       setIsLoading(false);
     }
-  }, [isOwner]);
+  }, [
+    fetchDisputesList,
+    fetchProviderHealth,
+    fetchRefundRequests,
+    fetchStaffActivityLogs,
+    isOwner,
+    onPlatformSettingsLoaded,
+    syncTicketDrafts,
+  ]);
 
   useEffect(() => {
     void loadData();
   }, [loadData]);
 
+  const refreshSectionData = useCallback(
+    async (section: AdminSection) => {
+      try {
+        if (section === 'tickets') {
+          const res = await adminApiFetch<{
+            tickets?: SupportTicket[];
+            userDirectory?: Record<string, DirectoryEntry>;
+          }>('/api/admin/tickets');
+          if (Array.isArray(res.tickets)) {
+            setTickets(res.tickets);
+            syncTicketDrafts(res.tickets);
+          }
+          if (res.userDirectory) {
+            setUserDirectory((prev) => ({ ...prev, ...res.userDirectory }));
+          }
+        } else if (section === 'disputes') {
+          await Promise.all([
+            fetchDisputesList(),
+            adminApiFetch<{
+              tickets?: SupportTicket[];
+              userDirectory?: Record<string, DirectoryEntry>;
+            }>('/api/admin/tickets').then((res) => {
+              if (Array.isArray(res.tickets)) {
+                setTickets(res.tickets);
+                syncTicketDrafts(res.tickets);
+              }
+              if (res.userDirectory) {
+                setUserDirectory((prev) => ({ ...prev, ...res.userDirectory }));
+              }
+            }),
+          ]);
+        } else if (section === 'orders') {
+          const res = await adminApiFetch<{
+            orders?: OrderRecord[];
+            userDirectory?: Record<string, DirectoryEntry>;
+          }>('/api/admin/orders');
+          if (Array.isArray(res.orders)) setOrders(res.orders);
+          if (res.userDirectory) {
+            setUserDirectory((prev) => ({ ...prev, ...res.userDirectory }));
+          }
+        } else if (section === 'payments' && isOwner) {
+          const res = await adminApiFetch<{ payments?: AdminPaymentRecord[] }>(
+            '/api/admin/payments'
+          );
+          if (Array.isArray(res.payments)) setPayments(res.payments);
+        } else if ((section === 'users' || section === 'staff') && isOwner) {
+          const res = await adminApiFetch<{
+            users?: UserProfile[];
+            admins?: AdminRecord[];
+            staffInvites?: StaffInvite[];
+          }>('/api/admin/users');
+          if (Array.isArray(res.users)) setUsers(res.users);
+          if (Array.isArray(res.admins)) setStaffRecords(res.admins);
+          if (Array.isArray(res.staffInvites)) setStaffInvites(res.staffInvites);
+        } else if (section === 'approvals' && isOwner) {
+          await fetchRefundRequests();
+        } else if (section === 'providers' && isOwner) {
+          await fetchProviderHealth(false);
+        } else if (section === 'staff-activity' && isOwner) {
+          await fetchStaffActivityLogs();
+        } else if (section === 'logs') {
+          const res = await adminApiFetch<{ actionLogs?: AdminActionLogRecord[] }>(
+            '/api/admin/action-logs'
+          );
+          if (Array.isArray(res.actionLogs)) setActionLogs(res.actionLogs);
+        }
+      } catch {
+        // Keep currently loaded state visible if background refresh fails
+      }
+    },
+    [
+      fetchDisputesList,
+      fetchProviderHealth,
+      fetchRefundRequests,
+      fetchStaffActivityLogs,
+      isOwner,
+      syncTicketDrafts,
+    ]
+  );
+
+  const navigateTo = useCallback(
+    (section: AdminSection) => {
+      if (!isOwner && OWNER_ONLY_SECTIONS.has(section)) return;
+      setActiveSection(section);
+      setDrawerOpen(false);
+      setShowNotifMenu(false);
+      setShowSecurityMenu(false);
+      if (!isLoading && !loadError && section !== 'dashboard' && section !== 'pricing') {
+        void refreshSectionData(section);
+      }
+    },
+    [isLoading, isOwner, loadError, refreshSectionData]
+  );
+
+  // Lookup maps & counts
   const usersById = useMemo(() => {
-    const map = new Map<string, UserProfile>();
+    const map = new Map<string, DirectoryEntry>();
+    for (const [uid, entry] of Object.entries(userDirectory)) {
+      map.set(uid, entry);
+    }
     for (const u of users) {
-      map.set(u.uid, u);
+      map.set(u.uid, {
+        uid: u.uid,
+        displayName: u.displayName,
+        username: u.username,
+        email: u.email,
+      });
     }
     return map;
-  }, [users]);
+  }, [userDirectory, users]);
 
   const staffUidSet = useMemo(() => new Set(staffRecords.map((a) => a.uid)), [staffRecords]);
 
@@ -219,37 +523,6 @@ export function AdminDashboardView({
     () => staffInvites.filter((inv) => inv.status === 'pending' && inv.expiresAtMs > Date.now()),
     [staffInvites]
   );
-
-  // Live Firestore KPI calculations (server-aggregated totals with instant client updates)
-  const totalUsersCount = liveStats?.totalUsers ?? users.length;
-  const totalWalletKobo =
-    liveStats?.totalWalletKobo ??
-    users.reduce((sum, u) => sum + Math.max(0, u.balanceCents || 0), 0);
-
-  const openTicketsCount = useMemo(
-    () => tickets.filter((t) => t.status !== 'resolved').length,
-    [tickets]
-  );
-
-  const totalTicketsCount = Math.max(liveStats?.totalTickets ?? 0, tickets.length);
-
-  const wholesaleCount = useMemo(
-    () => tickets.filter((t) => t.ticketType === 'wholesale' && t.status !== 'resolved').length,
-    [tickets]
-  );
-
-  const activeOrdersCount = useMemo(() => {
-    const loadedActive = orders.filter((o) => o.status === 'active').length;
-    return liveStats ? Math.max(liveStats.activeOrders, loadedActive) : loadedActive;
-  }, [orders, liveStats]);
-
-  const totalOrdersCount = Math.max(liveStats?.totalOrders ?? 0, orders.length);
-
-  const totalRevenueKobo =
-    liveStats?.totalRevenueKobo ??
-    orders
-      .filter((o) => o.status !== 'refunded')
-      .reduce((sum, o) => sum + Math.max(0, o.costCents || 0), 0);
 
   const orderCountByUser = useMemo(() => {
     const map = new Map<string, number>();
@@ -267,6 +540,63 @@ export function AdminDashboardView({
     return map;
   }, [tickets]);
 
+  // Date-range-filtered KPI figures
+  const rangedOrders = useMemo(
+    () => orders.filter((o) => isWithinDateRange(o.createdAt, dateRange)),
+    [orders, dateRange]
+  );
+
+  const rangedRevenueKobo = useMemo(() => {
+    if (dateRange === 'all' && typeof liveStats?.totalRevenueKobo === 'number') {
+      return liveStats.totalRevenueKobo;
+    }
+    return rangedOrders
+      .filter((o) => o.status !== 'refunded')
+      .reduce((sum, o) => sum + Math.max(0, o.costCents || 0), 0);
+  }, [dateRange, liveStats?.totalRevenueKobo, rangedOrders]);
+
+  const rangedCompletedOrders = useMemo(() => {
+    if (dateRange === 'all' && typeof liveStats?.completedOrders === 'number') {
+      return liveStats.completedOrders;
+    }
+    return rangedOrders.filter((o) => o.status === 'completed').length;
+  }, [dateRange, liveStats?.completedOrders, rangedOrders]);
+
+  const openTicketsCount = useMemo(
+    () => tickets.filter((t) => t.status !== 'resolved').length,
+    [tickets]
+  );
+
+  const disputeTickets = useMemo(() => tickets.filter(isOtpDisputeTicket), [tickets]);
+  const openDeskDisputesCount = useMemo(
+    () =>
+      disputes.filter((d) => d.status === 'Open' || d.status === 'Under Investigation').length,
+    [disputes]
+  );
+  const openDisputesCount = useMemo(
+    () => openDeskDisputesCount + disputeTickets.filter((t) => t.status !== 'resolved').length,
+    [openDeskDisputesCount, disputeTickets]
+  );
+  const disputeOrders = useMemo(
+    () => orders.filter((o) => o.status === 'refunded'),
+    [orders]
+  );
+
+  const activeNumbersCount = useMemo(() => {
+    const loadedActive = orders.filter((o) => o.status === 'active').length;
+    return liveStats ? Math.max(liveStats.activeNumbers, loadedActive) : loadedActive;
+  }, [orders, liveStats]);
+
+  const totalUsersCount = Math.max(liveStats?.totalUsers ?? 0, users.length);
+  const teamCount = Math.max(1, staffRecords.length);
+  const pendingApprovalsCount = useMemo(
+    () => refundRequests.filter((r) => r.status === 'Pending Owner Approval').length,
+    [refundRequests]
+  );
+  const unreadAlertsCount =
+    openTicketsCount + openDisputesCount + (isOwner ? pendingApprovalsCount : 0);
+
+  // Section filters
   const filteredTickets = useMemo(() => {
     return tickets.filter((t) => {
       if (ticketOwnerFilter && t.ownerId !== ticketOwnerFilter) return false;
@@ -316,6 +646,22 @@ export function AdminDashboardView({
     });
   }, [orders, orderFilter, orderSearch, orderOwnerFilter, usersById]);
 
+  const filteredPayments = useMemo(() => {
+    const q = paymentSearch.trim().toLowerCase();
+    return payments.filter((p) => {
+      if (paymentFilter === 'paystack' && !p.provider.startsWith('paystack')) return false;
+      if (paymentFilter === 'monnify' && p.provider !== 'monnify') return false;
+      if (paymentFilter === 'nowpayments' && p.provider !== 'nowpayments') return false;
+      if (!q) return true;
+      return (
+        p.reference.toLowerCase().includes(q) ||
+        p.email.toLowerCase().includes(q) ||
+        p.providerLabel.toLowerCase().includes(q)
+      );
+    });
+  }, [payments, paymentFilter, paymentSearch]);
+
+  // Actions
   const copyText = (text: string, label: string) => {
     navigator.clipboard.writeText(text);
     onCopyToast(label);
@@ -331,25 +677,24 @@ export function AdminDashboardView({
     }, 2000);
   };
 
-  const jumpToUser = (targetUser: UserProfile | undefined) => {
-    if (!isOwner || !targetUser) return;
-    setUserSort('newest');
-    setUserSearch(targetUser.email);
-    setExpandedUserUid(targetUser.uid);
-    setActiveTab('users');
-  };
-
-  const jumpToUserOrders = (uid: string) => {
-    setOrderOwnerFilter(uid);
-    setOrderFilter('all');
-    setOrderSearch('');
-    setActiveTab('orders');
-  };
-
-  const jumpToUserTickets = (uid: string) => {
-    setTicketOwnerFilter(uid);
-    setTicketFilter('all');
-    setActiveTab('tickets');
+  const handleAvatarFileChange = async (e: ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file || !onUpdateAdminPhotoURL) return;
+    if (!file.type.startsWith('image/')) {
+      onCopyToast('Please select a valid image file');
+      return;
+    }
+    setIsUploadingAvatar(true);
+    try {
+      const dataUrl = await resizeAvatarFileToDataUrl(file);
+      await onUpdateAdminPhotoURL(dataUrl);
+      onCopyToast('Admin profile photo updated');
+    } catch (err) {
+      onCopyToast(sanitizeAdminError(err, 'Could not update profile photo.'));
+    } finally {
+      setIsUploadingAvatar(false);
+    }
   };
 
   const handleSaveTicket = async (ticket: SupportTicket) => {
@@ -357,7 +702,13 @@ export function AdminDashboardView({
     const nextReply = replyDrafts[ticket.id] ?? '';
     setSavingTicketId(ticket.id);
     try {
-      await adminUpdateSupportTicket(ticket.ownerId, ticket.id, nextStatus, nextReply);
+      await adminApiFetch(
+        `/api/admin/tickets/${encodeURIComponent(ticket.ownerId)}/${encodeURIComponent(ticket.id)}`,
+        {
+          method: 'PATCH',
+          body: JSON.stringify({ status: nextStatus, adminReply: nextReply }),
+        }
+      );
       setTickets((prev) =>
         prev.map((item) =>
           item.id === ticket.id
@@ -365,11 +716,532 @@ export function AdminDashboardView({
             : item
         )
       );
+      appendLocalActionLog(
+        'Updated Support Ticket',
+        ticket.id,
+        `Marked "${ticket.subject}" as ${nextStatus.replace('_', ' ')}`
+      );
       onCopyToast('Ticket response saved');
     } catch (err) {
-      onCopyToast(err instanceof Error ? err.message : 'Failed to update ticket');
+      onCopyToast(sanitizeAdminError(err, 'Failed to update ticket. Please retry.'));
     } finally {
       setSavingTicketId(null);
+    }
+  };
+
+  const handleResolveOrder = async (ord: OrderRecord) => {
+    if (ord.status !== 'active') return;
+    setResolvingOrderId(ord.id);
+    try {
+      await adminApiFetch(
+        `/api/admin/orders/${encodeURIComponent(ord.ownerId)}/${encodeURIComponent(ord.id)}/resolve`,
+        {
+          method: 'POST',
+          body: JSON.stringify({ channelId: ord.channelId || null }),
+        }
+      );
+      setOrders((prev) =>
+        prev.map((item) => (item.id === ord.id ? { ...item, status: 'completed' } : item))
+      );
+      setLiveStats((prev) =>
+        prev
+          ? {
+              ...prev,
+              activeOrders: Math.max(0, prev.activeOrders - 1),
+              activeNumbers: Math.max(0, prev.activeNumbers - 1),
+              completedOrders: prev.completedOrders + 1,
+            }
+          : prev
+      );
+      appendLocalActionLog(
+        'Resolved SMS Order',
+        ord.id,
+        `Marked ${ord.address} (${ord.platformName}) as completed`
+      );
+      onCopyToast(`Order ${ord.id} marked as completed`);
+    } catch (err) {
+      onCopyToast(sanitizeAdminError(err, 'Failed to resolve order. Please retry.'));
+    } finally {
+      setResolvingOrderId(null);
+    }
+  };
+
+  // Disputes Desk & Strict Refund handlers
+  const handleCheckDisputeProviderStatus = async (dispute: DisputeRecord) => {
+    setBusyDisputeId(dispute.id);
+    try {
+      const res = await adminApiFetch<{
+        ok?: boolean;
+        summary?: string;
+        providerResponseLog?: string;
+        nextStatus?: DisputeRecord['status'];
+      }>(`/api/admin/disputes/${encodeURIComponent(dispute.id)}/check-provider`, {
+        method: 'POST',
+      });
+      setDisputes((prev) =>
+        prev.map((d) =>
+          d.id === dispute.id
+            ? {
+                ...d,
+                providerResponseLog: res.providerResponseLog || d.providerResponseLog,
+                status: res.nextStatus || d.status,
+                updatedAt: new Date().toISOString(),
+              }
+            : d
+        )
+      );
+      onCopyToast(res.summary || 'Provider status updated');
+    } catch (err) {
+      onCopyToast(sanitizeAdminError(err, 'Unable to check provider status right now.'));
+    } finally {
+      setBusyDisputeId(null);
+    }
+  };
+
+  const handleIssueDisputeRefund = async (input: {
+    dispute: DisputeRecord;
+    amountNaira: number;
+    reason: string;
+    notes: string;
+  }): Promise<boolean> => {
+    setBusyDisputeId(input.dispute.id);
+    try {
+      // Staff cannot credit wallets directly — submit a Refund Request for Owner approval
+      if (!isOwner) {
+        const res = await adminApiFetch<{
+          ok?: boolean;
+          request?: RefundRequestRecord;
+        }>('/api/admin/refund-requests', {
+          method: 'POST',
+          body: JSON.stringify({
+            orderSource: input.dispute.orderSource,
+            orderId: input.dispute.orderId,
+            originalTransactionRef: input.dispute.orderId,
+            transactionRef: input.dispute.providerOrderId || input.dispute.orderId,
+            customerUserId: input.dispute.customerUserId,
+            disputeId: input.dispute.id,
+            amountNaira: input.amountNaira,
+            reason: input.reason,
+            notes: input.notes,
+          }),
+        });
+        const reqId = res.request?.id || 'PENDING';
+        setDisputes((prev) =>
+          prev.map((d) =>
+            d.id === input.dispute.id
+              ? {
+                  ...d,
+                  status: 'Pending Owner Approval',
+                  resolutionReason: input.reason,
+                  resolutionNote: `Refund request ${reqId} (₦${input.amountNaira.toLocaleString('en-NG')}) submitted — Pending Owner Approval.`,
+                  updatedAt: new Date().toISOString(),
+                }
+              : d
+          )
+        );
+        if (input.dispute.orderSource === 'sms') {
+          setOrders((prev) =>
+            prev.map((o) =>
+              o.id === input.dispute.orderId
+                ? { ...o, status: 'pending_owner_approval' }
+                : o
+            )
+          );
+        }
+        appendLocalActionLog(
+          'Submitted Refund Request',
+          `${input.dispute.orderId} (${reqId})`,
+          `₦${input.amountNaira.toLocaleString('en-NG')} · ${input.reason} · Pending Owner Approval`
+        );
+        onCopyToast('Refund request submitted to Owner for approval');
+        return true;
+      }
+
+      // Owner-only direct refund execution
+      const res = await adminApiFetch<{
+        ok?: boolean;
+        refundAudit?: RefundAuditRecord;
+        newCustomerBalanceKobo?: number;
+      }>(`/api/admin/disputes/${encodeURIComponent(input.dispute.id)}/refund`, {
+        method: 'POST',
+        body: JSON.stringify({
+          orderSource: input.dispute.orderSource,
+          orderId: input.dispute.orderId,
+          originalTransactionRef: input.dispute.orderId,
+          transactionRef: input.dispute.providerOrderId || input.dispute.orderId,
+          customerUserId: input.dispute.customerUserId,
+          amountNaira: input.amountNaira,
+          reason: input.reason,
+          notes: input.notes,
+        }),
+      });
+      const refId = res.refundAudit?.refundId || 'REFUNDED';
+      setDisputes((prev) =>
+        prev.map((d) =>
+          d.id === input.dispute.id
+            ? {
+                ...d,
+                status: 'Resolved - Refunded',
+                refundId: refId,
+                resolutionReason: input.reason,
+                resolutionNote: `Refund ${refId} (₦${input.amountNaira.toLocaleString('en-NG')}): ${input.reason} — ${input.notes}`,
+                customerWalletKobo:
+                  typeof res.newCustomerBalanceKobo === 'number'
+                    ? res.newCustomerBalanceKobo
+                    : d.customerWalletKobo,
+                updatedAt: new Date().toISOString(),
+              }
+            : d
+        )
+      );
+      if (input.dispute.orderSource === 'sms') {
+        setOrders((prev) =>
+          prev.map((o) =>
+            o.id === input.dispute.orderId ? { ...o, status: 'refunded' } : o
+          )
+        );
+      }
+      void fetchStaffActivityLogs();
+      void fetchRefundRequests();
+      appendLocalActionLog(
+        'Issued Wallet Refund',
+        `${input.dispute.orderId} (${refId})`,
+        `₦${input.amountNaira.toLocaleString('en-NG')} · ${input.reason}`
+      );
+      onCopyToast(`Refund ${refId} credited to customer wallet`);
+      return true;
+    } catch (err) {
+      onCopyToast(
+        sanitizeAdminError(
+          err,
+          isOwner ? 'Unable to authorize refund.' : 'Unable to submit refund request.'
+        )
+      );
+      return false;
+    } finally {
+      setBusyDisputeId(null);
+    }
+  };
+
+  const handleResolveDispute = async (input: {
+    disputeId: string;
+    resolutionReason: string;
+    resolutionNote: string;
+  }): Promise<boolean> => {
+    setBusyDisputeId(input.disputeId);
+    try {
+      await adminApiFetch(
+        `/api/admin/disputes/${encodeURIComponent(input.disputeId)}/resolve`,
+        {
+          method: 'POST',
+          body: JSON.stringify({
+            resolutionReason: input.resolutionReason,
+            resolutionNote: input.resolutionNote,
+          }),
+        }
+      );
+      setDisputes((prev) =>
+        prev.map((d) =>
+          d.id === input.disputeId
+            ? {
+                ...d,
+                status: 'Resolved',
+                resolutionReason: input.resolutionReason,
+                resolutionNote: input.resolutionNote,
+                updatedAt: new Date().toISOString(),
+              }
+            : d
+        )
+      );
+      if (isOwner) {
+        void fetchStaffActivityLogs();
+      }
+      appendLocalActionLog(
+        'Resolved Customer Dispute',
+        input.disputeId,
+        `${input.resolutionReason}: ${input.resolutionNote}`
+      );
+      onCopyToast(`Dispute ${input.disputeId} marked resolved`);
+      return true;
+    } catch (err) {
+      onCopyToast(sanitizeAdminError(err, 'Unable to resolve dispute.'));
+      return false;
+    } finally {
+      setBusyDisputeId(null);
+    }
+  };
+
+  const handleRejectDispute = async (input: {
+    disputeId: string;
+    rejectionReason: string;
+  }): Promise<boolean> => {
+    setBusyDisputeId(input.disputeId);
+    try {
+      await adminApiFetch(
+        `/api/admin/disputes/${encodeURIComponent(input.disputeId)}/reject`,
+        {
+          method: 'POST',
+          body: JSON.stringify({ rejectionReason: input.rejectionReason }),
+        }
+      );
+      setDisputes((prev) =>
+        prev.map((d) =>
+          d.id === input.disputeId
+            ? {
+                ...d,
+                status: 'Rejected',
+                rejectionReason: input.rejectionReason,
+                updatedAt: new Date().toISOString(),
+              }
+            : d
+        )
+      );
+      if (isOwner) {
+        void fetchStaffActivityLogs();
+      }
+      appendLocalActionLog(
+        'Rejected Customer Dispute',
+        input.disputeId,
+        input.rejectionReason
+      );
+      onCopyToast(`Dispute ${input.disputeId} rejected`);
+      return true;
+    } catch (err) {
+      onCopyToast(sanitizeAdminError(err, 'Unable to reject dispute.'));
+      return false;
+    } finally {
+      setBusyDisputeId(null);
+    }
+  };
+
+  const handleCreateDispute = async (input: {
+    customerUserId: string;
+    customerEmail: string;
+    orderId: string;
+    orderSource: 'sms' | 'service';
+    serviceType: DisputeServiceType;
+    amountNaira: number;
+    complaint: string;
+  }): Promise<boolean> => {
+    try {
+      const res = await adminApiFetch<{ ok?: boolean; dispute?: DisputeRecord }>(
+        '/api/admin/disputes',
+        {
+          method: 'POST',
+          body: JSON.stringify(input),
+        }
+      );
+      if (res.dispute) {
+        setDisputes((prev) => [res.dispute!, ...prev]);
+      }
+      onCopyToast('Customer dispute logged into Support Desk');
+      return true;
+    } catch (err) {
+      onCopyToast(sanitizeAdminError(err, 'Unable to create dispute case.'));
+      return false;
+    }
+  };
+
+  const handleIssueOrderRefund = async (input: {
+    ord: OrderRecord;
+    amountNaira: number;
+    reason: string;
+    notes: string;
+  }): Promise<boolean> => {
+    if (!Number.isFinite(input.amountNaira) || input.amountNaira <= 0) {
+      onCopyToast('Enter a valid positive Naira refund amount');
+      return false;
+    }
+    if (input.notes.trim().length < 3) {
+      onCopyToast('Explanation notes are required before submitting a refund');
+      return false;
+    }
+    try {
+      if (!isOwner) {
+        const res = await adminApiFetch<{
+          ok?: boolean;
+          request?: RefundRequestRecord;
+        }>('/api/admin/refund-requests', {
+          method: 'POST',
+          body: JSON.stringify({
+            orderSource: 'sms',
+            orderId: input.ord.id,
+            originalTransactionRef: input.ord.id,
+            customerUserId: input.ord.ownerId,
+            amountNaira: input.amountNaira,
+            reason: input.reason,
+            notes: input.notes,
+          }),
+        });
+        setOrders((prev) =>
+          prev.map((item) =>
+            item.id === input.ord.id
+              ? { ...item, status: 'pending_owner_approval' }
+              : item
+          )
+        );
+        const reqId = res.request?.id || 'PENDING';
+        appendLocalActionLog(
+          'Submitted Refund Request',
+          `${input.ord.id} (${reqId})`,
+          `₦${input.amountNaira.toLocaleString('en-NG')} · ${input.reason} · Pending Owner Approval`
+        );
+        onCopyToast('Refund request submitted to Owner for approval');
+        return true;
+      }
+
+      const res = await adminApiFetch<{
+        ok?: boolean;
+        refundAudit?: RefundAuditRecord;
+      }>('/api/admin/refunds', {
+        method: 'POST',
+        body: JSON.stringify({
+          orderSource: 'sms',
+          orderId: input.ord.id,
+          originalTransactionRef: input.ord.id,
+          customerUserId: input.ord.ownerId,
+          amountNaira: input.amountNaira,
+          reason: input.reason,
+          notes: input.notes,
+        }),
+      });
+      setOrders((prev) =>
+        prev.map((item) => (item.id === input.ord.id ? { ...item, status: 'refunded' } : item))
+      );
+      const refId = res.refundAudit?.refundId || 'REFUNDED';
+      void fetchStaffActivityLogs();
+      void fetchRefundRequests();
+      appendLocalActionLog(
+        'Issued Wallet Refund',
+        `${input.ord.id} (${refId})`,
+        `₦${input.amountNaira.toLocaleString('en-NG')} · ${input.reason}`
+      );
+      onCopyToast(`Refund ${refId} issued and logged`);
+      return true;
+    } catch (err) {
+      onCopyToast(
+        sanitizeAdminError(
+          err,
+          isOwner ? 'Unable to issue refund for this order.' : 'Unable to submit refund request.'
+        )
+      );
+      return false;
+    }
+  };
+
+  const handleApproveRefundRequest = async (
+    request: RefundRequestRecord
+  ): Promise<boolean> => {
+    if (!isOwner) return false;
+    const requestId = request.id;
+    setBusyRefundRequestId(requestId);
+    try {
+      const res = await adminApiFetch<{
+        ok?: boolean;
+        request?: RefundRequestRecord;
+        refundAudit?: RefundAuditRecord;
+      }>(`/api/admin/refund-requests/${encodeURIComponent(requestId)}/approve`, {
+        method: 'POST',
+      });
+      const updated = res.request;
+      const refId = res.refundAudit?.refundId || updated?.refundId || 'REFUNDED';
+      if (updated) {
+        setRefundRequests((prev) =>
+          prev.map((r) => (r.id === requestId ? updated : r))
+        );
+        if (updated.orderSource === 'sms') {
+          setOrders((prev) =>
+            prev.map((o) =>
+              o.id === updated.orderId ? { ...o, status: 'refunded' } : o
+            )
+          );
+        }
+        if (updated.disputeId) {
+          setDisputes((prev) =>
+            prev.map((d) =>
+              d.id === updated.disputeId
+                ? {
+                    ...d,
+                    status: 'Resolved - Refunded',
+                    refundId: refId,
+                    updatedAt: new Date().toISOString(),
+                  }
+                : d
+            )
+          );
+        }
+      }
+      void fetchStaffActivityLogs();
+      appendLocalActionLog(
+        'Approved Refund Request',
+        `${request.orderId} (${refId})`,
+        `Owner approved ₦${request.amountNaira.toLocaleString('en-NG')} refund requested by ${request.requestedByEmail}`
+      );
+      onCopyToast(`Refund ${refId} approved & credited to customer wallet`);
+      return true;
+    } catch (err) {
+      onCopyToast(sanitizeAdminError(err, 'Unable to approve refund request.'));
+      return false;
+    } finally {
+      setBusyRefundRequestId(null);
+    }
+  };
+
+  const handleRejectRefundRequest = async (
+    request: RefundRequestRecord,
+    rejectionNote: string
+  ): Promise<boolean> => {
+    if (!isOwner) return false;
+    const requestId = request.id;
+    setBusyRefundRequestId(requestId);
+    try {
+      const res = await adminApiFetch<{
+        ok?: boolean;
+        request?: RefundRequestRecord;
+      }>(`/api/admin/refund-requests/${encodeURIComponent(requestId)}/reject`, {
+        method: 'POST',
+        body: JSON.stringify({ rejectionReason: rejectionNote }),
+      });
+      const updated = res.request;
+      if (updated) {
+        setRefundRequests((prev) =>
+          prev.map((r) => (r.id === requestId ? updated : r))
+        );
+        if (updated.orderSource === 'sms') {
+          setOrders((prev) =>
+            prev.map((o) =>
+              o.id === updated.orderId ? { ...o, status: 'rejected_by_owner' } : o
+            )
+          );
+        }
+        if (updated.disputeId) {
+          setDisputes((prev) =>
+            prev.map((d) =>
+              d.id === updated.disputeId
+                ? {
+                    ...d,
+                    status: 'Rejected by Owner',
+                    rejectionReason: rejectionNote.trim() || 'Rejected by Owner',
+                    updatedAt: new Date().toISOString(),
+                  }
+                : d
+            )
+          );
+        }
+      }
+      void fetchStaffActivityLogs();
+      appendLocalActionLog(
+        'Rejected Refund Request',
+        request.orderId,
+        rejectionNote.trim() || 'Rejected by Owner (zero money moved)'
+      );
+      onCopyToast('Refund request rejected — zero funds moved');
+      return true;
+    } catch (err) {
+      onCopyToast(sanitizeAdminError(err, 'Unable to reject refund request.'));
+      return false;
+    } finally {
+      setBusyRefundRequestId(null);
     }
   };
 
@@ -383,51 +1255,49 @@ export function AdminDashboardView({
     }
     setIsCreatingInvite(true);
     try {
-      const idToken = await auth.currentUser?.getIdToken();
-      let invite: StaffInvite;
-      if (idToken) {
-        const res = await fetch('/api/admin/staff/invite', {
-          method: 'POST',
-          headers: {
-            Authorization: `Bearer ${idToken}`,
-            'Content-Type': 'application/json',
-          },
-          body: JSON.stringify({ email: cleanEmail }),
-        });
-        if (res.status === 503) {
-          invite = await createStaffInvite(currentAdminUid, cleanEmail);
-        } else {
-          const data = (await res.json().catch(() => ({}))) as {
-            ok?: boolean;
-            invite?: StaffInvite;
-            error?: string;
-          };
-          if (!res.ok || !data.ok || !data.invite) {
-            throw new Error(data.error || 'Could not create staff invite.');
-          }
-          invite = {
-            ...data.invite,
-            acceptedByUid: null,
-            acceptedAt: null,
-          };
-        }
-      } else {
-        invite = await createStaffInvite(currentAdminUid, cleanEmail);
+      const data = await adminApiFetch<{
+        ok?: boolean;
+        invite?: StaffInvite;
+        emailSent?: boolean;
+      }>('/api/admin/staff/invite', {
+        method: 'POST',
+        body: JSON.stringify({ email: cleanEmail }),
+      });
+      if (!data.ok || !data.invite) {
+        throw new Error('Could not create staff invite right now.');
       }
-
+      const invite: StaffInvite = {
+        ...data.invite,
+        acceptedByUid: null,
+        acceptedAt: null,
+      };
       setStaffInvites((prev) => [invite, ...prev]);
       setLatestInvite(invite);
       setInviteEmail('');
-      const url = buildInviteUrl(invite.token, invite.email);
+      appendLocalActionLog(
+        'Sent Staff Invite',
+        cleanEmail,
+        data.emailSent
+          ? `Emailed one-time setup link to ${cleanEmail}`
+          : `Generated one-time setup link for ${cleanEmail}`
+      );
       try {
-        await navigator.clipboard.writeText(url);
+        await navigator.clipboard.writeText(buildInviteUrl(invite.token, invite.email));
         setCopiedToken(invite.token);
-        onCopyToast(`Invite link created & copied for ${invite.email}`);
+        onCopyToast(
+          data.emailSent
+            ? `Staff invite emailed to ${invite.email} & link copied`
+            : `Invite link created & copied for ${invite.email}`
+        );
       } catch {
-        onCopyToast(`Invite link created for ${invite.email}`);
+        onCopyToast(
+          data.emailSent
+            ? `Staff invite emailed to ${invite.email}`
+            : `Invite link created for ${invite.email}`
+        );
       }
     } catch (err) {
-      onCopyToast(err instanceof Error ? err.message : 'Could not create invite link');
+      onCopyToast(sanitizeAdminError(err, 'Could not create invite link.'));
     } finally {
       setIsCreatingInvite(false);
     }
@@ -437,34 +1307,18 @@ export function AdminDashboardView({
     if (!isOwner) return;
     setBusyUid(invite.token);
     try {
-      const idToken = await auth.currentUser?.getIdToken();
-      if (idToken) {
-        const res = await fetch('/api/admin/staff/revoke', {
-          method: 'POST',
-          headers: {
-            Authorization: `Bearer ${idToken}`,
-            'Content-Type': 'application/json',
-          },
-          body: JSON.stringify({ token: invite.token }),
-        });
-        if (res.status === 503) {
-          await revokeStaffInvite(invite.token);
-        } else if (!res.ok) {
-          const data = (await res.json().catch(() => ({}))) as { error?: string };
-          throw new Error(data.error || 'Could not revoke invite.');
-        }
-      } else {
-        await revokeStaffInvite(invite.token);
-      }
+      await adminApiFetch('/api/admin/staff/revoke', {
+        method: 'POST',
+        body: JSON.stringify({ token: invite.token }),
+      });
       setStaffInvites((prev) =>
         prev.map((i) => (i.token === invite.token ? { ...i, status: 'revoked' } : i))
       );
-      if (latestInvite?.token === invite.token) {
-        setLatestInvite(null);
-      }
+      if (latestInvite?.token === invite.token) setLatestInvite(null);
+      appendLocalActionLog('Revoked Staff Invite', invite.email, `Revoked pending invite for ${invite.email}`);
       onCopyToast(`Revoked invite for ${invite.email}`);
     } catch (err) {
-      onCopyToast(err instanceof Error ? err.message : 'Could not revoke invite');
+      onCopyToast(sanitizeAdminError(err, 'Could not revoke invite.'));
     } finally {
       setBusyUid(null);
     }
@@ -476,48 +1330,22 @@ export function AdminDashboardView({
       onCopyToast('Owner role cannot be removed');
       return;
     }
+    if (record.uid === currentAdminUid) {
+      onCopyToast('You cannot remove your own account');
+      return;
+    }
     setBusyUid(record.uid);
     try {
-      const idToken = await auth.currentUser?.getIdToken();
-      if (idToken) {
-        const res = await fetch(`/api/admin/staff/${encodeURIComponent(record.uid)}`, {
-          method: 'DELETE',
-          headers: { Authorization: `Bearer ${idToken}` },
-        });
-        if (res.status === 503) {
-          await ownerRemoveStaffAccount(record.uid);
-        } else if (!res.ok) {
-          const data = (await res.json().catch(() => ({}))) as { error?: string };
-          throw new Error(data.error || 'Could not remove staff member.');
-        }
-      } else {
-        await ownerRemoveStaffAccount(record.uid);
-      }
+      await adminApiFetch(`/api/admin/staff/${encodeURIComponent(record.uid)}`, {
+        method: 'DELETE',
+      });
       setStaffRecords((prev) => prev.filter((a) => a.uid !== record.uid));
+      appendLocalActionLog('Removed Staff Member', record.email, `Removed ${record.email} from admin team`);
       onCopyToast(`Removed ${record.email} from Staff`);
     } catch (err) {
-      onCopyToast(err instanceof Error ? err.message : 'Could not remove staff member');
+      onCopyToast(sanitizeAdminError(err, 'Could not remove staff member.'));
     } finally {
       setBusyUid(null);
-    }
-  };
-
-  const handleResolveOrder = async (ord: OrderRecord) => {
-    if (ord.status !== 'active') return;
-    setResolvingOrderId(ord.id);
-    try {
-      await adminResolveOrder(ord.ownerId, ord.id, ord.channelId);
-      setOrders((prev) =>
-        prev.map((item) => (item.id === ord.id ? { ...item, status: 'completed' } : item))
-      );
-      setLiveStats((prev) =>
-        prev ? { ...prev, activeOrders: Math.max(0, prev.activeOrders - 1) } : prev
-      );
-      onCopyToast(`Order ${ord.id} marked as completed`);
-    } catch (err) {
-      onCopyToast(err instanceof Error ? err.message : 'Failed to resolve order');
-    } finally {
-      setResolvingOrderId(null);
     }
   };
 
@@ -534,10 +1362,10 @@ export function AdminDashboardView({
       onCopyToast('Markup must be between ₦0 and ₦50,000');
       return;
     }
-    const rate = Math.round(rawRate);
-    const markup = Math.round(rawMarkup);
     setIsSavingPricing(true);
     try {
+      const rate = Math.round(rawRate);
+      const markup = Math.round(rawMarkup);
       await onSavePlatformSettings({
         exchangeRateNgn: rate,
         markupNgn: markup,
@@ -545,1240 +1373,1053 @@ export function AdminDashboardView({
         smsProvider,
       });
       setPricingSavedAt(new Date().toISOString());
+      appendLocalActionLog(
+        'Updated Pricing & Markup',
+        `${formatProviderLabel(smsProvider)}`,
+        `Saved ₦${rate}/$ rate, +₦${markup} markup, ${bankName} rail`
+      );
     } catch (err) {
-      onCopyToast(err instanceof Error ? err.message : 'Could not save pricing settings');
+      onCopyToast(sanitizeAdminError(err, 'Could not save pricing settings.'));
     } finally {
       setIsSavingPricing(false);
     }
   };
 
-  const previewRate = Math.max(100, Number(exchangeRateNgn) || 1650);
-  const previewMarkup = Math.max(0, Number(markupNgn) || 0);
-  const sampleSmsNgn = Math.round(0.4 * previewRate + previewMarkup);
+  const handleSaveProviderOnly = async () => {
+    if (!isOwner) return;
+    setIsSavingPricing(true);
+    try {
+      await onSavePlatformSettings({
+        exchangeRateNgn: platformSettings.exchangeRateNgn,
+        markupNgn: platformSettings.markupNgn,
+        bankName: platformSettings.bankName,
+        smsProvider,
+      });
+      appendLocalActionLog(
+        'Updated SMS Provider',
+        formatProviderLabel(smsProvider),
+        `Switched active SMS provider to ${formatProviderLabel(smsProvider)}`
+      );
+      onCopyToast(`Active SMS provider saved: ${formatProviderLabel(smsProvider)}`);
+    } catch (err) {
+      onCopyToast(sanitizeAdminError(err, 'Could not save provider selection.'));
+    } finally {
+      setIsSavingPricing(false);
+    }
+  };
 
-  const visibleTabs: Array<{
-    id: AdminTab;
-    label: string;
-    icon: typeof Ticket;
-    badge?: number;
-  }> = isOwner
-    ? [
-        { id: 'tickets', label: 'Tickets', icon: Ticket, badge: openTicketsCount },
-        { id: 'users', label: 'Users', icon: Users },
-        { id: 'orders', label: 'Orders', icon: ShoppingBag },
-        { id: 'pricing', label: 'Pricing', icon: Sliders },
-      ]
-    : [
-        { id: 'tickets', label: 'Tickets', icon: Ticket, badge: openTicketsCount },
-        { id: 'orders', label: 'Orders', icon: ShoppingBag },
-      ];
+  const handleAdminSignOut = async () => {
+    setIsSigningOut(true);
+    try {
+      await onSignOut();
+    } finally {
+      setIsSigningOut(false);
+    }
+  };
 
-  const filteredTicketOwner = ticketOwnerFilter ? usersById.get(ticketOwnerFilter) : null;
-  const filteredOrderOwner = orderOwnerFilter ? usersById.get(orderOwnerFilter) : null;
+  const jumpToUser = (targetUser: DirectoryEntry | undefined) => {
+    if (!isOwner || !targetUser) return;
+    setUserSort('newest');
+    setUserSearch(targetUser.email);
+    navigateTo('users');
+  };
 
-  return (
-    <div className="max-w-xl mx-auto px-4 pt-4 pb-24 space-y-4">
-      {/* Header Bar */}
-      <div className="flex items-center justify-between gap-2">
-        <div className="flex items-center gap-2.5 min-w-0">
-          <button
-            type="button"
-            onClick={onBackHome}
-            aria-label="Back to home"
-            className="w-10 h-10 rounded-xl bg-white border border-purple-100 shadow-xs text-slate-700 hover:bg-purple-50 flex items-center justify-center shrink-0 cursor-pointer"
-          >
-            <ArrowLeft className="w-4 h-4" />
-          </button>
+  const jumpToUserOrders = (uid: string) => {
+    setOrderOwnerFilter(uid);
+    setOrderFilter('all');
+    setOrderSearch('');
+    navigateTo('orders');
+  };
+
+  const jumpToUserTickets = (uid: string) => {
+    setTicketOwnerFilter(uid);
+    setTicketFilter('all');
+    navigateTo('tickets');
+  };
+
+  // Sidebar items matching IMG_6447_88d2d115.png exactly
+  const navItems = useMemo(() => {
+    const allItems: Array<{
+      id: AdminSection;
+      label: string;
+      icon: typeof Home;
+      ownerOnly?: boolean;
+      badge?: number;
+      badgeTone?: string;
+    }> = [
+      { id: 'dashboard', label: 'Dashboard', icon: Home },
+      {
+        id: 'approvals',
+        label: 'Pending Approvals',
+        icon: ShieldCheck,
+        ownerOnly: true,
+        badge: pendingApprovalsCount,
+        badgeTone: 'bg-amber-50 text-amber-700',
+      },
+      {
+        id: 'orders',
+        label: 'SMS Orders',
+        icon: Phone,
+        badge: orders.length,
+        badgeTone: 'bg-sky-50 text-sky-600',
+      },
+      {
+        id: 'payments',
+        label: 'Payments & Top-ups',
+        icon: CreditCard,
+        ownerOnly: true,
+        badge: payments.length,
+        badgeTone: 'bg-emerald-50 text-emerald-600',
+      },
+      {
+        id: 'tickets',
+        label: 'Tickets & Wholesale',
+        icon: Ticket,
+        badge: openTicketsCount,
+        badgeTone: 'bg-amber-50 text-amber-600',
+      },
+      {
+        id: 'users',
+        label: 'Users & Wallets',
+        icon: Users,
+        ownerOnly: true,
+        badge: totalUsersCount,
+        badgeTone: 'bg-emerald-50 text-emerald-600',
+      },
+      {
+        id: 'disputes',
+        label: 'Disputes & Support',
+        icon: Gavel,
+        badge: openDisputesCount,
+        badgeTone: 'bg-rose-50 text-rose-600',
+      },
+      {
+        id: 'pricing',
+        label: 'Pricing & Markup',
+        icon: SlidersHorizontal,
+        ownerOnly: true,
+      },
+      {
+        id: 'staff',
+        label: 'Staff & Roles',
+        icon: Shield,
+        ownerOnly: true,
+        badge: teamCount,
+        badgeTone: 'bg-purple-50 text-[#6D28D9]',
+      },
+      {
+        id: 'providers',
+        label: 'Provider Settings',
+        icon: Settings,
+        ownerOnly: true,
+      },
+      {
+        id: 'staff-activity',
+        label: 'Staff Activity Log',
+        icon: ShieldAlert,
+        ownerOnly: true,
+        badge: staffActivityLogs.length,
+        badgeTone: 'bg-rose-50 text-rose-700',
+      },
+      {
+        id: 'logs',
+        label: 'My Action Log',
+        icon: Clock,
+      },
+    ];
+
+    return isOwner ? allItems : allItems.filter((item) => !item.ownerOnly);
+  }, [
+    isOwner,
+    openDisputesCount,
+    openTicketsCount,
+    orders.length,
+    payments.length,
+    pendingApprovalsCount,
+    staffActivityLogs.length,
+    teamCount,
+    totalUsersCount,
+  ]);
+
+  const activeProviderLabel = formatProviderLabel(
+    smsBalance?.provider || smsStatus?.provider || platformSettings.smsProvider
+  );
+
+  const sidebarContent = (isMobileDrawer: boolean) => (
+    <div className="h-full flex flex-col bg-white">
+      {/* Brand Header with exact approved Twele SMS logo */}
+      <div className="px-5 py-4 border-b border-purple-100/70 flex items-center justify-between gap-3">
+        <div className="flex items-center gap-3 min-w-0">
+          <div className="w-11 h-11 rounded-2xl overflow-hidden bg-[#5B21B6] shadow-sm shrink-0">
+            <img
+              src="/assets/aistudio/IMG_6170_bc7a24d5.jpeg"
+              alt="Twele SMS logo"
+              className="w-full h-full object-cover object-[50%_46%] scale-[1.08]"
+            />
+          </div>
           <div className="min-w-0">
-            <div className="flex items-center gap-1.5">
-              <ShieldCheck className="w-4 h-4 text-[#7C3AED] shrink-0" />
-              <h1 className="text-base font-bold text-slate-900 font-display truncate">
-                {isOwner ? 'Owner Dashboard' : 'Staff Dashboard'}
-              </h1>
+            <div className="text-[18px] font-extrabold text-[#6D28D9] leading-tight tracking-tight">
+              Twele SMS
             </div>
-            <p className="text-[11px] text-slate-500 truncate">
-              {isOwner ? 'Owner · TOTP Verified' : 'Staff Support'} · {currentAdminEmail}
-            </p>
+            <div className="text-[10px] font-bold tracking-[0.12em] text-slate-500 uppercase mt-0.5">
+              ADMIN PORTAL
+            </div>
           </div>
         </div>
-
-        <div className="flex items-center gap-1.5 shrink-0">
-          {isOwner && onOpenOwnerTotpSetup && (
-            <button
-              type="button"
-              onClick={onOpenOwnerTotpSetup}
-              title="Reset Authenticator & Backup Codes"
-              className="min-h-[40px] px-2.5 py-2 rounded-xl bg-purple-50 border border-purple-200 text-xs font-bold text-[#7C3AED] hover:bg-purple-100 inline-flex items-center gap-1 cursor-pointer"
-            >
-              <KeyRound className="w-3.5 h-3.5" />
-              <span>2FA</span>
-            </button>
-          )}
-
+        {isMobileDrawer && (
           <button
             type="button"
-            onClick={() => void loadData()}
-            disabled={isLoading}
-            className="min-h-[40px] px-3 py-2 rounded-xl bg-white border border-purple-100 shadow-xs text-xs font-bold text-[#7C3AED] hover:bg-purple-50 disabled:opacity-60 inline-flex items-center gap-1.5 shrink-0 cursor-pointer"
+            onClick={() => setDrawerOpen(false)}
+            aria-label="Close navigation menu"
+            className="w-9 h-9 rounded-xl hover:bg-slate-100 text-slate-500 flex items-center justify-center cursor-pointer"
           >
-            <RefreshCw className={`w-3.5 h-3.5 ${isLoading ? 'animate-spin' : ''}`} />
-            <span>Refresh</span>
+            <X className="w-5 h-5" />
           </button>
-        </div>
+        )}
       </div>
 
-      {/* Clickable KPI Stat Cards: Owner sees full live stats; Staff sees Tickets & Orders only */}
-      <section className="grid grid-cols-2 gap-3" aria-label="Platform metrics">
-        {isOwner && (
-          <button
-            type="button"
-            onClick={() => {
-              setUserSearch('');
-              setUserSort('newest');
-              setActiveTab('users');
-            }}
-            className={`text-left bg-white border rounded-2xl p-3.5 shadow-xs space-y-1 transition-all cursor-pointer active:scale-[0.98] ${
-              activeTab === 'users' && userSort === 'newest'
-                ? 'border-[#7C3AED] ring-2 ring-purple-100'
-                : 'border-purple-100 hover:border-purple-300'
-            }`}
-          >
-            <div className="flex items-center justify-between text-slate-500">
-              <span className="text-[11px] font-semibold">Total Users</span>
-              <Users className="w-4 h-4 text-[#7C3AED]" />
-            </div>
-            <div className="text-xl font-extrabold text-slate-900 font-mono tabular-nums">
-              {totalUsersCount.toLocaleString()}
-            </div>
-            <div className="text-[10px] text-slate-400 flex items-center justify-between">
-              <span>
-                {staffRecords.length} staff member{staffRecords.length === 1 ? '' : 's'}
-              </span>
-              <ChevronRight className="w-3 h-3 text-slate-300" />
-            </div>
-          </button>
-        )}
-
-        {isOwner && (
-          <button
-            type="button"
-            onClick={() => {
-              setUserSearch('');
-              setUserSort('wallet');
-              setActiveTab('users');
-            }}
-            className={`text-left bg-white border rounded-2xl p-3.5 shadow-xs space-y-1 transition-all cursor-pointer active:scale-[0.98] ${
-              activeTab === 'users' && userSort === 'wallet'
-                ? 'border-[#E11D74] ring-2 ring-pink-100'
-                : 'border-purple-100 hover:border-pink-300'
-            }`}
-          >
-            <div className="flex items-center justify-between text-slate-500">
-              <span className="text-[11px] font-semibold">User Wallets</span>
-              <Wallet className="w-4 h-4 text-[#E11D74]" />
-            </div>
-            <div className="text-xl font-extrabold text-slate-900 font-mono tabular-nums truncate">
-              {formatNaira(totalWalletKobo)}
-            </div>
-            <div className="text-[10px] text-slate-400 flex items-center justify-between">
-              <span>Sort by balance</span>
-              <ChevronRight className="w-3 h-3 text-slate-300" />
-            </div>
-          </button>
-        )}
-
-        <button
-          type="button"
-          onClick={() => {
-            setTicketOwnerFilter(null);
-            setTicketFilter('open');
-            setActiveTab('tickets');
-          }}
-          className={`text-left bg-white border rounded-2xl p-3.5 shadow-xs space-y-1 transition-all cursor-pointer active:scale-[0.98] ${
-            activeTab === 'tickets' && ticketFilter === 'open'
-              ? 'border-amber-400 ring-2 ring-amber-100'
-              : 'border-purple-100 hover:border-amber-300'
-          }`}
-        >
-          <div className="flex items-center justify-between text-slate-500">
-            <span className="text-[11px] font-semibold">Open Tickets</span>
-            <Ticket className="w-4 h-4 text-amber-500" />
-          </div>
-          <div className="text-xl font-extrabold text-slate-900 font-mono tabular-nums">
-            {openTicketsCount.toLocaleString()}
-          </div>
-          <div className="text-[10px] text-slate-400 flex items-center justify-between">
-            <span>
-              {wholesaleCount} wholesale · {totalTicketsCount} total
-            </span>
-            <ChevronRight className="w-3 h-3 text-slate-300" />
-          </div>
-        </button>
-
-        {isOwner ? (
-          <button
-            type="button"
-            onClick={() => {
-              setOrderOwnerFilter(null);
-              setOrderSearch('');
-              setOrderFilter('active');
-              setActiveTab('orders');
-            }}
-            className={`text-left bg-white border rounded-2xl p-3.5 shadow-xs space-y-1 transition-all cursor-pointer active:scale-[0.98] ${
-              activeTab === 'orders'
-                ? 'border-emerald-400 ring-2 ring-emerald-100'
-                : 'border-purple-100 hover:border-emerald-300'
-            }`}
-          >
-            <div className="flex items-center justify-between text-slate-500">
-              <span className="text-[11px] font-semibold">Orders Revenue</span>
-              <ShoppingBag className="w-4 h-4 text-emerald-600" />
-            </div>
-            <div className="text-xl font-extrabold text-slate-900 font-mono tabular-nums truncate">
-              {formatNaira(totalRevenueKobo)}
-            </div>
-            <div className="text-[10px] text-slate-400 flex items-center justify-between">
-              <span>
-                {activeOrdersCount} active · {totalOrdersCount} total
-              </span>
-              <ChevronRight className="w-3 h-3 text-slate-300" />
-            </div>
-          </button>
-        ) : (
-          <button
-            type="button"
-            onClick={() => {
-              setOrderOwnerFilter(null);
-              setOrderSearch('');
-              setOrderFilter('active');
-              setActiveTab('orders');
-            }}
-            className={`text-left bg-white border rounded-2xl p-3.5 shadow-xs space-y-1 transition-all cursor-pointer active:scale-[0.98] ${
-              activeTab === 'orders'
-                ? 'border-emerald-400 ring-2 ring-emerald-100'
-                : 'border-purple-100 hover:border-emerald-300'
-            }`}
-          >
-            <div className="flex items-center justify-between text-slate-500">
-              <span className="text-[11px] font-semibold">Active Orders</span>
-              <ShoppingBag className="w-4 h-4 text-emerald-600" />
-            </div>
-            <div className="text-xl font-extrabold text-slate-900 font-mono tabular-nums">
-              {activeOrdersCount.toLocaleString()}
-            </div>
-            <div className="text-[10px] text-slate-400 flex items-center justify-between">
-              <span>{totalOrdersCount} total</span>
-              <ChevronRight className="w-3 h-3 text-slate-300" />
-            </div>
-          </button>
-        )}
-      </section>
-
-      {loadError && (
-        <div className="p-3.5 rounded-2xl bg-red-50 border border-red-200 text-xs text-red-700">
-          {loadError}
-        </div>
-      )}
-
-      {/* Navigation Tabs */}
-      <div
-        className={`grid ${isOwner ? 'grid-cols-4' : 'grid-cols-3'} gap-1.5 bg-white p-1.5 rounded-2xl border border-purple-100 shadow-xs`}
-      >
-        {visibleTabs.map((tab) => {
-          const Icon = tab.icon;
-          const active = activeTab === tab.id;
+      {/* Navigation Links */}
+      <nav aria-label="Admin navigation" className="flex-1 overflow-y-auto px-3.5 py-4 space-y-1">
+        {navItems.map((item) => {
+          const Icon = item.icon;
+          const active = activeSection === item.id;
           return (
             <button
-              key={tab.id}
+              key={item.id}
               type="button"
-              onClick={() => setActiveTab(tab.id)}
-              className={`min-h-[42px] px-2 py-2 rounded-xl text-[11px] font-bold flex items-center justify-center gap-1 transition-colors cursor-pointer ${
+              onClick={() => navigateTo(item.id)}
+              className={`w-full px-3.5 py-3 rounded-2xl flex items-center justify-between gap-3 text-[14.5px] font-semibold transition-all cursor-pointer ${
                 active
-                  ? 'bg-gradient-to-r from-[#7C3AED] to-[#E11D74] text-white shadow-xs'
-                  : 'text-slate-600 hover:bg-purple-50 hover:text-slate-900'
+                  ? 'bg-[#6D28D9] text-white shadow-sm'
+                  : 'text-slate-700 hover:bg-slate-50 hover:text-slate-950'
               }`}
             >
-              <Icon className="w-3.5 h-3.5 shrink-0" />
-              <span className="truncate">{tab.label}</span>
-              {tab.badge !== undefined && tab.badge > 0 && (
+              <span className="flex items-center gap-3 min-w-0">
+                <Icon
+                  className={`w-[18px] h-[18px] shrink-0 ${
+                    active ? 'text-white' : 'text-slate-500'
+                  }`}
+                />
+                <span className="truncate">{item.label}</span>
+              </span>
+              {typeof item.badge === 'number' && (
                 <span
-                  className={`px-1.5 py-0.5 text-[9px] font-mono rounded-full ${
-                    active ? 'bg-white/25 text-white' : 'bg-[#E11D74] text-white'
+                  className={`min-w-[24px] h-6 px-1.5 rounded-lg text-xs font-bold inline-flex items-center justify-center tabular-nums shrink-0 ${
+                    active ? 'bg-white/20 text-white' : item.badgeTone || 'bg-slate-100 text-slate-600'
                   }`}
                 >
-                  {tab.badge}
+                  {item.badge}
                 </span>
               )}
             </button>
           );
         })}
+      </nav>
+
+      {/* Bottom Log Out */}
+      <div className="px-4 py-4 border-t border-slate-100">
+        <button
+          type="button"
+          disabled={isSigningOut}
+          onClick={() => void handleAdminSignOut()}
+          className="w-full px-3 py-2.5 rounded-xl text-[#E11D48] hover:bg-rose-50 font-semibold text-[15px] flex items-center gap-3 transition-colors cursor-pointer disabled:opacity-60"
+        >
+          <LogOut className="w-[18px] h-[18px] shrink-0" />
+          <span>{isSigningOut ? 'Logging out...' : 'Log out'}</span>
+        </button>
       </div>
+    </div>
+  );
 
-      {/* TAB 1: TICKETS & WHOLESALE (Owner + Staff) */}
-      {activeTab === 'tickets' && (
-        <section className="space-y-3">
-          {filteredTicketOwner && (
-            <div className="flex items-center justify-between gap-2 px-3.5 py-2 bg-purple-50 border border-purple-200 rounded-xl text-xs">
-              <span className="text-slate-700 truncate">
-                Showing tickets for{' '}
-                <span className="font-bold text-[#7C3AED]">{filteredTicketOwner.email}</span>
-              </span>
-              <button
-                type="button"
-                onClick={() => setTicketOwnerFilter(null)}
-                className="inline-flex items-center gap-1 font-bold text-[#7C3AED] hover:text-purple-900 shrink-0 cursor-pointer"
-              >
-                <X className="w-3.5 h-3.5" />
-                <span>Clear</span>
-              </button>
-            </div>
-          )}
+  // Quick Workspace tiles with compact labels so nothing clips on mobile
+  const quickWorkspaceCards = useMemo(() => {
+    if (isOwner) {
+      return [
+        {
+          id: 'payments' as AdminSection,
+          title: 'Payments',
+          value: payments.length > 0 ? `${payments.length} Top-ups` : 'Paystack',
+          icon: CreditCard,
+          borderClass: 'border-[#D3F3DF] hover:border-emerald-300',
+          iconBgClass: 'bg-[#EEFBF3] text-[#15803D]',
+        },
+        {
+          id: 'users' as AdminSection,
+          title: 'Users',
+          value: `${totalUsersCount} Users`,
+          icon: Building2,
+          borderClass: 'border-[#D6EAFB] hover:border-sky-300',
+          iconBgClass: 'bg-[#EFF7FE] text-[#1D4ED8]',
+        },
+        {
+          id: 'pricing' as AdminSection,
+          title: 'Pricing',
+          value: `₦${platformSettings.exchangeRateNgn.toLocaleString()}/$`,
+          icon: SlidersHorizontal,
+          borderClass: 'border-[#E5DCFE] hover:border-purple-300',
+          iconBgClass: 'bg-[#F5F2FF] text-[#6D28D9]',
+        },
+        {
+          id: 'staff' as AdminSection,
+          title: 'Staff',
+          value: `${teamCount} Team`,
+          icon: Shield,
+          borderClass: 'border-[#FDECC4] hover:border-amber-300',
+          iconBgClass: 'bg-[#FEF9EC] text-[#B45309]',
+        },
+        {
+          id: 'providers' as AdminSection,
+          title: 'Providers',
+          value: activeProviderLabel,
+          icon: Settings,
+          borderClass: 'border-slate-200/90 hover:border-slate-300',
+          iconBgClass: 'bg-slate-100 text-slate-700',
+        },
+        {
+          id: 'staff-activity' as AdminSection,
+          title: 'Staff Activity',
+          value: `${staffActivityLogs.length} Alerts`,
+          icon: ShieldAlert,
+          borderClass: 'border-[#FCD9DD] hover:border-rose-300',
+          iconBgClass: 'bg-[#FEF1F2] text-[#BE123C]',
+        },
+      ];
+    }
 
-          <div className="flex flex-wrap gap-1.5">
-            {(
-              [
-                { id: 'all', label: `All (${tickets.length})` },
-                { id: 'open', label: `Open (${openTicketsCount})` },
-                { id: 'complaint', label: 'Complaints' },
-                { id: 'wholesale', label: 'Wholesale' },
-                { id: 'resolved', label: 'Resolved' },
-              ] as Array<{ id: TicketFilter; label: string }>
-            ).map((f) => (
-              <button
-                key={f.id}
-                type="button"
-                onClick={() => setTicketFilter(f.id)}
-                className={`px-3 py-1.5 rounded-xl text-[11px] font-bold transition-colors cursor-pointer ${
-                  ticketFilter === f.id
-                    ? 'bg-slate-900 text-white'
-                    : 'bg-white border border-slate-200 text-slate-600 hover:bg-slate-50'
-                }`}
-              >
-                {f.label}
-              </button>
-            ))}
+    return [
+      {
+        id: 'orders' as AdminSection,
+        title: 'Orders',
+        value: `${orders.length} Orders`,
+        icon: Phone,
+        borderClass: 'border-[#D6EAFB] hover:border-sky-300',
+        iconBgClass: 'bg-[#EFF7FE] text-[#1D4ED8]',
+      },
+      {
+        id: 'tickets' as AdminSection,
+        title: 'Tickets',
+        value: `${openTicketsCount} Open`,
+        icon: Ticket,
+        borderClass: 'border-[#FDECC4] hover:border-amber-300',
+        iconBgClass: 'bg-[#FEF9EC] text-[#B45309]',
+      },
+      {
+        id: 'disputes' as AdminSection,
+        title: 'Disputes',
+        value: `${openDisputesCount} Active`,
+        icon: Gavel,
+        borderClass: 'border-[#FCD9DD] hover:border-rose-300',
+        iconBgClass: 'bg-[#FEF1F2] text-[#BE123C]',
+      },
+      {
+        id: 'logs' as AdminSection,
+        title: 'Action Log',
+        value: `${actionLogs.length} Events`,
+        icon: Clock,
+        borderClass: 'border-slate-200/90 hover:border-slate-300',
+        iconBgClass: 'bg-slate-100 text-slate-700',
+      },
+    ];
+  }, [
+    actionLogs.length,
+    activeProviderLabel,
+    isOwner,
+    openDisputesCount,
+    openTicketsCount,
+    orders.length,
+    payments.length,
+    platformSettings.exchangeRateNgn,
+    staffActivityLogs.length,
+    teamCount,
+    totalUsersCount,
+  ]);
+
+  const isDashboardLocked = activeSection === 'dashboard' && !loadError;
+
+  useEffect(() => {
+    if (!isDashboardLocked) return;
+    const html = document.documentElement;
+    const body = document.body;
+    const prevHtmlOverflow = html.style.overflow;
+    const prevBodyOverflow = body.style.overflow;
+    const prevHtmlOverscroll = html.style.overscrollBehavior;
+    const prevBodyOverscroll = body.style.overscrollBehavior;
+
+    html.style.overflow = 'hidden';
+    body.style.overflow = 'hidden';
+    html.style.overscrollBehavior = 'none';
+    body.style.overscrollBehavior = 'none';
+    window.scrollTo(0, 0);
+
+    return () => {
+      html.style.overflow = prevHtmlOverflow;
+      body.style.overflow = prevBodyOverflow;
+      html.style.overscrollBehavior = prevHtmlOverscroll;
+      body.style.overscrollBehavior = prevBodyOverscroll;
+    };
+  }, [isDashboardLocked]);
+
+  return (
+    <div
+      className={`${
+        isDashboardLocked ? 'h-[100dvh] overflow-hidden overscroll-none' : 'min-h-[100dvh]'
+      } bg-transparent text-slate-900 flex`}
+    >
+      {/* Hidden Admin Avatar Upload Input */}
+      <input
+        ref={avatarInputRef}
+        type="file"
+        accept="image/*"
+        className="hidden"
+        onChange={(e) => void handleAvatarFileChange(e)}
+      />
+
+      {/* Desktop Persistent Sidebar */}
+      <aside className="hidden lg:block w-[264px] shrink-0 border-r border-purple-100/80 bg-white/95 backdrop-blur-md sticky top-0 h-screen">
+        {sidebarContent(false)}
+      </aside>
+
+      {/* Mobile Slide-Over Drawer matching IMG_6447_88d2d115.png */}
+      {drawerOpen && (
+        <div className="fixed inset-0 z-50 lg:hidden flex" role="dialog" aria-modal="true">
+          <div className="w-[292px] max-w-[84vw] h-full shadow-2xl relative z-10">
+            {sidebarContent(true)}
           </div>
+          <button
+            type="button"
+            aria-label="Close menu backdrop"
+            onClick={() => setDrawerOpen(false)}
+            className="flex-1 bg-slate-900/35 backdrop-blur-[1.5px] cursor-pointer"
+          />
+        </div>
+      )}
 
-          {isLoading ? (
-            <div className="bg-white border border-slate-200 rounded-2xl p-8 text-center text-xs text-slate-500">
-              Loading tickets...
+      {/* Main Content Shell */}
+      <div
+        className={`flex-1 min-w-0 flex flex-col ${
+          isDashboardLocked ? 'h-[100dvh] overflow-hidden' : 'min-h-[100dvh]'
+        }`}
+      >
+        {/* Top Admin Header with Twele SMS logo and translucent SMS glass bar */}
+        <header className="sticky top-0 z-30 shrink-0 pt-[env(safe-area-inset-top)] bg-white/85 backdrop-blur-md border-b border-purple-100/75">
+          <div className="max-w-5xl mx-auto px-4 sm:px-6 h-14 sm:h-16 flex items-center justify-between gap-3">
+            <div className="flex items-center gap-2.5 sm:gap-3 min-w-0">
+              <button
+                type="button"
+                onClick={() => setDrawerOpen(true)}
+                aria-label="Open admin navigation menu"
+                className="lg:hidden w-10 h-10 rounded-2xl border border-purple-100 bg-white hover:bg-purple-50/70 text-slate-700 flex items-center justify-center shrink-0 cursor-pointer transition-colors shadow-2xs"
+              >
+                <Menu className="w-5 h-5" />
+              </button>
+              <button
+                type="button"
+                onClick={() => navigateTo('dashboard')}
+                className="flex items-center gap-2.5 min-w-0 cursor-pointer text-left"
+              >
+                <span className="w-9 h-9 rounded-xl overflow-hidden bg-[#5B21B6] shadow-xs shrink-0">
+                  <img
+                    src="/assets/aistudio/IMG_6170_bc7a24d5.jpeg"
+                    alt="Twele SMS logo"
+                    className="w-full h-full object-cover object-[50%_46%] scale-[1.08]"
+                  />
+                </span>
+                <span className="text-[18px] sm:text-[20px] font-extrabold text-[#6D28D9] tracking-tight truncate">
+                  Twele SMS Admin
+                </span>
+              </button>
             </div>
-          ) : filteredTickets.length === 0 ? (
-            <div className="bg-white border border-slate-200 rounded-2xl p-8 text-center space-y-2">
-              <CheckCircle2 className="w-7 h-7 text-emerald-500 mx-auto" />
-              <div className="text-sm font-bold text-slate-900">No tickets in this view</div>
-              <p className="text-xs text-slate-500">
-                Customer complaints and wholesale inquiries will appear here in real time.
-              </p>
-            </div>
-          ) : (
-            <div className="space-y-3">
-              {filteredTickets.map((ticket) => {
-                const owner = usersById.get(ticket.ownerId);
-                const draftStatus = statusDrafts[ticket.id] || ticket.status;
-                const draftReply = replyDrafts[ticket.id] ?? '';
-                const isSaving = savingTicketId === ticket.id;
 
-                return (
-                  <article
-                    key={ticket.id}
-                    className="bg-white border border-slate-200 rounded-2xl p-4 shadow-xs space-y-3"
-                  >
-                    <div className="flex items-start justify-between gap-2">
-                      <div className="min-w-0 space-y-0.5">
-                        <div className="flex flex-wrap items-center gap-1.5">
-                          <button
-                            type="button"
-                            onClick={() => setTicketFilter(ticket.ticketType)}
-                            className={`px-2 py-0.5 rounded-md text-[10px] font-bold uppercase cursor-pointer ${
-                              ticket.ticketType === 'wholesale'
-                                ? 'bg-purple-100 text-[#7C3AED] hover:bg-purple-200'
-                                : 'bg-pink-100 text-[#E11D74] hover:bg-pink-200'
-                            }`}
-                          >
-                            {ticket.ticketType}
-                          </button>
-                          <span className="text-[11px] font-medium text-slate-500">
-                            {ticket.category}
-                          </span>
-                          <button
-                            type="button"
-                            onClick={() => copyText(ticket.id, `Copied ticket ID ${ticket.id}`)}
-                            className="text-[10px] font-mono text-slate-400 hover:text-slate-700 cursor-pointer"
-                          >
-                            {ticket.id}
-                          </button>
+            {/* Right Utility Controls: Verified Shield, Bell with crimson badge, Avatar with purple camera badge */}
+            <div className="flex items-center gap-2.5 sm:gap-3 shrink-0 relative">
+              {/* Green Verified Shield */}
+              <div className="relative">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setShowSecurityMenu((prev) => !prev);
+                    setShowNotifMenu(false);
+                  }}
+                  aria-label="Security verification status"
+                  className="w-9 h-9 rounded-xl hover:bg-emerald-50 text-[#16A34A] flex items-center justify-center cursor-pointer transition-colors"
+                >
+                  <ShieldCheck className="w-[21px] h-[21px]" />
+                </button>
+
+                {showSecurityMenu && (
+                  <div className="absolute right-0 mt-2 w-80 max-w-[calc(100vw-2rem)] bg-white border border-slate-200 rounded-2xl shadow-xl p-4 z-40 space-y-3">
+                    <div className="flex items-start gap-2.5">
+                      <span className="w-8 h-8 rounded-xl bg-emerald-50 text-emerald-600 flex items-center justify-center shrink-0">
+                        <ShieldCheck className="w-4 h-4" />
+                      </span>
+                      <div className="min-w-0">
+                        <div className="text-xs font-extrabold text-slate-900">
+                          {isOwner ? 'Owner 2FA Verified' : 'Staff Security Verified'}
                         </div>
-                        <h3 className="text-sm font-bold text-slate-900 break-words">
-                          {ticket.subject}
-                        </h3>
+                        <div className="text-[11px] text-slate-500 break-all mt-0.5">
+                          {currentAdminEmail}
+                        </div>
                       </div>
-
+                    </div>
+                    {isOwner && onOpenOwnerTotpSetup && (
                       <button
                         type="button"
                         onClick={() => {
-                          const nextOrder: SupportTicket['status'][] = [
-                            'open',
-                            'in_review',
-                            'resolved',
-                          ];
-                          const next =
-                            nextOrder[(nextOrder.indexOf(draftStatus) + 1) % nextOrder.length];
-                          setStatusDrafts((prev) => ({ ...prev, [ticket.id]: next }));
+                          setShowSecurityMenu(false);
+                          onOpenOwnerTotpSetup();
                         }}
-                        title="Tap to cycle status"
-                        className={`px-2 py-0.5 rounded-md text-[10px] font-bold capitalize shrink-0 cursor-pointer ${
-                          draftStatus === 'resolved'
-                            ? 'bg-emerald-100 text-emerald-800'
-                            : draftStatus === 'in_review'
-                              ? 'bg-purple-100 text-[#7C3AED]'
-                              : 'bg-amber-100 text-amber-800'
-                        }`}
+                        className="w-full h-9 rounded-xl bg-purple-50 hover:bg-purple-100 text-[#6D28D9] text-xs font-bold inline-flex items-center justify-center gap-1.5 cursor-pointer"
                       >
-                        {draftStatus.replace('_', ' ')}
+                        <KeyRound className="w-3.5 h-3.5" />
+                        <span>Manage Authenticator 2FA</span>
                       </button>
-                    </div>
+                    )}
+                    <BiometricPasskeyCard compact onToast={onCopyToast} />
+                  </div>
+                )}
+              </div>
 
+              {/* Notifications Bell */}
+              <div className="relative">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setShowNotifMenu((prev) => !prev);
+                    setShowSecurityMenu(false);
+                  }}
+                  aria-label="Open admin notifications"
+                  className="w-10 h-10 rounded-2xl border border-slate-200/80 bg-[#F8F9FC] hover:bg-slate-100 text-slate-700 flex items-center justify-center relative cursor-pointer transition-colors"
+                >
+                  <Bell className="w-[18px] h-[18px]" />
+                  {unreadAlertsCount > 0 && (
+                    <span className="absolute -top-1.5 -right-1.5 min-w-[20px] h-[20px] px-1 rounded-full bg-[#E11D48] text-white text-[11px] font-bold flex items-center justify-center shadow-xs tabular-nums">
+                      {unreadAlertsCount > 99 ? '99+' : unreadAlertsCount}
+                    </span>
+                  )}
+                </button>
+
+                {showNotifMenu && (
+                  <div className="absolute right-0 mt-2 w-72 bg-white border border-slate-200 rounded-2xl shadow-xl p-3.5 z-40 space-y-2.5">
+                    <div className="flex items-center justify-between">
+                      <span className="text-xs font-extrabold text-slate-900">Action Queue</span>
+                      <span className="text-[11px] font-bold text-[#6D28D9]">
+                        {unreadAlertsCount} pending
+                      </span>
+                    </div>
+                    {isOwner && (
+                      <button
+                        type="button"
+                        onClick={() => navigateTo('approvals')}
+                        className="w-full text-left p-2.5 rounded-xl bg-amber-100/80 hover:bg-amber-100 border border-amber-300/80 flex items-center justify-between cursor-pointer"
+                      >
+                        <span className="text-xs font-extrabold text-amber-950">
+                          Pending Refund Approvals
+                        </span>
+                        <span className="text-xs font-extrabold text-amber-800 tabular-nums">
+                          {pendingApprovalsCount}
+                        </span>
+                      </button>
+                    )}
                     <button
                       type="button"
-                      onClick={() => jumpToUser(owner)}
-                      className="w-full text-left text-[11px] text-slate-600 bg-slate-50 hover:bg-purple-50/70 border border-slate-100 hover:border-purple-200 rounded-xl p-2.5 space-y-0.5 transition-colors cursor-pointer flex items-center justify-between gap-2"
+                      onClick={() => {
+                        setTicketFilter('open');
+                        navigateTo('tickets');
+                      }}
+                      className="w-full text-left p-2.5 rounded-xl bg-amber-50/70 hover:bg-amber-50 border border-amber-200/70 flex items-center justify-between cursor-pointer"
                     >
-                      <div className="min-w-0 space-y-0.5">
-                        <div className="truncate">
-                          <span className="font-semibold text-slate-800">
-                            {owner ? `${owner.displayName} (@${owner.username})` : 'Customer'}
-                          </span>
-                          {owner && <span className="text-slate-500"> · {owner.email}</span>}
-                        </div>
-                        <div className="text-slate-500 truncate">
-                          Contact: <span className="text-slate-800">{ticket.contactInfo}</span> ·{' '}
-                          {new Date(ticket.createdAt).toLocaleString([], {
-                            month: 'short',
-                            day: 'numeric',
-                            hour: '2-digit',
-                            minute: '2-digit',
-                          })}
-                        </div>
-                      </div>
-                      <ChevronRight className="w-4 h-4 text-slate-300 shrink-0" />
+                      <span className="text-xs font-bold text-amber-900">Open Support Tickets</span>
+                      <span className="text-xs font-extrabold text-amber-700 tabular-nums">
+                        {openTicketsCount}
+                      </span>
                     </button>
+                    <button
+                      type="button"
+                      onClick={() => navigateTo('disputes')}
+                      className="w-full text-left p-2.5 rounded-xl bg-rose-50/70 hover:bg-rose-50 border border-rose-200/70 flex items-center justify-between cursor-pointer"
+                    >
+                      <span className="text-xs font-bold text-rose-900">OTP Disputes</span>
+                      <span className="text-xs font-extrabold text-rose-700 tabular-nums">
+                        {openDisputesCount}
+                      </span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setOrderFilter('active');
+                        navigateTo('orders');
+                      }}
+                      className="w-full text-left p-2.5 rounded-xl bg-purple-50/70 hover:bg-purple-50 border border-purple-200/70 flex items-center justify-between cursor-pointer"
+                    >
+                      <span className="text-xs font-bold text-purple-900">Active Numbers</span>
+                      <span className="text-xs font-extrabold text-[#6D28D9] tabular-nums">
+                        {activeNumbersCount}
+                      </span>
+                    </button>
+                  </div>
+                )}
+              </div>
 
-                    <p className="text-xs text-slate-700 leading-relaxed whitespace-pre-wrap">
-                      {ticket.message}
-                    </p>
+              {/* Admin Avatar + Purple Camera Badge */}
+              <button
+                type="button"
+                disabled={isUploadingAvatar}
+                onClick={() => {
+                  if (onUpdateAdminPhotoURL) {
+                    avatarInputRef.current?.click();
+                  } else {
+                    setShowSecurityMenu((prev) => !prev);
+                  }
+                }}
+                title={
+                  onUpdateAdminPhotoURL
+                    ? `Update avatar (${currentAdminName || currentAdminEmail})`
+                    : currentAdminEmail
+                }
+                className="relative w-10 h-10 rounded-full shrink-0 cursor-pointer group disabled:opacity-60"
+              >
+                {currentAdminPhotoURL ? (
+                  <img
+                    src={currentAdminPhotoURL}
+                    alt={currentAdminName || 'Admin profile'}
+                    className="w-10 h-10 rounded-full object-cover border-2 border-white shadow-xs"
+                  />
+                ) : (
+                  <span className="w-10 h-10 rounded-full bg-[#C26A2B] text-white flex items-center justify-center shadow-xs">
+                    <User className="w-5 h-5 fill-white/90 text-white" />
+                  </span>
+                )}
+                <span className="absolute -bottom-0.5 -right-0.5 w-5 h-5 rounded-full bg-[#6D28D9] border-2 border-white text-white flex items-center justify-center shadow-xs group-hover:scale-105 transition-transform">
+                  <Camera className="w-2.5 h-2.5" />
+                </span>
+              </button>
+            </div>
+          </div>
+        </header>
 
-                    {(ticket.orderReference ||
-                      ticket.businessName ||
-                      ticket.estimatedVolume ||
-                      ticket.targetCountries) && (
-                      <div className="grid grid-cols-1 gap-1 text-[11px] text-slate-600 bg-purple-50/50 border border-purple-100 rounded-xl p-2.5">
-                        {ticket.orderReference && (
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setOrderOwnerFilter(null);
-                              setOrderFilter('all');
-                              setOrderSearch(ticket.orderReference || '');
-                              setActiveTab('orders');
-                            }}
-                            className="text-left hover:underline cursor-pointer"
-                          >
-                            Order Ref:{' '}
-                            <span className="font-mono font-semibold text-[#7C3AED]">
-                              {ticket.orderReference}
-                            </span>
-                          </button>
-                        )}
-                        {ticket.businessName && (
-                          <div>
-                            Business:{' '}
-                            <span className="font-semibold text-slate-900">
-                              {ticket.businessName}
-                            </span>
-                          </div>
-                        )}
-                        {ticket.estimatedVolume && (
-                          <div>
-                            Est. Volume:{' '}
-                            <span className="font-semibold text-slate-900">
-                              {ticket.estimatedVolume}
-                            </span>
-                          </div>
-                        )}
-                        {ticket.targetCountries && (
-                          <div>
-                            Targets:{' '}
-                            <span className="font-semibold text-slate-900">
-                              {ticket.targetCountries}
-                            </span>
-                          </div>
-                        )}
-                      </div>
-                    )}
-
-                    {/* Reply & Status Controls */}
-                    <div className="pt-2 border-t border-slate-100 space-y-2">
-                      <div className="flex items-center justify-between gap-2">
-                        <label
-                          htmlFor={`reply-${ticket.id}`}
-                          className="text-[11px] font-bold text-slate-700 inline-flex items-center gap-1"
-                        >
-                          <MessageSquareReply className="w-3.5 h-3.5 text-[#7C3AED]" />
-                          <span>Support Reply (visible to user)</span>
-                        </label>
-                        <select
-                          aria-label="Ticket status"
-                          value={draftStatus}
-                          onChange={(e) =>
-                            setStatusDrafts((prev) => ({
-                              ...prev,
-                              [ticket.id]: e.target.value as SupportTicket['status'],
-                            }))
-                          }
-                          className="px-2.5 py-1.5 text-[11px] font-bold bg-slate-50 border border-slate-200 rounded-lg text-slate-800 focus:outline-none focus:border-[#7C3AED] cursor-pointer"
-                        >
-                          <option value="open">Open</option>
-                          <option value="in_review">In Review</option>
-                          <option value="resolved">Resolved</option>
-                        </select>
-                      </div>
-
-                      <textarea
-                        id={`reply-${ticket.id}`}
-                        rows={2}
-                        value={draftReply}
-                        onChange={(e) =>
-                          setReplyDrafts((prev) => ({ ...prev, [ticket.id]: e.target.value }))
-                        }
-                        placeholder="Write a reply or resolution note for the customer..."
-                        className="w-full px-3 py-2 text-xs bg-slate-50 border border-slate-200 rounded-xl text-slate-900 placeholder:text-slate-400 focus:outline-none focus:border-[#7C3AED] resize-y"
-                      />
-
-                      <div className="flex items-center justify-between gap-2">
-                        <button
-                          type="button"
-                          onClick={() => jumpToUserOrders(ticket.ownerId)}
-                          className="text-[11px] font-bold text-slate-500 hover:text-[#7C3AED] cursor-pointer"
-                        >
-                          Inspect User Orders →
-                        </button>
-                        <button
-                          type="button"
-                          disabled={isSaving}
-                          onClick={() => void handleSaveTicket(ticket)}
-                          className="min-h-[38px] px-4 py-1.5 text-xs font-bold text-white bg-[#7C3AED] hover:bg-purple-700 disabled:opacity-60 rounded-xl inline-flex items-center gap-1.5 cursor-pointer"
-                        >
-                          <Save className="w-3.5 h-3.5" />
-                          <span>{isSaving ? 'Saving...' : 'Save Update'}</span>
-                        </button>
-                      </div>
-                    </div>
-                  </article>
-                );
-              })}
+        {/* Main Area (fixed single screen on Dashboard overview, scrollable on detail workspaces) */}
+        <main
+          className={
+            isDashboardLocked
+              ? 'flex-1 min-h-0 max-w-5xl w-full mx-auto px-4 sm:px-6 pt-3 sm:pt-5 pb-3 sm:pb-5 flex flex-col gap-3 sm:gap-5 overflow-hidden touch-none sm:touch-auto'
+              : 'flex-1 max-w-5xl w-full mx-auto px-4 sm:px-6 pt-5 pb-14 space-y-6'
+          }
+          onClick={() => {
+            if (showNotifMenu) setShowNotifMenu(false);
+            if (showSecurityMenu) setShowSecurityMenu(false);
+          }}
+        >
+          {/* Clean Human-Readable Alert with Retry Button */}
+          {loadError && (
+            <div
+              role="alert"
+              className="bg-rose-50 border border-rose-200 rounded-2xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+            >
+              <div className="flex items-start gap-2.5 min-w-0">
+                <AlertCircle className="w-5 h-5 text-rose-600 shrink-0 mt-0.5" />
+                <div className="min-w-0 space-y-0.5">
+                  <div className="text-xs font-extrabold text-rose-900">
+                    Unable to sync live admin data
+                  </div>
+                  <p className="text-xs text-rose-700 leading-relaxed">{loadError}</p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => void loadData()}
+                disabled={isLoading}
+                className="h-9 px-4 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-bold inline-flex items-center justify-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-60"
+              >
+                <RefreshCw className={`w-3.5 h-3.5 ${isLoading ? 'animate-spin' : ''}`} />
+                <span>Retry</span>
+              </button>
             </div>
           )}
-        </section>
-      )}
 
-      {/* TAB 2: USERS + OWNER EMAIL INVITE LINKS */}
-      {activeTab === 'users' && (
-        <section className="space-y-3">
-          {/* Owner-only: Invite Second Admin (Staff) by Email Address */}
-          {isOwner && (
-            <div className="bg-white border border-purple-200 rounded-2xl p-4 shadow-xs space-y-3">
-              <div className="flex items-center gap-2">
-                <UserPlus className="w-4 h-4 text-[#7C3AED]" />
-                <div>
-                  <h2 className="text-sm font-bold text-slate-900">
-                    Invite Second Admin (Staff) by Email
-                  </h2>
-                  <p className="text-[11px] text-slate-500">
-                    Enter their email to generate a private invite link where they create their own
-                    password.
-                  </p>
+          {activeSection === 'dashboard' ? (
+            <>
+              {/* Single-Row Dashboard Header */}
+              <div className="flex flex-nowrap items-center justify-between gap-2">
+                <h1 className="text-[22px] sm:text-[28px] font-extrabold text-[#1E1B4B] tracking-tight leading-none shrink-0">
+                  Dashboard
+                </h1>
+
+                <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+                  <div className="relative flex items-center bg-white border border-slate-200 rounded-xl sm:rounded-2xl px-2.5 sm:px-3 h-9 sm:h-10 shadow-2xs">
+                    <Calendar className="w-3.5 h-3.5 sm:w-4 sm:h-4 text-slate-500 shrink-0 pointer-events-none" />
+                    <select
+                      value={dateRange}
+                      onChange={(e) => setDateRange(e.target.value as DateRangeKey)}
+                      aria-label="Filter dashboard metrics by date range"
+                      className="appearance-none bg-transparent pl-1.5 sm:pl-2 pr-4 sm:pr-5 text-[12px] sm:text-[13px] font-semibold text-slate-700 focus:outline-none cursor-pointer"
+                    >
+                      <option value="today">Today</option>
+                      <option value="7d">Last 7 Days</option>
+                      <option value="30d">Last 30 Days</option>
+                      <option value="all">All Time</option>
+                    </select>
+                    <ChevronsUpDown className="w-3.5 h-3.5 text-slate-500 absolute right-2 sm:right-2.5 pointer-events-none" />
+                  </div>
+
+                  <button
+                    type="button"
+                    onClick={() => void loadData()}
+                    disabled={isLoading}
+                    aria-label="Refresh admin dashboard"
+                    className="w-9 h-9 sm:w-10 sm:h-10 rounded-xl sm:rounded-2xl bg-white border border-slate-200 hover:bg-slate-50 text-slate-700 flex items-center justify-center shadow-2xs cursor-pointer disabled:opacity-60 transition-colors shrink-0"
+                  >
+                    <RefreshCw className={`w-3.5 h-3.5 sm:w-4 sm:h-4 ${isLoading ? 'animate-spin' : ''}`} />
+                  </button>
                 </div>
               </div>
 
-              <form onSubmit={(e) => void handleCreateInvite(e)} className="flex gap-2">
-                <div className="relative flex-1 min-w-0">
-                  <Mail className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
-                  <input
-                    type="email"
-                    required
-                    value={inviteEmail}
-                    onChange={(e) => setInviteEmail(e.target.value)}
-                    placeholder="staff@twele.co"
-                    className="w-full pl-9 pr-3 py-2.5 text-xs bg-slate-50 border border-slate-200 rounded-xl text-slate-900 placeholder:text-slate-400 focus:outline-none focus:border-[#7C3AED]"
-                  />
-                </div>
-                <button
-                  type="submit"
-                  disabled={isCreatingInvite}
-                  className="min-h-[40px] px-3.5 py-2 rounded-xl bg-gradient-to-r from-[#7C3AED] to-[#E11D74] hover:opacity-95 disabled:opacity-60 text-white text-xs font-bold inline-flex items-center gap-1.5 shrink-0 cursor-pointer"
+              {/* Slim Live Provider Health Status Bar (SMSPool & Clubkonnect) */}
+              {providerHealth.length > 0 && (
+                <div
+                  aria-label="Live provider health status"
+                  className="bg-white/90 border border-slate-200/80 rounded-xl px-2.5 sm:px-3 py-1.5 flex items-center justify-between gap-2 shadow-2xs shrink-0"
                 >
-                  <Link2 className="w-3.5 h-3.5" />
-                  <span>{isCreatingInvite ? 'Creating...' : 'Create Link'}</span>
-                </button>
-              </form>
-
-              {latestInvite && (
-                <div className="p-3 bg-purple-50 border border-purple-200 rounded-xl space-y-2">
-                  <div className="flex items-center justify-between gap-2 text-[11px]">
-                    <span className="font-bold text-[#7C3AED]">
-                      Invite Link Ready for {latestInvite.email}
+                  <div className="flex items-center gap-2.5 sm:gap-4 min-w-0 overflow-x-auto">
+                    <span className="hidden sm:inline-flex items-center gap-1 text-[10.5px] font-extrabold uppercase tracking-wider text-slate-400 shrink-0">
+                      <Activity className="w-3 h-3 text-[#6D28D9]" />
+                      <span>Providers</span>
                     </span>
-                    <button
-                      type="button"
-                      onClick={() => copyInviteLink(latestInvite)}
-                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[#7C3AED] text-white font-bold cursor-pointer"
-                    >
-                      {copiedToken === latestInvite.token ? (
-                        <>
-                          <Check className="w-3 h-3" />
-                          <span>Copied</span>
-                        </>
-                      ) : (
-                        <>
-                          <Copy className="w-3 h-3" />
-                          <span>Copy Link</span>
-                        </>
-                      )}
-                    </button>
+                    {providerHealth.map((p) => {
+                      const dotClass =
+                        p.status === 'down'
+                          ? 'bg-rose-500'
+                          : p.status === 'degraded'
+                            ? 'bg-amber-500'
+                            : 'bg-emerald-500';
+                      const textClass =
+                        p.status === 'down'
+                          ? 'text-rose-700'
+                          : p.status === 'degraded'
+                            ? 'text-amber-700'
+                            : 'text-emerald-700';
+                      return (
+                        <div
+                          key={p.provider}
+                          className="flex items-center gap-1.5 text-[11px] shrink-0"
+                        >
+                          <span className={`w-2 h-2 rounded-full shrink-0 ${dotClass}`} />
+                          <span className="font-bold text-slate-800">{p.label}</span>
+                          <span className={`font-bold capitalize ${textClass}`}>
+                            {p.status}
+                          </span>
+                          {p.latencyMs !== null && (
+                            <span className="font-mono text-[10px] text-slate-400">
+                              {p.latencyMs}ms
+                            </span>
+                          )}
+                        </div>
+                      );
+                    })}
                   </div>
                   <button
                     type="button"
-                    onClick={() => copyInviteLink(latestInvite)}
-                    className="w-full text-left font-mono text-[10px] text-slate-700 bg-white border border-purple-100 rounded-lg p-2 break-all cursor-pointer hover:border-purple-300"
+                    disabled={isCheckingHealth}
+                    onClick={() => void fetchProviderHealth(true)}
+                    title="Run on-demand provider health check"
+                    className="h-6 px-2 rounded-lg bg-slate-50 hover:bg-purple-50 border border-slate-200 text-[10.5px] font-bold text-slate-600 hover:text-[#6D28D9] inline-flex items-center gap-1 shrink-0 cursor-pointer disabled:opacity-60"
                   >
-                    {buildInviteUrl(latestInvite.token, latestInvite.email)}
+                    <RefreshCw
+                      className={`w-3 h-3 ${isCheckingHealth ? 'animate-spin' : ''}`}
+                    />
+                    <span className="hidden sm:inline">Check</span>
                   </button>
                 </div>
               )}
 
-              {pendingInvites.length > 0 && (
-                <div className="pt-2 border-t border-slate-100 space-y-2">
-                  <div className="text-[11px] font-bold text-slate-600">
-                    Pending Staff Invites ({pendingInvites.length})
-                  </div>
-                  <div className="space-y-1.5">
-                    {pendingInvites.map((inv) => (
-                      <div
-                        key={inv.token}
-                        className="flex items-center justify-between gap-2 px-3 py-2 bg-slate-50 border border-slate-100 rounded-xl"
-                      >
-                        <div className="min-w-0">
-                          <div className="text-xs font-bold text-slate-900 truncate">
-                            {inv.email}
-                          </div>
-                          <div className="text-[10px] text-slate-400">
-                            Expires{' '}
-                            {new Date(inv.expiresAtMs).toLocaleDateString([], {
-                              month: 'short',
-                              day: 'numeric',
-                            })}
-                          </div>
-                        </div>
-                        <div className="flex items-center gap-1.5 shrink-0">
-                          <button
-                            type="button"
-                            onClick={() => copyInviteLink(inv)}
-                            className="px-2.5 py-1.5 rounded-lg bg-purple-100 hover:bg-purple-200 text-[#7C3AED] text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer"
-                          >
-                            {copiedToken === inv.token ? (
-                              <Check className="w-3 h-3" />
-                            ) : (
-                              <Copy className="w-3 h-3" />
-                            )}
-                            <span>{copiedToken === inv.token ? 'Copied' : 'Copy'}</span>
-                          </button>
-                          <button
-                            type="button"
-                            disabled={busyUid === inv.token}
-                            onClick={() => void handleRevokeInvite(inv)}
-                            aria-label={`Revoke invite for ${inv.email}`}
-                            className="p-1.5 rounded-lg bg-rose-50 hover:bg-rose-100 text-rose-600 cursor-pointer disabled:opacity-60"
-                          >
-                            <Trash2 className="w-3.5 h-3.5" />
-                          </button>
-                        </div>
-                      </div>
-                    ))}
-                  </div>
-                </div>
-              )}
-            </div>
-          )}
-
-          {/* Search & Sort Row */}
-          <div className="flex items-center gap-2">
-            <div className="relative flex-1">
-              <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
-              <input
-                type="search"
-                value={userSearch}
-                onChange={(e) => setUserSearch(e.target.value)}
-                placeholder="Search by name, @username, or email..."
-                className="w-full pl-10 pr-4 py-2.5 text-sm bg-white border border-slate-200 rounded-2xl text-slate-900 placeholder:text-slate-400 focus:outline-none focus:border-[#7C3AED] shadow-xs"
-              />
-            </div>
-
-            {isOwner && (
-              <button
-                type="button"
-                onClick={() => setUserSort((prev) => (prev === 'newest' ? 'wallet' : 'newest'))}
-                className={`min-h-[42px] px-3 py-2 rounded-2xl text-[11px] font-bold border shrink-0 cursor-pointer transition-colors ${
-                  userSort === 'wallet'
-                    ? 'bg-pink-50 border-pink-200 text-[#E11D74]'
-                    : 'bg-white border-slate-200 text-slate-600 hover:bg-slate-50'
-                }`}
+              {/* 6 Pastel-Tinted KPI Cards */}
+              <section
+                aria-label="Operational summary"
+                className="grid grid-cols-2 lg:grid-cols-3 gap-2 sm:gap-3"
               >
-                {userSort === 'wallet' ? 'Sort: Wallet ↓' : 'Sort: Newest'}
-              </button>
-            )}
-          </div>
-
-          {isLoading ? (
-            <div className="bg-white border border-slate-200 rounded-2xl p-8 text-center text-xs text-slate-500">
-              Loading users...
-            </div>
-          ) : filteredUsers.length === 0 ? (
-            <div className="bg-white border border-slate-200 rounded-2xl p-8 text-center text-xs text-slate-500">
-              No matching user accounts found.
-            </div>
-          ) : (
-            <div className="space-y-2.5">
-              {filteredUsers.map((u) => {
-                const isAccountOwner =
-                  u.email.toLowerCase() === BOOTSTRAP_ADMIN_EMAIL.toLowerCase();
-                const isAccountStaff = !isAccountOwner && staffUidSet.has(u.uid);
-                const roleLabel = isAccountOwner ? 'Owner' : isAccountStaff ? 'Staff' : 'User';
-                const isExpanded = expandedUserUid === u.uid;
-                const userOrdersCount = orderCountByUser.get(u.uid) || 0;
-                const userTicketsCount = ticketCountByUser.get(u.uid) || 0;
-                const matchingStaffRecord = isAccountStaff
-                  ? staffRecords.find((s) => s.uid === u.uid)
-                  : undefined;
-
-                return (
-                  <article
-                    key={u.uid}
-                    className={`bg-white border rounded-2xl shadow-xs overflow-hidden transition-colors ${
-                      isExpanded ? 'border-purple-300' : 'border-slate-200'
-                    }`}
-                  >
-                    <button
-                      type="button"
-                      onClick={() =>
-                        setExpandedUserUid((prev) => (prev === u.uid ? null : u.uid))
-                      }
-                      className="w-full p-4 text-left hover:bg-purple-50/40 transition-colors cursor-pointer flex items-start justify-between gap-3"
-                    >
-                      <div className="flex items-center gap-3 min-w-0">
-                        <div className="w-10 h-10 rounded-full overflow-hidden bg-gradient-to-br from-[#9333EA] to-[#6D28D9] text-white text-sm font-bold flex items-center justify-center shrink-0">
-                          {u.photoURL ? (
-                            <img
-                              src={u.photoURL}
-                              alt={u.displayName}
-                              className="w-full h-full object-cover"
-                            />
-                          ) : (
-                            <span>{(u.displayName[0] || 'U').toUpperCase()}</span>
-                          )}
-                        </div>
-                        <div className="min-w-0 space-y-0.5">
-                          <div className="flex items-center gap-1.5 flex-wrap">
-                            <span className="text-sm font-bold text-slate-900 truncate">
-                              {u.displayName}
-                            </span>
-                            <span
-                              className={`px-1.5 py-0.5 rounded-md text-[10px] font-bold uppercase shrink-0 ${
-                                isAccountOwner
-                                  ? 'bg-purple-100 text-[#7C3AED]'
-                                  : isAccountStaff
-                                    ? 'bg-pink-100 text-[#E11D74]'
-                                    : 'bg-slate-100 text-slate-600'
-                              }`}
-                            >
-                              {roleLabel}
-                            </span>
-                          </div>
-                          <div className="text-[11px] text-slate-600 truncate">
-                            @{u.username} · {u.email}
-                          </div>
-                          <div className="text-[10px] text-slate-400 inline-flex items-center gap-1">
-                            <Calendar className="w-3 h-3 shrink-0" />
-                            <span>
-                              Joined{' '}
-                              {new Date(u.createdAt).toLocaleDateString([], {
-                                month: 'short',
-                                day: 'numeric',
-                                year: 'numeric',
-                              })}
-                            </span>
-                          </div>
-                        </div>
-                      </div>
-
-                      <div className="flex items-center gap-2 shrink-0">
-                        {isOwner && (
-                          <div className="text-right">
-                            <div className="text-sm font-extrabold font-mono text-slate-900 tabular-nums">
-                              {formatNaira(u.balanceCents)}
-                            </div>
-                            <div className="text-[10px] text-slate-400">Wallet</div>
-                          </div>
-                        )}
-                        <ChevronRight
-                          className={`w-4 h-4 text-slate-300 transition-transform ${
-                            isExpanded ? 'rotate-90 text-[#7C3AED]' : ''
-                          }`}
-                        />
-                      </div>
-                    </button>
-
-                    {isExpanded && (
-                      <div className="px-4 pb-3.5 pt-2 border-t border-slate-100 bg-slate-50/70 flex flex-wrap items-center gap-2">
-                        <button
-                          type="button"
-                          onClick={() => jumpToUserOrders(u.uid)}
-                          className="px-3 py-1.5 rounded-xl bg-white border border-slate-200 hover:border-purple-300 text-xs font-bold text-slate-700 hover:text-[#7C3AED] inline-flex items-center gap-1.5 cursor-pointer"
-                        >
-                          <ShoppingBag className="w-3.5 h-3.5" />
-                          <span>Orders ({userOrdersCount})</span>
-                        </button>
-
-                        <button
-                          type="button"
-                          onClick={() => jumpToUserTickets(u.uid)}
-                          className="px-3 py-1.5 rounded-xl bg-white border border-slate-200 hover:border-purple-300 text-xs font-bold text-slate-700 hover:text-[#7C3AED] inline-flex items-center gap-1.5 cursor-pointer"
-                        >
-                          <Ticket className="w-3.5 h-3.5" />
-                          <span>Tickets ({userTicketsCount})</span>
-                        </button>
-
-                        <button
-                          type="button"
-                          onClick={() => copyText(u.email, `Copied ${u.email}`)}
-                          className="px-3 py-1.5 rounded-xl bg-white border border-slate-200 hover:border-purple-300 text-xs font-bold text-slate-700 hover:text-[#7C3AED] inline-flex items-center gap-1.5 cursor-pointer"
-                        >
-                          <Copy className="w-3.5 h-3.5" />
-                          <span>Copy Email</span>
-                        </button>
-
-                        {isOwner && matchingStaffRecord && (
-                          <button
-                            type="button"
-                            disabled={busyUid === u.uid}
-                            onClick={() => void handleRemoveStaffRecord(matchingStaffRecord)}
-                            className="ml-auto px-3 py-1.5 rounded-xl bg-rose-50 hover:bg-rose-100 text-rose-700 text-xs font-bold cursor-pointer disabled:opacity-60"
-                          >
-                            Remove Staff
-                          </button>
-                        )}
-                      </div>
+                {/* Card 1: Orders Revenue (Owner) / Total Orders (Staff) */}
+                <button
+                  type="button"
+                  onClick={() => {
+                    setOrderFilter('all');
+                    navigateTo('orders');
+                  }}
+                  className="text-left bg-[#EEFBF3] border border-[#D3F3DF] hover:border-emerald-300 rounded-[20px] sm:rounded-[22px] p-3 sm:p-4 flex items-center gap-2.5 sm:gap-3 transition-all cursor-pointer active:scale-[0.99]"
+                >
+                  <span className="w-10 h-10 sm:w-12 sm:h-12 rounded-xl sm:rounded-2xl bg-[#D7F5E3] text-[#15803D] flex items-center justify-center shrink-0">
+                    {isOwner ? (
+                      <DollarSign className="w-5 h-5" />
+                    ) : (
+                      <Phone className="w-5 h-5" />
                     )}
-                  </article>
-                );
-              })}
-            </div>
-          )}
-        </section>
-      )}
-
-      {/* TAB 3: ORDERS (Owner sees all details; Staff inspects delivery status without financial amounts) */}
-      {activeTab === 'orders' && (
-        <section className="space-y-3">
-          {filteredOrderOwner && (
-            <div className="flex items-center justify-between gap-2 px-3.5 py-2 bg-purple-50 border border-purple-200 rounded-xl text-xs">
-              <span className="text-slate-700 truncate">
-                Showing orders for{' '}
-                <span className="font-bold text-[#7C3AED]">{filteredOrderOwner.email}</span>
-              </span>
-              <button
-                type="button"
-                onClick={() => setOrderOwnerFilter(null)}
-                className="inline-flex items-center gap-1 font-bold text-[#7C3AED] hover:text-purple-900 shrink-0 cursor-pointer"
-              >
-                <X className="w-3.5 h-3.5" />
-                <span>Clear</span>
-              </button>
-            </div>
-          )}
-
-          <div className="relative">
-            <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
-            <input
-              type="search"
-              value={orderSearch}
-              onChange={(e) => setOrderSearch(e.target.value)}
-              placeholder="Search phone number, app, country, or order ID..."
-              className="w-full pl-10 pr-4 py-2.5 text-sm bg-white border border-slate-200 rounded-2xl text-slate-900 placeholder:text-slate-400 focus:outline-none focus:border-[#7C3AED] shadow-xs"
-            />
-          </div>
-
-          <div className="flex flex-wrap gap-1.5">
-            {(
-              [
-                { id: 'all', label: `All (${orders.length})` },
-                { id: 'active', label: 'Active' },
-                { id: 'completed', label: 'Completed' },
-                { id: 'refunded', label: 'Refunded' },
-              ] as Array<{ id: OrderFilter; label: string }>
-            ).map((f) => (
-              <button
-                key={f.id}
-                type="button"
-                onClick={() => setOrderFilter(f.id)}
-                className={`px-3 py-1.5 rounded-xl text-[11px] font-bold transition-colors cursor-pointer ${
-                  orderFilter === f.id
-                    ? 'bg-slate-900 text-white'
-                    : 'bg-white border border-slate-200 text-slate-600 hover:bg-slate-50'
-                }`}
-              >
-                {f.label}
-              </button>
-            ))}
-          </div>
-
-          {isLoading ? (
-            <div className="bg-white border border-slate-200 rounded-2xl p-8 text-center text-xs text-slate-500">
-              Loading orders...
-            </div>
-          ) : filteredOrders.length === 0 ? (
-            <div className="bg-white border border-slate-200 rounded-2xl p-8 text-center text-xs text-slate-500">
-              No matching orders found.
-            </div>
-          ) : (
-            <div className="bg-white border border-slate-200 rounded-2xl divide-y divide-slate-100 shadow-xs overflow-hidden">
-              {filteredOrders.map((ord) => {
-                const owner = usersById.get(ord.ownerId);
-                return (
-                  <div
-                    key={ord.id}
-                    className="p-3.5 hover:bg-purple-50/30 transition-colors flex items-start justify-between gap-3"
-                  >
-                    <div className="min-w-0 space-y-1">
-                      <div className="flex items-center gap-1.5 flex-wrap">
-                        <button
-                          type="button"
-                          onClick={() => copyText(ord.address, `Copied ${ord.address}`)}
-                          className="text-xs font-bold font-mono text-slate-900 hover:text-[#7C3AED] inline-flex items-center gap-1 cursor-pointer"
-                        >
-                          <span>{ord.address}</span>
-                          <Copy className="w-3 h-3 text-slate-400" />
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => setOrderFilter(ord.status)}
-                          className={`px-1.5 py-0.5 rounded-md text-[10px] font-bold capitalize cursor-pointer ${
-                            ord.status === 'completed'
-                              ? 'bg-emerald-100 text-emerald-800'
-                              : ord.status === 'refunded'
-                                ? 'bg-slate-100 text-slate-600'
-                                : 'bg-purple-100 text-[#7C3AED]'
-                          }`}
-                        >
-                          {ord.status}
-                        </button>
-                      </div>
-                      <div className="text-[11px] text-slate-600">
-                        {ord.platformName} · {ord.region} ·{' '}
-                        {ord.rentalMode === 'rental_30d' ? '30-Day Rental' : 'One-Time SMS'}
-                      </div>
-                      <button
-                        type="button"
-                        onClick={() => jumpToUser(owner)}
-                        className="text-[10px] text-slate-500 hover:text-[#7C3AED] truncate block cursor-pointer"
-                      >
-                        {owner ? `${owner.displayName} (@${owner.username})` : ord.ownerId} ·{' '}
-                        {new Date(ord.createdAt).toLocaleString([], {
-                          month: 'short',
-                          day: 'numeric',
-                          hour: '2-digit',
-                          minute: '2-digit',
-                        })}
-                      </button>
+                  </span>
+                  <div className="min-w-0">
+                    <div className="text-[11.5px] sm:text-[13px] font-semibold text-[#14532D]/85 truncate">
+                      {isOwner ? 'Orders Revenue' : 'Total Orders'}
                     </div>
-
-                    <div className="text-right shrink-0 space-y-1">
-                      {isOwner && (
-                        <div className="text-xs font-extrabold font-mono text-slate-900 tabular-nums">
-                          {formatNaira(ord.costCents)}
-                        </div>
-                      )}
-                      <div>
-                        <button
-                          type="button"
-                          onClick={() => copyText(ord.id, `Copied Order ID ${ord.id}`)}
-                          className="text-[10px] font-mono text-slate-400 hover:text-[#7C3AED] cursor-pointer"
-                        >
-                          {ord.id}
-                        </button>
-                      </div>
-                      {ord.status === 'active' && (
-                        <button
-                          type="button"
-                          disabled={resolvingOrderId === ord.id}
-                          onClick={() => void handleResolveOrder(ord)}
-                          className="px-2.5 py-1 rounded-lg bg-emerald-50 hover:bg-emerald-100 text-emerald-700 border border-emerald-200 text-[10px] font-bold inline-flex items-center gap-1 cursor-pointer disabled:opacity-60"
-                        >
-                          <CheckCircle2 className="w-3 h-3" />
-                          <span>{resolvingOrderId === ord.id ? 'Saving...' : 'Mark Resolved'}</span>
-                        </button>
-                      )}
+                    <div className="text-[18px] sm:text-[22px] font-extrabold text-[#14532D] tabular-nums leading-tight mt-0.5 truncate">
+                      {isOwner
+                        ? formatNairaWhole(rangedRevenueKobo)
+                        : rangedOrders.length.toLocaleString()}
                     </div>
                   </div>
-                );
-              })}
-            </div>
-          )}
-        </section>
-      )}
+                </button>
 
-      {/* TAB 4: PRICING & TEAM (Owner ONLY) */}
-      {isOwner && activeTab === 'pricing' && (
-        <section className="space-y-4">
-          {/* Global Pricing & Markup Form */}
-          <form
-            onSubmit={(e) => void handleSavePricingForm(e)}
-            className="bg-white border border-slate-200 rounded-2xl p-4 shadow-xs space-y-4"
-          >
-            <div className="flex items-center gap-2">
-              <Coins className="w-4 h-4 text-[#E11D74]" />
-              <div>
-                <h2 className="text-sm font-bold text-slate-900">
-                  Global NGN Pricing & Profit Markup
+                {/* Card 2: Completed Orders */}
+                <button
+                  type="button"
+                  onClick={() => {
+                    setOrderFilter('completed');
+                    navigateTo('orders');
+                  }}
+                  className="text-left bg-[#EFF7FE] border border-[#D6EAFB] hover:border-sky-300 rounded-[20px] sm:rounded-[22px] p-3 sm:p-4 flex items-center gap-2.5 sm:gap-3 transition-all cursor-pointer active:scale-[0.99]"
+                >
+                  <span className="w-10 h-10 sm:w-12 sm:h-12 rounded-xl sm:rounded-2xl bg-[#DCEEFD] text-[#1D4ED8] flex items-center justify-center shrink-0">
+                    <Phone className="w-5 h-5" />
+                  </span>
+                  <div className="min-w-0">
+                    <div className="text-[11.5px] sm:text-[13px] font-semibold text-[#1E3A8A]/80 truncate">
+                      Completed Orders
+                    </div>
+                    <div className="text-[18px] sm:text-[22px] font-extrabold text-[#1D4ED8] tabular-nums leading-tight mt-0.5">
+                      {rangedCompletedOrders.toLocaleString()}
+                    </div>
+                  </div>
+                </button>
+
+                {/* Card 3: Open Tickets */}
+                <button
+                  type="button"
+                  onClick={() => {
+                    setTicketFilter('open');
+                    navigateTo('tickets');
+                  }}
+                  className="text-left bg-[#FEF9EC] border border-[#FDECC4] hover:border-amber-300 rounded-[20px] sm:rounded-[22px] p-3 sm:p-4 flex items-center gap-2.5 sm:gap-3 transition-all cursor-pointer active:scale-[0.99]"
+                >
+                  <span className="w-10 h-10 sm:w-12 sm:h-12 rounded-xl sm:rounded-2xl bg-[#FDEFC8] text-[#B45309] flex items-center justify-center shrink-0">
+                    <Ticket className="w-5 h-5" />
+                  </span>
+                  <div className="min-w-0">
+                    <div className="text-[11.5px] sm:text-[13px] font-semibold text-[#78350F]/85 truncate">
+                      Open Tickets
+                    </div>
+                    <div className="text-[18px] sm:text-[22px] font-extrabold text-[#9A3412] tabular-nums leading-tight mt-0.5">
+                      {openTicketsCount.toLocaleString()}
+                    </div>
+                  </div>
+                </button>
+
+                {/* Card 4: OTP Disputes */}
+                <button
+                  type="button"
+                  onClick={() => navigateTo('disputes')}
+                  className="text-left bg-[#FEF1F2] border border-[#FCD9DD] hover:border-rose-300 rounded-[20px] sm:rounded-[22px] p-3 sm:p-4 flex items-center gap-2.5 sm:gap-3 transition-all cursor-pointer active:scale-[0.99]"
+                >
+                  <span className="w-10 h-10 sm:w-12 sm:h-12 rounded-xl sm:rounded-2xl bg-[#FCE0E4] text-[#BE123C] flex items-center justify-center shrink-0">
+                    <Gavel className="w-5 h-5" />
+                  </span>
+                  <div className="min-w-0">
+                    <div className="text-[11.5px] sm:text-[13px] font-semibold text-[#881337]/85 truncate">
+                      OTP Disputes
+                    </div>
+                    <div className="text-[18px] sm:text-[22px] font-extrabold text-[#BE123C] tabular-nums leading-tight mt-0.5">
+                      {openDisputesCount.toLocaleString()}
+                    </div>
+                  </div>
+                </button>
+
+                {/* Card 5: Provider Balance (Owner) / Wholesale Leads (Staff) */}
+                <button
+                  type="button"
+                  onClick={() => navigateTo(isOwner ? 'providers' : 'tickets')}
+                  className="text-left bg-[#FEFBE8] border border-[#F9EEB6] hover:border-yellow-300 rounded-[20px] sm:rounded-[22px] p-3 sm:p-4 flex items-center gap-2.5 sm:gap-3 transition-all cursor-pointer active:scale-[0.99]"
+                >
+                  <span className="w-10 h-10 sm:w-12 sm:h-12 rounded-xl sm:rounded-2xl bg-[#FAF1C2] text-[#A16207] flex items-center justify-center shrink-0">
+                    <Wallet className="w-5 h-5" />
+                  </span>
+                  <div className="min-w-0">
+                    <div className="text-[11.5px] sm:text-[13px] font-semibold text-[#713F12]/85 truncate">
+                      {isOwner ? `${activeProviderLabel} Balance` : 'Wholesale Queue'}
+                    </div>
+                    <div className="text-[18px] sm:text-[22px] font-extrabold text-[#854D0E] tabular-nums leading-tight mt-0.5 truncate">
+                      {isOwner
+                        ? smsBalance?.available
+                          ? smsBalance.formatted
+                          : '—'
+                        : tickets
+                            .filter((t) => t.ticketType === 'wholesale' && t.status !== 'resolved')
+                            .length.toLocaleString()}
+                    </div>
+                  </div>
+                </button>
+
+                {/* Card 6: Active Numbers */}
+                <button
+                  type="button"
+                  onClick={() => {
+                    setOrderFilter('active');
+                    navigateTo('orders');
+                  }}
+                  className="text-left bg-[#F5F2FF] border border-[#E5DCFE] hover:border-purple-300 rounded-[20px] sm:rounded-[22px] p-3 sm:p-4 flex items-center gap-2.5 sm:gap-3 transition-all cursor-pointer active:scale-[0.99]"
+                >
+                  <span className="w-10 h-10 sm:w-12 sm:h-12 rounded-xl sm:rounded-2xl bg-[#EAE1FE] text-[#6D28D9] flex items-center justify-center shrink-0">
+                    <Clock className="w-5 h-5" />
+                  </span>
+                  <div className="min-w-0">
+                    <div className="text-[11.5px] sm:text-[13px] font-semibold text-[#4C1D95]/85 truncate">
+                      Active Numbers
+                    </div>
+                    <div className="text-[18px] sm:text-[22px] font-extrabold text-[#5B21B6] tabular-nums leading-tight mt-0.5">
+                      {activeNumbersCount.toLocaleString()}
+                    </div>
+                  </div>
+                </button>
+              </section>
+
+              {/* Quick Workspace Grid */}
+              <section aria-label="Quick Workspace" className="space-y-2.5 sm:space-y-3.5 pt-0.5">
+                <h2 className="text-[17px] sm:text-[18px] font-extrabold text-[#1E1B4B] tracking-tight">
+                  Quick Workspace
                 </h2>
-                <p className="text-[11px] text-slate-500">
-                  Owner-only configuration synced live via Firestore to all customers.
-                </p>
-              </div>
-            </div>
 
-            <div className="grid grid-cols-2 gap-3">
-              <div className="space-y-1">
-                <label
-                  htmlFor="admin-rate-ngn"
-                  className="text-[11px] font-bold text-slate-700"
-                >
-                  USD → NGN Rate (₦)
-                </label>
-                <input
-                  id="admin-rate-ngn"
-                  type="number"
-                  min={100}
-                  max={10000}
-                  required
-                  value={exchangeRateNgn}
-                  onChange={(e) => setExchangeRateNgn(e.target.value)}
-                  className="w-full px-3 py-2.5 text-sm font-mono bg-slate-50 border border-slate-200 rounded-xl text-slate-900 focus:outline-none focus:border-[#7C3AED]"
-                />
-              </div>
-
-              <div className="space-y-1">
-                <label
-                  htmlFor="admin-markup-ngn"
-                  className="text-[11px] font-bold text-slate-700"
-                >
-                  Flat Profit Markup (₦)
-                </label>
-                <input
-                  id="admin-markup-ngn"
-                  type="number"
-                  min={0}
-                  max={50000}
-                  required
-                  value={markupNgn}
-                  onChange={(e) => setMarkupNgn(e.target.value)}
-                  className="w-full px-3 py-2.5 text-sm font-mono bg-slate-50 border border-slate-200 rounded-xl text-slate-900 focus:outline-none focus:border-[#7C3AED]"
-                />
-              </div>
-            </div>
-
-            <div className="p-3 bg-purple-50/70 border border-purple-100 rounded-xl text-xs text-slate-700 flex items-center justify-between gap-2">
-              <span>Example $0.40 SMS number retail price:</span>
-              <span className="font-mono font-extrabold text-[#7C3AED]">
-                ₦{sampleSmsNgn.toLocaleString()}
-              </span>
-            </div>
-
-            <div className="grid grid-cols-2 gap-3">
-              <div className="space-y-1">
-                <label
-                  htmlFor="admin-bank-name"
-                  className="text-[11px] font-bold text-slate-700"
-                >
-                  Default Funding Bank
-                </label>
-                <select
-                  id="admin-bank-name"
-                  value={bankName}
-                  onChange={(e) => setBankName(e.target.value as PlatformSettings['bankName'])}
-                  className="w-full px-3 py-2.5 text-xs font-semibold bg-slate-50 border border-slate-200 rounded-xl text-slate-900 focus:outline-none focus:border-[#7C3AED] cursor-pointer"
-                >
-                  <option value="Moniepoint">Moniepoint</option>
-                  <option value="Wema Bank">Wema Bank</option>
-                </select>
-              </div>
-
-              <div className="space-y-1">
-                <label
-                  htmlFor="admin-sms-provider"
-                  className="text-[11px] font-bold text-slate-700"
-                >
-                  Preferred SMS Provider
-                </label>
-                <select
-                  id="admin-sms-provider"
-                  value={smsProvider}
-                  onChange={(e) =>
-                    setSmsProvider(e.target.value as PlatformSettings['smsProvider'])
-                  }
-                  className="w-full px-3 py-2.5 text-xs font-semibold bg-slate-50 border border-slate-200 rounded-xl text-slate-900 focus:outline-none focus:border-[#7C3AED] cursor-pointer"
-                >
-                  <option value="smspool">SMSPool</option>
-                  <option value="5sim">5sim.net</option>
-                  <option value="sms-activate">SMS-Activate</option>
-                  <option value="daisysms">DaisySMS</option>
-                </select>
-              </div>
-            </div>
-
-            {(pricingSavedAt || platformSettings.updatedAt) && (
-              <div className="text-[11px] text-emerald-700 bg-emerald-50 border border-emerald-200 rounded-xl px-3 py-2 flex items-center gap-1.5">
-                <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
-                <span>
-                  Synced live via Firestore · Last updated{' '}
-                  {new Date(pricingSavedAt || platformSettings.updatedAt || '').toLocaleString([], {
-                    month: 'short',
-                    day: 'numeric',
-                    hour: '2-digit',
-                    minute: '2-digit',
+                <div className="grid grid-cols-2 lg:grid-cols-3 gap-2.5 sm:gap-3.5">
+                  {quickWorkspaceCards.map((card) => {
+                    const Icon = card.icon;
+                    return (
+                      <button
+                        key={card.id}
+                        type="button"
+                        onClick={() => navigateTo(card.id)}
+                        className={`text-left bg-white border ${card.borderClass} rounded-[18px] sm:rounded-[22px] p-2.5 sm:p-4 flex items-center gap-2 sm:gap-3 shadow-[0_1px_3px_rgba(15,23,42,0.03)] hover:shadow-sm transition-all cursor-pointer active:scale-[0.99]`}
+                      >
+                        <span
+                          className={`w-9 h-9 sm:w-11 sm:h-11 rounded-xl sm:rounded-2xl ${card.iconBgClass} flex items-center justify-center shrink-0`}
+                        >
+                          <Icon className="w-[17px] h-[17px] sm:w-[18px] sm:h-[18px]" />
+                        </span>
+                        <div className="min-w-0 flex-1">
+                          <div className="text-[11.5px] sm:text-[13px] font-medium text-slate-500 truncate">
+                            {card.title}
+                          </div>
+                          <div className="text-[13.5px] sm:text-[15px] font-extrabold text-slate-900 tabular-nums truncate mt-0.5">
+                            {card.value}
+                          </div>
+                        </div>
+                        <ChevronRight className="w-3.5 h-3.5 sm:w-4 sm:h-4 text-slate-300 shrink-0" />
+                      </button>
+                    );
                   })}
-                </span>
-              </div>
-            )}
-
-            <button
-              type="submit"
-              disabled={isSavingPricing}
-              className="w-full min-h-[46px] px-4 py-2.5 rounded-xl bg-gradient-to-r from-[#7C3AED] to-[#E11D74] hover:opacity-95 disabled:opacity-60 text-white text-sm font-bold inline-flex items-center justify-center gap-2 shadow-sm cursor-pointer"
-            >
-              <Save className="w-4 h-4" />
-              <span>{isSavingPricing ? 'Saving...' : 'Save Global Settings'}</span>
-            </button>
-          </form>
-
-          {/* Live SMS Provider Server Status */}
-          <button
-            type="button"
-            onClick={() => void loadData()}
-            className="w-full text-left bg-white border border-slate-200 hover:border-purple-300 rounded-2xl p-4 shadow-xs space-y-2 transition-colors cursor-pointer"
-          >
-            <div className="flex items-center justify-between gap-2">
-              <div className="flex items-center gap-2">
-                <Server className="w-4 h-4 text-[#7C3AED]" />
-                <h2 className="text-sm font-bold text-slate-900">SMS Provider Gateway</h2>
-              </div>
-              <span
-                className={`px-2 py-0.5 rounded-md text-[10px] font-bold uppercase ${
-                  smsStatus?.configured
-                    ? 'bg-emerald-100 text-emerald-800'
-                    : 'bg-amber-100 text-amber-800'
-                }`}
-              >
-                {smsStatus?.configured ? `Live · ${smsStatus.provider}` : 'Preview Mode'}
-              </span>
-            </div>
-            <p className="text-xs text-slate-600 leading-relaxed">
-              {smsStatus?.configured
-                ? `Connected to ${smsStatus.provider}. Number purchases and 5-second OTP polling are running live through your server.`
-                : 'Running in preview mode because SMS_API_KEY is not yet configured. Add SMS_PROVIDER and SMS_API_KEY in your app Secrets to switch to live numbers.'}
-            </p>
-          </button>
-
-          {/* Owner & Active Staff Team List */}
-          <div className="bg-white border border-slate-200 rounded-2xl p-4 shadow-xs space-y-3">
-            <div className="flex items-center justify-between gap-2">
-              <div className="flex items-center gap-2">
-                <ShieldCheck className="w-4 h-4 text-[#7C3AED]" />
-                <h2 className="text-sm font-bold text-slate-900">Owner & Staff Team</h2>
-              </div>
-              <button
-                type="button"
-                onClick={() => setActiveTab('users')}
-                className="text-[11px] font-bold text-[#7C3AED] hover:text-purple-900 cursor-pointer"
-              >
-                + Invite by Email
-              </button>
-            </div>
-
-            <div className="divide-y divide-slate-100">
-              <div className="py-2 flex items-center justify-between gap-2">
-                <div className="min-w-0">
-                  <div className="text-xs font-bold text-slate-900 truncate">
-                    {BOOTSTRAP_ADMIN_EMAIL}
-                  </div>
-                  <div className="text-[10px] text-slate-500">Owner · Full Access</div>
                 </div>
-                <span className="px-2 py-0.5 rounded-md text-[10px] font-bold bg-purple-100 text-[#7C3AED] shrink-0">
-                  Owner
-                </span>
-              </div>
-
-              {staffRecords.length === 0 ? (
-                <div className="py-3 text-xs text-slate-500">
-                  No Staff Admins active yet. Tap{' '}
-                  <button
-                    type="button"
-                    onClick={() => setActiveTab('users')}
-                    className="font-bold text-[#7C3AED] hover:underline cursor-pointer"
-                  >
-                    + Invite by Email
-                  </button>{' '}
-                  to create a Staff invite link.
-                </div>
-              ) : (
-                staffRecords.map((staff) => (
-                  <div key={staff.uid} className="py-2 flex items-center justify-between gap-2">
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setUserSearch(staff.email);
-                        setExpandedUserUid(staff.uid);
-                        setActiveTab('users');
-                      }}
-                      className="min-w-0 text-left cursor-pointer"
-                    >
-                      <div className="text-xs font-bold text-slate-900 hover:text-[#7C3AED] truncate">
-                        {staff.email}
-                      </div>
-                      <div className="text-[10px] text-slate-500">
-                        Staff · Joined{' '}
-                        {new Date(staff.createdAt).toLocaleDateString([], {
-                          month: 'short',
-                          day: 'numeric',
-                          year: 'numeric',
-                        })}
-                      </div>
-                    </button>
-                    <button
-                      type="button"
-                      disabled={busyUid === staff.uid}
-                      onClick={() => void handleRemoveStaffRecord(staff)}
-                      className="px-2.5 py-1 rounded-lg text-[11px] font-bold text-rose-700 bg-rose-50 hover:bg-rose-100 cursor-pointer shrink-0 disabled:opacity-60"
-                    >
-                      Remove Staff
-                    </button>
-                  </div>
-                ))
-              )}
-            </div>
-          </div>
-        </section>
-      )}
+              </section>
+            </>
+          ) : (
+            <AdminWorkspaceViews
+              activeSection={activeSection}
+              isOwner={isOwner}
+              isLoading={isLoading}
+              currentAdminUid={currentAdminUid}
+              users={users}
+              usersById={usersById}
+              orders={orders}
+              tickets={tickets}
+              disputeTickets={disputeTickets}
+              disputeOrders={disputeOrders}
+              payments={payments}
+              actionLogs={actionLogs}
+              staffRecords={staffRecords}
+              staffInvites={staffInvites}
+              pendingInvites={pendingInvites}
+              platformSettings={platformSettings}
+              smsStatus={smsStatus}
+              smsBalance={smsBalance}
+              gatewayStatus={gatewayStatus}
+              orderFilter={orderFilter}
+              setOrderFilter={setOrderFilter}
+              orderSearch={orderSearch}
+              setOrderSearch={setOrderSearch}
+              orderOwnerFilter={orderOwnerFilter}
+              setOrderOwnerFilter={setOrderOwnerFilter}
+              filteredOrders={filteredOrders}
+              resolvingOrderId={resolvingOrderId}
+              onResolveOrder={handleResolveOrder}
+              paymentFilter={paymentFilter}
+              setPaymentFilter={setPaymentFilter}
+              paymentSearch={paymentSearch}
+              setPaymentSearch={setPaymentSearch}
+              filteredPayments={filteredPayments}
+              ticketFilter={ticketFilter}
+              setTicketFilter={setTicketFilter}
+              ticketOwnerFilter={ticketOwnerFilter}
+              setTicketOwnerFilter={setTicketOwnerFilter}
+              filteredTickets={filteredTickets}
+              openTicketsCount={openTicketsCount}
+              replyDrafts={replyDrafts}
+              setReplyDrafts={setReplyDrafts}
+              statusDrafts={statusDrafts}
+              setStatusDrafts={setStatusDrafts}
+              savingTicketId={savingTicketId}
+              onSaveTicket={handleSaveTicket}
+              userSearch={userSearch}
+              setUserSearch={setUserSearch}
+              userSort={userSort}
+              setUserSort={setUserSort}
+              filteredUsers={filteredUsers}
+              orderCountByUser={orderCountByUser}
+              ticketCountByUser={ticketCountByUser}
+              staffUidSet={staffUidSet}
+              onJumpToUser={jumpToUser}
+              onJumpToUserOrders={jumpToUserOrders}
+              onJumpToUserTickets={jumpToUserTickets}
+              exchangeRateNgn={exchangeRateNgn}
+              setExchangeRateNgn={setExchangeRateNgn}
+              markupNgn={markupNgn}
+              setMarkupNgn={setMarkupNgn}
+              bankName={bankName}
+              setBankName={setBankName}
+              smsProvider={smsProvider}
+              setSmsProvider={setSmsProvider}
+              isSavingPricing={isSavingPricing}
+              pricingSavedAt={pricingSavedAt}
+              onSavePricingForm={handleSavePricingForm}
+              onSaveProviderOnly={handleSaveProviderOnly}
+              onOpenOwnerTotpSetup={onOpenOwnerTotpSetup}
+              inviteEmail={inviteEmail}
+              setInviteEmail={setInviteEmail}
+              isCreatingInvite={isCreatingInvite}
+              latestInvite={latestInvite}
+              copiedToken={copiedToken}
+              busyUid={busyUid}
+              onCreateInvite={handleCreateInvite}
+              onCopyInviteLink={copyInviteLink}
+              onRevokeInvite={handleRevokeInvite}
+              onRemoveStaffRecord={handleRemoveStaffRecord}
+              disputes={disputes}
+              busyDisputeId={busyDisputeId}
+              onRefreshDisputes={fetchDisputesList}
+              onCheckProviderStatus={handleCheckDisputeProviderStatus}
+              onIssueDisputeRefund={handleIssueDisputeRefund}
+              onResolveDispute={handleResolveDispute}
+              onRejectDispute={handleRejectDispute}
+              onCreateDispute={handleCreateDispute}
+              onIssueOrderRefund={handleIssueOrderRefund}
+              providerHealth={providerHealth}
+              isCheckingHealth={isCheckingHealth}
+              onRunHealthCheck={() => fetchProviderHealth(true)}
+              staffActivityLogs={staffActivityLogs}
+              refundAudits={refundAudits}
+              isLoadingStaffActivity={isLoadingStaffActivity}
+              onRefreshStaffActivity={fetchStaffActivityLogs}
+              refundRequests={refundRequests}
+              isLoadingRefundRequests={isLoadingRefundRequests}
+              busyRefundRequestId={busyRefundRequestId}
+              onRefreshRefundRequests={fetchRefundRequests}
+              onApproveRefundRequest={handleApproveRefundRequest}
+              onRejectRefundRequest={handleRejectRefundRequest}
+              onBackToDashboard={() => navigateTo('dashboard')}
+              onCopyText={copyText}
+            />
+          )}
+        </main>
+      </div>
     </div>
   );
 }

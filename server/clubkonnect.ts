@@ -1,0 +1,600 @@
+import crypto from 'node:crypto';
+
+export type ClubkonnectBillMode = 'airtime' | 'data' | 'bills' | 'betting';
+
+export interface ClubkonnectConfigStatus {
+  configured: boolean;
+}
+
+export interface ClubkonnectPurchaseInput {
+  mode: ClubkonnectBillMode;
+  requestId: string;
+  telco?: string;
+  bundleId?: string;
+  phone: string;
+  billProviderId?: string;
+  billAccountNumber?: string;
+  meterType?: '01' | '02';
+  cablePackageId?: string;
+  bettingProviderId?: string;
+  bettingCustomerId?: string;
+  amountNgn: number;
+}
+
+export interface ClubkonnectPurchaseResult {
+  providerRef: string;
+  requestId: string;
+  status: 'delivered' | 'pending';
+  fulfillmentLabel: string;
+  fulfillmentCode: string;
+  subtitle: string;
+  isElectricity?: boolean;
+  meterToken?: string | null;
+  units?: string | null;
+  meterNo?: string | null;
+  meterType?: '01' | '02';
+  discoName?: string | null;
+}
+
+const CLUBKONNECT_BASE_URL = 'https://www.clubkonnect.com/API';
+
+const PLACEHOLDERS = new Set([
+  '',
+  'YOUR_CLUBKONNECT_USER_ID',
+  'YOUR_CLUBKONNECT_API_KEY',
+  'CHANGE_ME',
+]);
+
+// Clubkonnect MobileNetwork codes: 01=MTN, 02=Glo, 03=9mobile, 04=Airtel
+export const CLUBKONNECT_NETWORK_CODES: Record<string, string> = {
+  MTN: '01',
+  Glo: '02',
+  '9mobile': '03',
+  Airtel: '04',
+};
+
+// Clubkonnect standard DataPlan numeric codes per network & bundle tier
+const DEFAULT_DATA_PLAN_CODES: Record<string, Record<string, string>> = {
+  '01': {
+    '500mb': '500.0',
+    '1gb': '1000.0',
+    '2gb': '2000.0',
+    '5gb': '5000.0',
+    '10gb': '10000.0',
+    '20gb': '20000.0',
+  },
+  '02': {
+    '500mb': '500.01',
+    '1gb': '1000.01',
+    '2gb': '2000.01',
+    '5gb': '5000.01',
+    '10gb': '10000.01',
+    '20gb': '20000.01',
+  },
+  '03': {
+    '500mb': '500.01',
+    '1gb': '1000.01',
+    '2gb': '2000.01',
+    '5gb': '5000.01',
+    '10gb': '10000.01',
+    '20gb': '20000.01',
+  },
+  '04': {
+    '500mb': '500.01',
+    '1gb': '1000.01',
+    '2gb': '2000.01',
+    '5gb': '5000.01',
+    '10gb': '10000.01',
+    '20gb': '20000.01',
+  },
+};
+
+// Clubkonnect major DISCO codes
+export const CLUBKONNECT_DISCOS: Record<string, { code: string; name: string }> = {
+  ekedc: { code: '01', name: 'Eko Electric (EKEDC)' },
+  ikedc: { code: '02', name: 'Ikeja Electric (IKEDC)' },
+  aedc: { code: '03', name: 'Abuja Electric (AEDC)' },
+  kedco: { code: '04', name: 'Kano Electric (KEDCO)' },
+  phed: { code: '05', name: 'Port Harcourt Electric (PHED)' },
+  eedc: { code: '08', name: 'Enugu Electric (EEDC)' },
+  ibedc: { code: '09', name: 'Ibadan Electric (IBEDC)' },
+};
+
+export interface CablePackageSpec {
+  id: string;
+  label: string;
+  priceNgn: number;
+}
+
+export const CLUBKONNECT_CABLE_PACKAGES: Record<'dstv' | 'gotv' | 'startimes', CablePackageSpec[]> = {
+  dstv: [
+    { id: 'dstv-padi', label: 'DStv Padi', priceNgn: 3600 },
+    { id: 'dstv-yanga', label: 'DStv Yanga', priceNgn: 5100 },
+    { id: 'dstv-confam', label: 'DStv Confam', priceNgn: 9300 },
+    { id: 'dstv-compact', label: 'DStv Compact', priceNgn: 15700 },
+    { id: 'dstv-compact-plus', label: 'DStv Compact Plus', priceNgn: 25000 },
+    { id: 'dstv-premium', label: 'DStv Premium', priceNgn: 37000 },
+  ],
+  gotv: [
+    { id: 'gotv-smallie', label: 'GOtv Smallie', priceNgn: 1575 },
+    { id: 'gotv-jinja', label: 'GOtv Jinja', priceNgn: 3300 },
+    { id: 'gotv-jolli', label: 'GOtv Jolli', priceNgn: 4850 },
+    { id: 'gotv-max', label: 'GOtv Max', priceNgn: 7200 },
+    { id: 'gotv-supa', label: 'GOtv Supa', priceNgn: 9600 },
+  ],
+  startimes: [
+    { id: 'nova', label: 'StarTimes Nova', priceNgn: 1900 },
+    { id: 'basic', label: 'StarTimes Basic', priceNgn: 3800 },
+    { id: 'smart', label: 'StarTimes Smart', priceNgn: 4700 },
+    { id: 'classic', label: 'StarTimes Classic', priceNgn: 6200 },
+    { id: 'super', label: 'StarTimes Super', priceNgn: 9500 },
+  ],
+};
+
+export const CLUBKONNECT_BETTING_COMPANIES: Record<string, string> = {
+  bet9ja: 'Bet9ja',
+  sportybet: 'SportyBet',
+  '1xbet': '1xBet',
+  betking: 'BetKing',
+  msport: 'MSport',
+  betway: 'Betway',
+  nairabet: 'NairaBet',
+  merrybet: 'MerryBet',
+  bangbet: 'BangBet',
+  paripesa: 'PariPesa',
+};
+
+export function getClubkonnectConfigStatus(): ClubkonnectConfigStatus {
+  const userId = (process.env.CLUBKONNECT_USER_ID || '').trim();
+  const apiKey = (process.env.CLUBKONNECT_API_KEY || '').trim();
+  const configured = Boolean(
+    userId && apiKey && !PLACEHOLDERS.has(userId) && !PLACEHOLDERS.has(apiKey)
+  );
+  return { configured };
+}
+
+function getClubkonnectCredentials(): { userId: string; apiKey: string } {
+  const userId = (process.env.CLUBKONNECT_USER_ID || '').trim();
+  const apiKey = (process.env.CLUBKONNECT_API_KEY || '').trim();
+  if (!userId || !apiKey || PLACEHOLDERS.has(userId) || PLACEHOLDERS.has(apiKey)) {
+    throw new Error('Bill payment gateway is not connected on this server yet.');
+  }
+  return { userId, apiKey };
+}
+
+export function buildClubkonnectRequestId(): string {
+  const ts = Date.now().toString(36);
+  const rand = crypto.randomBytes(5).toString('hex');
+  return `tw${ts}${rand}`;
+}
+
+export function normalizeNigerianPhone(raw: string): string {
+  const digits = raw.replace(/\D/g, '');
+  if (digits.startsWith('234') && digits.length >= 13) {
+    return `0${digits.slice(3, 13)}`;
+  }
+  if (digits.length === 10 && !digits.startsWith('0')) {
+    return `0${digits}`;
+  }
+  return digits.slice(0, 11);
+}
+
+function resolveCablePackage(
+  cableTv: 'dstv' | 'gotv' | 'startimes',
+  requestedId: string | undefined,
+  amountNgn: number
+): CablePackageSpec {
+  const packages = CLUBKONNECT_CABLE_PACKAGES[cableTv];
+  if (requestedId) {
+    const exact = packages.find((p) => p.id === requestedId.trim().toLowerCase());
+    if (exact) return exact;
+  }
+  let closest = packages[0];
+  let bestDiff = Math.abs(closest.priceNgn - amountNgn);
+  for (const pkg of packages) {
+    const diff = Math.abs(pkg.priceNgn - amountNgn);
+    if (diff < bestDiff) {
+      bestDiff = diff;
+      closest = pkg;
+    }
+  }
+  return closest;
+}
+
+interface ClubkonnectRawResponse {
+  orderid?: string | number;
+  OrderID?: string | number;
+  requestid?: string;
+  RequestID?: string;
+  statuscode?: string | number;
+  StatusCode?: string | number;
+  status?: string;
+  Status?: string;
+  remark?: string;
+  Remark?: string;
+  message?: string;
+  Message?: string;
+  metertoken?: string;
+  MeterToken?: string;
+  token?: string;
+  Token?: string;
+  pin?: string;
+  Pin?: string;
+  units?: string | number;
+  Units?: string | number;
+  unit?: string | number;
+}
+
+function parseClubkonnectBody(rawText: string): ClubkonnectRawResponse | null {
+  const trimmed = rawText.trim();
+  if (!trimmed) return null;
+  try {
+    const parsed = JSON.parse(trimmed) as ClubkonnectRawResponse;
+    if (parsed && typeof parsed === 'object') {
+      return parsed;
+    }
+  } catch {
+    // Some Clubkonnect edge errors return plain text status tokens
+    return { status: trimmed };
+  }
+  return null;
+}
+
+function isClubkonnectSuccess(resOk: boolean, data: ClubkonnectRawResponse | null): boolean {
+  if (!resOk || !data) return false;
+  const statusStr = String(data.status || data.Status || '')
+    .trim()
+    .toUpperCase();
+  const statusCode = String(data.statuscode || data.StatusCode || '').trim();
+
+  if (
+    statusStr === 'ORDER_RECEIVED' ||
+    statusStr === 'ORDER_COMPLETED' ||
+    statusStr === 'SUCCESS' ||
+    statusStr === 'SUCCESSFUL'
+  ) {
+    return true;
+  }
+  if (statusCode === '100' || statusCode === '200') {
+    return !statusStr.includes('FAIL') && !statusStr.includes('ERROR') && !statusStr.includes('INVALID');
+  }
+  return false;
+}
+
+function formatClubkonnectFailure(data: ClubkonnectRawResponse | null, httpStatus: number): string {
+  const statusStr = String(data?.status || data?.Status || '').trim();
+  const remark = String(data?.remark || data?.Remark || data?.message || data?.Message || '').trim();
+  const combined = `${statusStr} ${remark}`.toUpperCase();
+
+  if (/INSUFFICIENT_BALANCE|LOW_BALANCE/.test(combined)) {
+    return 'Service provider balance is temporarily low. Please try again shortly.';
+  }
+  if (/INVALID_CREDENTIALS|MISSING_USERID|MISSING_APIKEY/.test(combined)) {
+    return 'Bill payment gateway credentials could not be verified.';
+  }
+  if (/INVALID_MOBILENUMBER|INVALID_PHONE/.test(combined)) {
+    return 'The phone number entered was rejected by the mobile network.';
+  }
+  if (/INVALID_METER|INVALID_SMARTCARD|INVALID_CUSTOMER/.test(combined)) {
+    return 'The meter or smartcard number could not be verified. Please double-check and try again.';
+  }
+  if (/NETWORK_UNAVAILABLE|SERVICE_UNAVAILABLE/.test(combined)) {
+    return 'The selected network or biller is temporarily unavailable. Please try again in a few minutes.';
+  }
+  if (remark) {
+    return `Transaction declined: ${remark.slice(0, 120)}`;
+  }
+  if (statusStr) {
+    return `Transaction could not be completed (${statusStr.slice(0, 60)}).`;
+  }
+  return `Bill payment gateway returned HTTP ${httpStatus}.`;
+}
+
+export async function executeClubkonnectPurchase(
+  input: ClubkonnectPurchaseInput
+): Promise<ClubkonnectPurchaseResult> {
+  const { userId, apiKey } = getClubkonnectCredentials();
+  const phone = normalizeNigerianPhone(input.phone || '08000000000');
+
+  let endpointPath = '';
+  const params = new URLSearchParams();
+  params.set('UserID', userId);
+  params.set('APIKey', apiKey);
+  params.set('RequestID', input.requestId);
+
+  let fulfillmentLabel = 'Transaction Reference';
+  let subtitle = 'Instant VTU delivery confirmed';
+  let isElectricity = false;
+  let discoName: string | null = null;
+  let resolvedMeterType: '01' | '02' = input.meterType === '02' ? '02' : '01';
+
+  if (input.mode === 'airtime') {
+    const mobileNetwork = CLUBKONNECT_NETWORK_CODES[input.telco || 'MTN'];
+    if (!mobileNetwork) {
+      throw new Error('Unsupported Nigerian mobile network selected.');
+    }
+    endpointPath = '/AirtimeV1.asp';
+    params.set('MobileNetwork', mobileNetwork);
+    params.set('Amount', String(Math.round(input.amountNgn)));
+    params.set('MobileNumber', phone);
+    fulfillmentLabel = 'Airtime Reference';
+    subtitle = `${input.telco || 'Mobile'} airtime delivered`;
+  } else if (input.mode === 'data') {
+    const mobileNetwork = CLUBKONNECT_NETWORK_CODES[input.telco || 'MTN'];
+    if (!mobileNetwork) {
+      throw new Error('Unsupported Nigerian mobile network selected.');
+    }
+    const bundleKey = (input.bundleId || '1gb').trim().toLowerCase();
+    const dataPlan =
+      DEFAULT_DATA_PLAN_CODES[mobileNetwork]?.[bundleKey] ||
+      DEFAULT_DATA_PLAN_CODES['01'][bundleKey];
+    if (!dataPlan) {
+      throw new Error('Selected data bundle plan is not available.');
+    }
+    endpointPath = '/DataV1.asp';
+    params.set('MobileNetwork', mobileNetwork);
+    params.set('DataPlan', dataPlan);
+    params.set('MobileNumber', phone);
+    fulfillmentLabel = 'Data Plan Reference';
+    subtitle = `${input.telco || 'Mobile'} data plan activated`;
+  } else if (input.mode === 'betting') {
+    const providerKey = (input.bettingProviderId || '').trim().toLowerCase();
+    const bettingCompany = CLUBKONNECT_BETTING_COMPANIES[providerKey];
+    if (!bettingCompany) {
+      throw new Error('Unsupported betting platform selected.');
+    }
+    const customerId = (input.bettingCustomerId || '').trim();
+    if (customerId.length < 3) {
+      throw new Error('Enter a valid betting account ID.');
+    }
+    endpointPath = '/BettingV1.asp';
+    params.set('BettingCompany', bettingCompany);
+    params.set('CustomerID', customerId);
+    params.set('Amount', String(Math.round(input.amountNgn)));
+    fulfillmentLabel = 'Betting Top-Up Reference';
+    subtitle = `${bettingCompany} wallet credited`;
+  } else {
+    const providerKey = (input.billProviderId || '').trim().toLowerCase();
+    const accountNo = (input.billAccountNumber || '').trim();
+    if (accountNo.length < 8) {
+      throw new Error('Enter a valid meter or smartcard number.');
+    }
+
+    if (providerKey === 'dstv' || providerKey === 'gotv' || providerKey === 'startimes') {
+      const pkg = resolveCablePackage(providerKey, input.cablePackageId, input.amountNgn);
+      endpointPath = '/CableTVV1.asp';
+      params.set('CableTV', providerKey);
+      params.set('Package', pkg.id);
+      params.set('SmartCardNo', accountNo);
+      params.set('PhoneNo', phone);
+      fulfillmentLabel = 'Cable TV Reference';
+      subtitle = `${pkg.label} subscription renewed`;
+    } else {
+      const disco = CLUBKONNECT_DISCOS[providerKey];
+      if (!disco) {
+        throw new Error('Unsupported electricity DISCO or cable biller selected.');
+      }
+      isElectricity = true;
+      discoName = disco.name;
+      endpointPath = '/ElectricityV1.asp';
+      params.set('ElectricCompany', disco.code);
+      params.set('MeterNo', accountNo);
+      params.set('Amount', String(Math.round(input.amountNgn)));
+      params.set('PhoneNo', phone);
+      params.set('MeterType', resolvedMeterType);
+      fulfillmentLabel = resolvedMeterType === '01' ? 'Prepaid Meter Token' : 'Electricity Reference';
+      subtitle = `${disco.name} ${resolvedMeterType === '01' ? 'Prepaid' : 'Postpaid'} payment confirmed`;
+    }
+  }
+
+  const targetUrl = `${CLUBKONNECT_BASE_URL}${endpointPath}?${params.toString()}`;
+  const res = await fetch(targetUrl, {
+    method: 'GET',
+    headers: { Accept: 'application/json, text/plain;q=0.9' },
+    signal: AbortSignal.timeout(25000),
+  });
+
+  const rawText = await res.text().catch(() => '');
+  const data = parseClubkonnectBody(rawText);
+
+  if (!isClubkonnectSuccess(res.ok, data)) {
+    throw new Error(formatClubkonnectFailure(data, res.status));
+  }
+
+  const providerRef = String(
+    data?.orderid || data?.OrderID || data?.requestid || data?.RequestID || input.requestId
+  ).trim();
+
+  const rawToken = String(
+    data?.metertoken ||
+      data?.MeterToken ||
+      data?.token ||
+      data?.Token ||
+      data?.pin ||
+      data?.Pin ||
+      ''
+  )
+    .replace(/^(Token|Pin)\s*:\s*/i, '')
+    .trim();
+
+  const rawUnits = data?.units ?? data?.Units ?? data?.unit ?? null;
+  const units =
+    rawUnits !== null && rawUnits !== undefined && String(rawUnits).trim()
+      ? String(rawUnits).trim()
+      : null;
+
+  const statusUpper = String(data?.status || data?.Status || '').toUpperCase();
+  const status: 'delivered' | 'pending' =
+    statusUpper === 'ORDER_RECEIVED' ? 'pending' : 'delivered';
+
+  return {
+    providerRef,
+    requestId: input.requestId,
+    status,
+    fulfillmentLabel,
+    fulfillmentCode: rawToken || providerRef,
+    subtitle,
+    isElectricity,
+    meterToken: isElectricity ? rawToken || null : null,
+    units,
+    meterNo: isElectricity ? (input.billAccountNumber || '').trim() : null,
+    meterType: isElectricity ? resolvedMeterType : undefined,
+    discoName,
+  };
+}
+
+export interface ClubkonnectBalanceResult {
+  available: boolean;
+  balanceNgn: number | null;
+  formatted: string;
+  rawStatus?: string;
+}
+
+export async function getClubkonnectWalletBalance(): Promise<ClubkonnectBalanceResult> {
+  const cfg = getClubkonnectConfigStatus();
+  if (!cfg.configured) {
+    return {
+      available: false,
+      balanceNgn: null,
+      formatted: '₦0',
+      rawStatus: 'NOT_CONFIGURED',
+    };
+  }
+
+  const { userId, apiKey } = getClubkonnectCredentials();
+  const params = new URLSearchParams({ UserID: userId, APIKey: apiKey });
+  const url = `${CLUBKONNECT_BASE_URL}/APIWalletBalanceV1.asp?${params.toString()}`;
+
+  const res = await fetch(url, {
+    method: 'GET',
+    headers: { Accept: 'application/json, text/plain;q=0.9' },
+    signal: AbortSignal.timeout(6000),
+  });
+
+  const rawText = (await res.text().catch(() => '')).trim();
+  if (!res.ok) {
+    throw new Error(`Clubkonnect HTTP ${res.status}`);
+  }
+
+  let balanceNum: number | null = null;
+  try {
+    const parsed = JSON.parse(rawText) as Record<string, unknown>;
+    const rawBal = parsed.balance ?? parsed.Balance ?? parsed.walletbalance;
+    if (rawBal !== undefined && rawBal !== null) {
+      const cleaned = String(rawBal).replace(/[^0-9.-]/g, '');
+      const num = Number(cleaned);
+      if (Number.isFinite(num)) balanceNum = num;
+    }
+  } catch {
+    const match = rawText.match(/([\d,.]+)/);
+    if (match) {
+      const num = Number(match[1].replace(/,/g, ''));
+      if (Number.isFinite(num)) balanceNum = num;
+    }
+  }
+
+  if (balanceNum === null) {
+    if (/INVALID|ERROR|FAIL|DENIED/i.test(rawText)) {
+      throw new Error(`Clubkonnect error: ${rawText.slice(0, 120)}`);
+    }
+    return {
+      available: true,
+      balanceNgn: null,
+      formatted: 'Connected',
+      rawStatus: rawText.slice(0, 120),
+    };
+  }
+
+  return {
+    available: true,
+    balanceNgn: balanceNum,
+    formatted: `₦${Math.round(balanceNum).toLocaleString('en-NG')}`,
+    rawStatus: 'OK',
+  };
+}
+
+export interface ClubkonnectOrderQueryResult {
+  checked: boolean;
+  providerRef: string;
+  status: 'completed' | 'pending' | 'failed' | 'unknown';
+  rawStatus: string;
+  remark: string;
+  meterToken?: string | null;
+}
+
+export async function queryClubkonnectOrderStatus(input: {
+  orderId?: string;
+  requestId?: string;
+}): Promise<ClubkonnectOrderQueryResult> {
+  const cfg = getClubkonnectConfigStatus();
+  if (!cfg.configured) {
+    return {
+      checked: false,
+      providerRef: input.orderId || input.requestId || '',
+      status: 'unknown',
+      rawStatus: 'NOT_CONFIGURED',
+      remark: 'Clubkonnect credentials are not configured on this server.',
+    };
+  }
+
+  const { userId, apiKey } = getClubkonnectCredentials();
+  const params = new URLSearchParams({ UserID: userId, APIKey: apiKey });
+  if (input.orderId && /^\d+$/.test(input.orderId.trim())) {
+    params.set('OrderID', input.orderId.trim());
+  } else if (input.requestId && input.requestId.trim()) {
+    params.set('RequestID', input.requestId.trim());
+  } else if (input.orderId && input.orderId.trim()) {
+    params.set('RequestID', input.orderId.trim());
+  } else {
+    throw new Error('OrderID or RequestID is required to query Clubkonnect.');
+  }
+
+  const url = `${CLUBKONNECT_BASE_URL}/APIQueryV1.asp?${params.toString()}`;
+  const res = await fetch(url, {
+    method: 'GET',
+    headers: { Accept: 'application/json, text/plain;q=0.9' },
+    signal: AbortSignal.timeout(10000),
+  });
+
+  const rawText = (await res.text().catch(() => '')).trim();
+  const parsed = parseClubkonnectBody(rawText);
+  const rawStatus = String(
+    parsed?.status || parsed?.Status || parsed?.statuscode || parsed?.StatusCode || rawText || 'UNKNOWN'
+  ).trim();
+  const remark = String(
+    parsed?.remark || parsed?.Remark || parsed?.message || parsed?.Message || rawStatus
+  ).trim();
+  const token = String(
+    parsed?.metertoken || parsed?.MeterToken || parsed?.token || parsed?.Token || ''
+  ).trim();
+
+  const upper = rawStatus.toUpperCase();
+  let status: ClubkonnectOrderQueryResult['status'] = 'unknown';
+  if (
+    upper.includes('COMPLETED') ||
+    upper.includes('SUCCESS') ||
+    upper === '200'
+  ) {
+    status = 'completed';
+  } else if (upper.includes('RECEIVED') || upper.includes('PENDING') || upper.includes('PROCESS') || upper === '100') {
+    status = 'pending';
+  } else if (
+    upper.includes('CANCEL') ||
+    upper.includes('FAIL') ||
+    upper.includes('INVALID') ||
+    upper.includes('REFUND') ||
+    upper.includes('ERROR')
+  ) {
+    status = 'failed';
+  }
+
+  return {
+    checked: true,
+    providerRef: String(parsed?.orderid || parsed?.OrderID || input.orderId || input.requestId || ''),
+    status,
+    rawStatus: rawStatus.slice(0, 120),
+    remark: remark.slice(0, 240),
+    meterToken: token || null,
+  };
+}
+

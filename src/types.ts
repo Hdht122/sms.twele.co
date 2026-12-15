@@ -68,7 +68,7 @@ export interface OrderRecord {
   address: string;
   rentalMode: RentalMode;
   costCents: number;
-  status: 'active' | 'completed' | 'refunded';
+  status: 'active' | 'completed' | 'refunded' | 'pending_owner_approval' | 'rejected_by_owner';
   createdAt: string;
 }
 

@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import {
   browserLocalPersistence,
   browserSessionPersistence,
@@ -8,7 +8,18 @@ import {
   signInWithEmailAndPassword,
   updateProfile,
 } from 'firebase/auth';
-import { ArrowRight, CheckCircle2, Eye, EyeOff, Loader2, Lock, Mail, User as UserIcon } from 'lucide-react';
+import {
+  ArrowRight,
+  CheckCircle2,
+  Clock,
+  Eye,
+  EyeOff,
+  Fingerprint,
+  Loader2,
+  Lock,
+  Mail,
+  User as UserIcon,
+} from 'lucide-react';
 import { AppBackground } from './AppBackground';
 import { auth } from '../firebase';
 import {
@@ -20,6 +31,11 @@ import {
   saveLocalUsernameMapping,
   savePendingSignupUsername,
 } from '../lib/usernameAuth';
+import {
+  formatBiometricError,
+  isPlatformBiometricsAvailable,
+  signInWithBiometricPasskey,
+} from '../lib/webauthnClient';
 
 const REMEMBER_KEY = 'twelesms_remembered_login_v1';
 
@@ -56,12 +72,26 @@ function formatAuthError(error: unknown): string {
   if (msg.includes('auth/too-many-requests')) {
     return 'Too many failed attempts. Please wait a few minutes and try again.';
   }
+  if (msg.includes('auth/invalid-email')) {
+    return 'Please enter a valid email address.';
+  }
+  if (msg.includes('auth/network-request-failed')) {
+    return 'Network error while reaching the login server. Please check your connection and try again.';
+  }
+  if (msg.includes('auth/operation-not-supported-in-this-environment')) {
+    return 'Browser storage is restricted in this preview window. Please try signing in again or open the app in a new tab.';
+  }
   return msg.replace('Firebase: ', '');
 }
 
 type PortalMode = 'signin' | 'signup';
 
-export function LoginPortal() {
+interface LoginPortalProps {
+  sessionExpiredNotice?: string | null;
+  onDismissNotice?: () => void;
+}
+
+export function LoginPortal({ sessionExpiredNotice, onDismissNotice }: LoginPortalProps = {}) {
   const [mode, setMode] = useState<PortalMode>('signin');
   const [identifier, setIdentifier] = useState(() => loadRememberedIdentifier());
   const [fullName, setFullName] = useState('');
@@ -73,8 +103,20 @@ export function LoginPortal() {
   const [rememberMe, setRememberMe] = useState(() => Boolean(loadRememberedIdentifier()));
 
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const [isBiometricLoading, setIsBiometricLoading] = useState(false);
+  const [biometricsAvailable, setBiometricsAvailable] = useState(false);
   const [authError, setAuthError] = useState<string | null>(null);
   const [infoMessage, setInfoMessage] = useState<string | null>(null);
+
+  useEffect(() => {
+    let active = true;
+    void isPlatformBiometricsAvailable().then((supported) => {
+      if (active) setBiometricsAvailable(supported);
+    });
+    return () => {
+      active = false;
+    };
+  }, []);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -97,15 +139,28 @@ export function LoginPortal() {
 
     setIsSubmitting(true);
     try {
-      await setPersistence(
-        auth,
-        rememberMe ? browserLocalPersistence : browserSessionPersistence
-      );
+      try {
+        await setPersistence(
+          auth,
+          rememberMe ? browserLocalPersistence : browserSessionPersistence
+        );
+      } catch {
+        // Fallback safely to Firebase's default in-memory persistence inside restricted iframes
+      }
 
       if (mode === 'signin') {
         const rawId = identifier.trim();
         if (!rawId) {
           setAuthError('Enter your email address or username.');
+          return;
+        }
+        if (
+          !rawId.includes('@') &&
+          /(gmail|yahoo|outlook|hotmail|icloud|protonmail|live|msn)\.(com|net|org|co|uk)$/i.test(
+            rawId
+          )
+        ) {
+          setAuthError('Your email address is missing the "@" symbol (for example, name@gmail.com).');
           return;
         }
         const resolved = await resolveEmailFromIdentifier(rawId);
@@ -199,6 +254,50 @@ export function LoginPortal() {
     }
   };
 
+  const handleBiometricSignIn = async () => {
+    if (document.activeElement instanceof HTMLElement) {
+      document.activeElement.blur();
+    }
+    setAuthError(null);
+    setInfoMessage(null);
+    setIsBiometricLoading(true);
+
+    try {
+      try {
+        await setPersistence(
+          auth,
+          rememberMe ? browserLocalPersistence : browserSessionPersistence
+        );
+      } catch {
+        // Fallback safely to Firebase default persistence
+      }
+
+      let resolvedEmail: string | undefined;
+      const rawId = identifier.trim();
+      if (rawId) {
+        const resolved = await resolveEmailFromIdentifier(rawId);
+        if (resolved && resolved.includes('@')) {
+          resolvedEmail = resolved.trim().toLowerCase();
+        } else if (rawId.includes('@')) {
+          resolvedEmail = rawId.toLowerCase();
+        }
+      }
+
+      const result = await signInWithBiometricPasskey(resolvedEmail);
+      if (rememberMe && result.email) {
+        try {
+          localStorage.setItem(REMEMBER_KEY, rawId || result.email);
+        } catch {
+          // Ignore storage errors
+        }
+      }
+    } catch (err) {
+      setAuthError(formatBiometricError(err, 'signin'));
+    } finally {
+      setIsBiometricLoading(false);
+    }
+  };
+
   return (
     <div className="relative min-h-screen w-full max-w-full overflow-x-hidden text-slate-900 flex flex-col justify-center px-4 py-10">
       <AppBackground />
@@ -225,6 +324,25 @@ export function LoginPortal() {
 
         {/* Auth Card */}
         <div className="bg-white/95 backdrop-blur-md border border-purple-100 rounded-3xl p-6 sm:p-7 shadow-xl shadow-purple-500/10 space-y-5">
+          {sessionExpiredNotice && (
+            <div className="rounded-2xl bg-amber-50 border border-amber-200 px-3.5 py-3 text-xs text-amber-900 flex items-start gap-2.5">
+              <Clock className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
+              <div className="flex-1 space-y-0.5 leading-relaxed">
+                <div className="font-bold text-amber-950">Session Timed Out</div>
+                <div>{sessionExpiredNotice}</div>
+              </div>
+              {onDismissNotice && (
+                <button
+                  type="button"
+                  onClick={onDismissNotice}
+                  className="text-[11px] font-bold text-amber-700 hover:text-amber-950 cursor-pointer shrink-0"
+                >
+                  Dismiss
+                </button>
+              )}
+            </div>
+          )}
+
           {/* Segmented Mode Switcher */}
           <div className="grid grid-cols-2 gap-1 p-1 rounded-2xl bg-purple-50/80 border border-purple-100">
             <button
@@ -277,7 +395,7 @@ export function LoginPortal() {
                       placeholder="e.g. Alex Carter"
                       value={fullName}
                       onChange={(e) => setFullName(e.target.value)}
-                      className="w-full pl-10 pr-4 py-3 rounded-xl bg-slate-50 border border-slate-200 focus:bg-white focus:border-[#7C3AED] focus:ring-4 focus:ring-purple-500/15 text-sm text-slate-900 placeholder:text-slate-400 outline-none transition-all"
+                      className="w-full pl-10 pr-4 py-3 rounded-xl bg-slate-50 border border-slate-200 focus:bg-white focus:border-[#7C3AED] focus:ring-4 focus:ring-purple-500/15 text-base sm:text-sm text-slate-900 placeholder:text-slate-400 outline-none transition-all"
                     />
                   </div>
                 </div>
@@ -291,12 +409,16 @@ export function LoginPortal() {
                     <input
                       id="signup-email"
                       type="email"
+                      inputMode="email"
                       autoComplete="email"
+                      autoCapitalize="none"
+                      autoCorrect="off"
+                      spellCheck={false}
                       required
                       placeholder="you@example.com"
                       value={signupEmail}
                       onChange={(e) => setSignupEmail(e.target.value)}
-                      className="w-full pl-10 pr-4 py-3 rounded-xl bg-slate-50 border border-slate-200 focus:bg-white focus:border-[#7C3AED] focus:ring-4 focus:ring-purple-500/15 text-sm text-slate-900 placeholder:text-slate-400 outline-none transition-all"
+                      className="w-full pl-10 pr-4 py-3 rounded-xl bg-slate-50 border border-slate-200 focus:bg-white focus:border-[#7C3AED] focus:ring-4 focus:ring-purple-500/15 text-base sm:text-sm text-slate-900 placeholder:text-slate-400 outline-none transition-all"
                     />
                   </div>
                 </div>
@@ -311,12 +433,16 @@ export function LoginPortal() {
                   <input
                     id="signin-id"
                     type="text"
+                    inputMode="email"
                     autoComplete="username"
+                    autoCapitalize="none"
+                    autoCorrect="off"
+                    spellCheck={false}
                     required
                     placeholder="you@example.com or @username"
                     value={identifier}
                     onChange={(e) => setIdentifier(e.target.value)}
-                    className="w-full pl-10 pr-4 py-3 rounded-xl bg-slate-50 border border-slate-200 focus:bg-white focus:border-[#7C3AED] focus:ring-4 focus:ring-purple-500/15 text-sm text-slate-900 placeholder:text-slate-400 outline-none transition-all"
+                    className="w-full pl-10 pr-4 py-3 rounded-xl bg-slate-50 border border-slate-200 focus:bg-white focus:border-[#7C3AED] focus:ring-4 focus:ring-purple-500/15 text-base sm:text-sm text-slate-900 placeholder:text-slate-400 outline-none transition-all"
                   />
                 </div>
               </div>
@@ -343,12 +469,15 @@ export function LoginPortal() {
                   id="auth-password"
                   type={showPassword ? 'text' : 'password'}
                   autoComplete={mode === 'signin' ? 'current-password' : 'new-password'}
+                  autoCapitalize="none"
+                  autoCorrect="off"
+                  spellCheck={false}
                   required
                   minLength={6}
                   placeholder={mode === 'signup' ? 'Create a password' : 'Enter your password'}
                   value={password}
                   onChange={(e) => setPassword(e.target.value)}
-                  className="w-full pl-10 pr-11 py-3 rounded-xl bg-slate-50 border border-slate-200 focus:bg-white focus:border-[#7C3AED] focus:ring-4 focus:ring-purple-500/15 text-sm text-slate-900 placeholder:text-slate-400 outline-none transition-all"
+                  className="w-full pl-10 pr-11 py-3 rounded-xl bg-slate-50 border border-slate-200 focus:bg-white focus:border-[#7C3AED] focus:ring-4 focus:ring-purple-500/15 text-base sm:text-sm text-slate-900 placeholder:text-slate-400 outline-none transition-all"
                 />
                 <button
                   type="button"
@@ -375,12 +504,15 @@ export function LoginPortal() {
                     id="auth-confirm-password"
                     type={showConfirmPassword ? 'text' : 'password'}
                     autoComplete="new-password"
+                    autoCapitalize="none"
+                    autoCorrect="off"
+                    spellCheck={false}
                     required
                     minLength={6}
                     placeholder="Confirm password"
                     value={confirmPassword}
                     onChange={(e) => setConfirmPassword(e.target.value)}
-                    className="w-full pl-10 pr-11 py-3 rounded-xl bg-slate-50 border border-slate-200 focus:bg-white focus:border-[#7C3AED] focus:ring-4 focus:ring-purple-500/15 text-sm text-slate-900 placeholder:text-slate-400 outline-none transition-all"
+                    className="w-full pl-10 pr-11 py-3 rounded-xl bg-slate-50 border border-slate-200 focus:bg-white focus:border-[#7C3AED] focus:ring-4 focus:ring-purple-500/15 text-base sm:text-sm text-slate-900 placeholder:text-slate-400 outline-none transition-all"
                   />
                   <button
                     type="button"
@@ -419,7 +551,7 @@ export function LoginPortal() {
 
             <button
               type="submit"
-              disabled={isSubmitting}
+              disabled={isSubmitting || isBiometricLoading}
               className="w-full min-h-[48px] py-3.5 px-4 rounded-2xl bg-gradient-to-r from-[#7C3AED] to-[#E11D74] hover:opacity-95 disabled:opacity-60 text-white text-sm font-bold shadow-md shadow-pink-500/20 flex items-center justify-center gap-2 cursor-pointer transition-opacity"
             >
               {isSubmitting ? (
@@ -435,6 +567,37 @@ export function LoginPortal() {
               )}
             </button>
           </form>
+
+          {mode === 'signin' && biometricsAvailable && (
+            <div className="space-y-3 pt-1">
+              <div className="relative flex items-center justify-center">
+                <span className="w-full border-t border-slate-200/90" />
+                <span className="bg-white px-3 text-[11px] font-semibold uppercase tracking-wider text-slate-400 shrink-0">
+                  or
+                </span>
+                <span className="w-full border-t border-slate-200/90" />
+              </div>
+
+              <button
+                type="button"
+                disabled={isSubmitting || isBiometricLoading}
+                onClick={() => void handleBiometricSignIn()}
+                className="w-full min-h-[48px] py-3 px-4 rounded-2xl bg-purple-50/90 hover:bg-purple-100/90 border border-purple-200/90 disabled:opacity-60 text-[#5B21B6] text-sm font-bold flex items-center justify-center gap-2.5 cursor-pointer transition-colors"
+              >
+                {isBiometricLoading ? (
+                  <>
+                    <Loader2 className="w-4 h-4 animate-spin" />
+                    <span>Verifying Biometrics...</span>
+                  </>
+                ) : (
+                  <>
+                    <Fingerprint className="w-5 h-5 text-[#7C3AED] shrink-0" />
+                    <span>Sign in with Face ID / Biometrics</span>
+                  </>
+                )}
+              </button>
+            </div>
+          )}
         </div>
       </div>
     </div>

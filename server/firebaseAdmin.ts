@@ -128,6 +128,8 @@ export interface VerifiedAdminToken {
   role: string | null;
   totpVerified: boolean;
   otpVerified: boolean;
+  webauthnVerified: boolean;
+  authTimeSec?: number;
 }
 
 export async function verifyAdminIdToken(
@@ -139,6 +141,7 @@ export async function verifyAdminIdToken(
     const rawRole = (decoded as Record<string, unknown>).role;
     const rawTotp = (decoded as Record<string, unknown>).totpVerified;
     const rawOtp = (decoded as Record<string, unknown>).otpVerified;
+    const rawWebauthn = (decoded as Record<string, unknown>).webauthnVerified;
 
     let email = typeof decoded.email === 'string' ? decoded.email : '';
     let name = typeof decoded.name === 'string' ? decoded.name : '';
@@ -170,6 +173,8 @@ export async function verifyAdminIdToken(
       role: typeof rawRole === 'string' ? rawRole : null,
       totpVerified: rawTotp === true,
       otpVerified: rawOtp === true,
+      webauthnVerified: rawWebauthn === true,
+      authTimeSec: typeof decoded.auth_time === 'number' ? decoded.auth_time : undefined,
     };
   } catch {
     return null;
@@ -196,6 +201,29 @@ export async function findAuthUserByEmailAdmin(
     return {
       uid: record.uid,
       email: (record.email || email).toLowerCase(),
+      displayName: record.displayName || '',
+      emailVerified: Boolean(record.emailVerified),
+    };
+  } catch (err) {
+    const code = (err as { code?: string })?.code || '';
+    if (code === 'auth/user-not-found') {
+      return null;
+    }
+    throw err;
+  }
+}
+
+export async function findAuthUserByUidAdmin(
+  uid: string
+): Promise<{ uid: string; email: string; displayName: string; emailVerified: boolean } | null> {
+  if (!isAdminFirestoreConfigured()) {
+    return null;
+  }
+  try {
+    const record = await getAdminAuth().getUser(uid.trim());
+    return {
+      uid: record.uid,
+      email: (record.email || '').toLowerCase(),
       displayName: record.displayName || '',
       emailVerified: Boolean(record.emailVerified),
     };
@@ -302,15 +330,32 @@ export async function findStaffAdminRecordByEmail(
     .where('email', '==', cleanEmail)
     .limit(1)
     .get();
-  if (snap.empty) {
-    return null;
+  if (!snap.empty) {
+    const docSnap = snap.docs[0];
+    const data = docSnap.data() || {};
+    return {
+      uid: String(data.uid || docSnap.id),
+      email: String(data.email || cleanEmail).toLowerCase(),
+    };
   }
-  const docSnap = snap.docs[0];
-  const data = docSnap.data() || {};
-  return {
-    uid: String(data.uid || docSnap.id),
-    email: String(data.email || cleanEmail).toLowerCase(),
-  };
+
+  const userSnap = await db
+    .collection('users')
+    .where('email', '==', cleanEmail)
+    .limit(1)
+    .get();
+  if (!userSnap.empty) {
+    const uDoc = userSnap.docs[0];
+    const uData = uDoc.data() || {};
+    const uRole = typeof uData.role === 'string' ? uData.role.trim().toLowerCase() : '';
+    if (uRole === 'staff' || uRole === 'admin') {
+      return {
+        uid: String(uData.uid || uDoc.id),
+        email: String(uData.email || cleanEmail).toLowerCase(),
+      };
+    }
+  }
+  return null;
 }
 
 export async function savePlatformPricingAdmin(
@@ -404,6 +449,124 @@ export async function removeStaffAccountAdmin(targetUid: string): Promise<void> 
   await db.collection('admins').doc(targetUid).delete();
 }
 
+export async function completeStaffInviteAdmin(input: {
+  uid: string;
+  email: string;
+  displayName?: string;
+  token: string;
+}): Promise<{
+  uid: string;
+  email: string;
+  displayName: string;
+  role: 'staff';
+  customToken: string;
+}> {
+  if (!isAdminFirestoreConfigured()) {
+    throw new Error(
+      'Firebase Admin credentials (FIREBASE_SERVICE_ACCOUNT) are not configured on the server.'
+    );
+  }
+
+  const cleanUid = input.uid.trim();
+  const cleanEmail = input.email.trim().toLowerCase();
+  const cleanToken = input.token.trim();
+  const cleanName = (input.displayName || cleanEmail.split('@')[0] || 'Staff Member')
+    .trim()
+    .slice(0, 80);
+
+  if (!cleanUid || !cleanEmail || !cleanToken) {
+    throw new Error('Missing required invitation activation parameters.');
+  }
+
+  const db = getAdminDb();
+  const inviteRef = db.collection('staffInvites').doc(cleanToken);
+  const adminRef = db.collection('admins').doc(cleanUid);
+  const userRef = db.collection('users').doc(cleanUid);
+
+  await db.runTransaction(async (tx) => {
+    const inviteSnap = await tx.get(inviteRef);
+    if (!inviteSnap.exists) {
+      throw new Error('This staff invitation link is invalid or no longer exists.');
+    }
+
+    const invite = inviteSnap.data() || {};
+    const inviteEmail = String(invite.email || '').trim().toLowerCase();
+    const status = String(invite.status || '').trim().toLowerCase();
+    const expiresAtMs = Number(invite.expiresAtMs ?? 0);
+
+    if (inviteEmail !== cleanEmail) {
+      throw new Error(`This invitation was issued for ${inviteEmail}. Please sign in with that exact email.`);
+    }
+
+    if (status === 'accepted') {
+      const acceptedBy = String(invite.acceptedBy || '').trim();
+      if (acceptedBy && acceptedBy === cleanUid) {
+        // Idempotent retry by the same newly created staff member
+        return;
+      }
+      throw new Error('This one-time staff invitation link has already been used.');
+    }
+
+    if (status !== 'pending') {
+      throw new Error('This staff invitation has been revoked or is no longer active.');
+    }
+
+    if (expiresAtMs > 0 && Date.now() > expiresAtMs) {
+      throw new Error('This staff invitation link has expired. Ask the Owner for a fresh invite.');
+    }
+
+    tx.set(
+      adminRef,
+      {
+        uid: cleanUid,
+        email: cleanEmail,
+        displayName: cleanName,
+        role: 'staff',
+        invitedBy: String(invite.createdBy || ''),
+        verifiedStaffBadge: true,
+        createdAt: FieldValue.serverTimestamp(),
+        updatedAt: FieldValue.serverTimestamp(),
+      },
+      { merge: true }
+    );
+
+    tx.set(
+      userRef,
+      {
+        uid: cleanUid,
+        email: cleanEmail,
+        displayName: cleanName,
+        username: defaultUsernameAdmin(cleanName, cleanEmail, cleanUid),
+        role: 'staff',
+        updatedAt: FieldValue.serverTimestamp(),
+      },
+      { merge: true }
+    );
+
+    tx.update(inviteRef, {
+      status: 'accepted',
+      acceptedBy: cleanUid,
+      acceptedAt: FieldValue.serverTimestamp(),
+    });
+  });
+
+  await markUserEmailVerifiedAdmin(cleanUid).catch(() => {});
+
+  const customToken = await createCustomAuthTokenAdmin(cleanUid, {
+    role: 'staff',
+    otpVerified: true,
+    otpVerifiedAt: Date.now(),
+  });
+
+  return {
+    uid: cleanUid,
+    email: cleanEmail,
+    displayName: cleanName,
+    role: 'staff',
+    customToken,
+  };
+}
+
 const OWNER_ADMIN_EMAIL = 'mickelectrical22@gmail.com';
 
 function tsToIsoAdmin(val: unknown): string {
@@ -453,6 +616,15 @@ export async function getUserRoleAdmin(
     if (byUid.exists) {
       return 'staff';
     }
+    const userDoc = await db.collection('users').doc(uid).get();
+    if (userDoc.exists) {
+      const rawRole = String(userDoc.data()?.role || '')
+        .trim()
+        .toLowerCase();
+      if (rawRole === 'staff' || rawRole === 'admin') {
+        return 'staff';
+      }
+    }
   }
   if (cleanEmail) {
     const byEmail = await db
@@ -477,6 +649,9 @@ export interface AdminOverviewPayload {
     activeOrders: number;
     completedOrders: number;
     refundedOrders: number;
+    dailyVolume: number;
+    activeNumbers: number;
+    staffCount: number;
     totalTickets: number;
     openTickets: number;
     wholesaleTickets: number;
@@ -549,29 +724,113 @@ export interface AdminOverviewPayload {
     updatedBy?: string;
     updatedAt?: string;
   } | null;
+  payments: AdminPaymentRecord[];
+  actionLogs: AdminActionLogRecord[];
 }
 
-export async function getAdminOverviewData(isOwner: boolean): Promise<AdminOverviewPayload> {
-  if (!isAdminFirestoreConfigured()) {
-    throw new Error(
-      'Firebase Admin credentials (FIREBASE_SERVICE_ACCOUNT) are not configured on the server.'
-    );
-  }
+export interface AdminPaymentRecord {
+  id: string;
+  reference: string;
+  userId: string;
+  email: string;
+  provider: 'paystack' | 'paystack_ghana_momo' | 'monnify' | 'nowpayments';
+  providerLabel: string;
+  amountNaira: number;
+  amountKobo: number;
+  currency: string;
+  status: string;
+  createdAt: string;
+}
 
-  const db = getAdminDb();
+export interface AdminActionLogRecord {
+  id: string;
+  actorUid: string;
+  actorEmail: string;
+  actorRole: 'owner' | 'staff';
+  action: string;
+  target: string;
+  details: string;
+  createdAt: string;
+}
 
-  const [usersSnap, ordersSnap, ticketsSnap, adminsSnap, invitesSnap, pricingSnap] =
-    await Promise.all([
-      db.collection('users').limit(500).get(),
-      db.collectionGroup('orders').limit(500).get(),
-      db.collectionGroup('tickets').limit(500).get(),
-      isOwner ? db.collection('admins').limit(100).get() : Promise.resolve(null),
-      isOwner ? db.collection('staffInvites').limit(100).get() : Promise.resolve(null),
-      isOwner ? db.collection('settings').doc('pricing').get() : Promise.resolve(null),
-    ]);
+function mapAdminOrderSnapshot(
+  docSnap: FirebaseFirestore.QueryDocumentSnapshot,
+  isOwner: boolean
+): {
+  order: AdminOverviewPayload['orders'][number];
+  rawCostCents: number;
+  isWithin24h: boolean;
+} {
+  const data = docSnap.data() || {};
+  const parentUserId = docSnap.ref.parent.parent?.id || '';
+  const ownerId = String(data.ownerId || parentUserId);
+  const rawStatus = String(data.status || 'active');
+  const status: 'active' | 'completed' | 'refunded' =
+    rawStatus === 'completed' || rawStatus === 'refunded' ? rawStatus : 'active';
+  const rawCostCents = Math.max(0, Number(data.costCents ?? 0) || 0);
+  const createdAt = tsToIsoAdmin(data.createdAt);
+  const createdMs = new Date(createdAt).getTime();
+  const isWithin24h = Number.isFinite(createdMs) && Date.now() - createdMs <= 24 * 60 * 60 * 1000;
 
+  return {
+    rawCostCents,
+    isWithin24h,
+    order: {
+      id: docSnap.id,
+      ownerId,
+      channelId: String(data.channelId || ''),
+      platformName: String(data.platformName || ''),
+      region: String(data.region || ''),
+      address: String(data.address || ''),
+      rentalMode:
+        data.rentalMode === 'rental_30d' ? ('rental_30d' as const) : ('one_time' as const),
+      // Never expose financial cost amounts to Staff
+      costCents: isOwner ? rawCostCents : 0,
+      status,
+      createdAt,
+    },
+  };
+}
+
+function mapAdminTicketSnapshot(
+  docSnap: FirebaseFirestore.QueryDocumentSnapshot
+): AdminOverviewPayload['tickets'][number] {
+  const data = docSnap.data() || {};
+  const parentUserId = docSnap.ref.parent.parent?.id || '';
+  const ownerId = String(data.ownerId || parentUserId);
+  const status: 'open' | 'in_review' | 'resolved' =
+    data.status === 'resolved' || data.status === 'in_review' ? data.status : 'open';
+  const ticketType: 'complaint' | 'wholesale' =
+    data.ticketType === 'wholesale' ? 'wholesale' : 'complaint';
+
+  return {
+    id: docSnap.id,
+    ownerId,
+    ticketType,
+    category: String(data.category || ''),
+    subject: String(data.subject || ''),
+    message: String(data.message || ''),
+    contactInfo: String(data.contactInfo || ''),
+    orderReference: data.orderReference ? String(data.orderReference) : null,
+    businessName: data.businessName ? String(data.businessName) : null,
+    estimatedVolume: data.estimatedVolume ? String(data.estimatedVolume) : null,
+    targetCountries: data.targetCountries ? String(data.targetCountries) : null,
+    status,
+    adminReply: data.adminReply ? String(data.adminReply) : null,
+    createdAt: tsToIsoAdmin(data.createdAt),
+  };
+}
+
+function mapUserDirectoryFromSnap(
+  usersSnap: FirebaseFirestore.QuerySnapshot,
+  includeFullProfiles: boolean
+): {
+  userDirectory: AdminOverviewPayload['userDirectory'];
+  users: AdminOverviewPayload['users'];
+  totalWalletKobo: number;
+} {
   const userDirectory: AdminOverviewPayload['userDirectory'] = {};
-  const mappedUsers: AdminOverviewPayload['users'] = [];
+  const users: AdminOverviewPayload['users'] = [];
   let totalWalletKobo = 0;
 
   for (const docSnap of usersSnap.docs) {
@@ -587,9 +846,9 @@ export async function getAdminOverviewData(isOwner: boolean): Promise<AdminOverv
 
     userDirectory[uid] = { uid, displayName, username, email };
 
-    if (isOwner) {
+    if (includeFullProfiles) {
       totalWalletKobo += balanceCents;
-      mappedUsers.push({
+      users.push({
         uid,
         email,
         displayName,
@@ -602,45 +861,168 @@ export async function getAdminOverviewData(isOwner: boolean): Promise<AdminOverv
     }
   }
 
-  mappedUsers.sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
+  users.sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
+  return { userDirectory, users, totalWalletKobo };
+}
+
+function mapPaymentsFromSnapshots(
+  paystackSnap: FirebaseFirestore.QuerySnapshot | null,
+  monnifySnap: FirebaseFirestore.QuerySnapshot | null,
+  cryptoSnap: FirebaseFirestore.QuerySnapshot | null
+): AdminPaymentRecord[] {
+  const list: AdminPaymentRecord[] = [];
+
+  if (paystackSnap) {
+    for (const docSnap of paystackSnap.docs) {
+      const d = docSnap.data() || {};
+      const provider = d.provider === 'paystack_ghana_momo' ? 'paystack_ghana_momo' : 'paystack';
+      const amountNaira = Number(d.creditAmountNaira ?? d.amountNaira ?? 0) || 0;
+      const amountKobo = Number(d.creditAmountKobo ?? d.amountKobo ?? Math.round(amountNaira * 100)) || 0;
+      list.push({
+        id: `psk_${docSnap.id}`,
+        reference: String(d.reference || docSnap.id),
+        userId: String(d.userId || ''),
+        email: String(d.email || d.customerEmail || ''),
+        provider,
+        providerLabel: provider === 'paystack_ghana_momo' ? 'Ghana MoMo' : 'Paystack',
+        amountNaira: amountNaira || Math.round(amountKobo / 100),
+        amountKobo,
+        currency: String(d.currency || 'NGN'),
+        status: String(d.status || 'pending'),
+        createdAt: tsToIsoAdmin(d.creditedAt || d.createdAt),
+      });
+    }
+  }
+
+  if (monnifySnap) {
+    for (const docSnap of monnifySnap.docs) {
+      const d = docSnap.data() || {};
+      const amountNaira = Number(d.amountNaira ?? 0) || 0;
+      const amountKobo = Number(d.amountKobo ?? Math.round(amountNaira * 100)) || 0;
+      list.push({
+        id: `mnf_${docSnap.id}`,
+        reference: String(d.transactionReference || d.paymentReference || docSnap.id),
+        userId: String(d.userId || ''),
+        email: String(d.customerEmail || ''),
+        provider: 'monnify',
+        providerLabel: 'Moniepoint',
+        amountNaira: amountNaira || Math.round(amountKobo / 100),
+        amountKobo,
+        currency: String(d.currency || 'NGN'),
+        status: String(d.status || 'success'),
+        createdAt: tsToIsoAdmin(d.creditedAt || d.createdAt),
+      });
+    }
+  }
+
+  if (cryptoSnap) {
+    for (const docSnap of cryptoSnap.docs) {
+      const d = docSnap.data() || {};
+      const amountNaira = Number(d.creditAmountNaira ?? 0) || 0;
+      const amountKobo = Number(d.creditAmountKobo ?? Math.round(amountNaira * 100)) || 0;
+      list.push({
+        id: `cry_${docSnap.id}`,
+        reference: String(d.orderId || docSnap.id),
+        userId: String(d.userId || ''),
+        email: String(d.email || ''),
+        provider: 'nowpayments',
+        providerLabel: 'Crypto (USDT)',
+        amountNaira: amountNaira || Math.round(amountKobo / 100),
+        amountKobo,
+        currency: String(d.payCurrency || 'USD').toUpperCase(),
+        status: String(d.status || 'pending'),
+        createdAt: tsToIsoAdmin(d.creditedAt || d.createdAt),
+      });
+    }
+  }
+
+  return list.sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
+}
+
+function mapActionLogsFromSnap(
+  snap: FirebaseFirestore.QuerySnapshot | null,
+  filterUid?: string
+): AdminActionLogRecord[] {
+  if (!snap) return [];
+  const rows: AdminActionLogRecord[] = snap.docs.map((docSnap) => {
+    const d = docSnap.data() || {};
+    return {
+      id: docSnap.id,
+      actorUid: String(d.actorUid || ''),
+      actorEmail: String(d.actorEmail || ''),
+      actorRole: d.actorRole === 'staff' ? 'staff' : 'owner',
+      action: String(d.action || 'Admin Action'),
+      target: String(d.target || ''),
+      details: String(d.details || ''),
+      createdAt: tsToIsoAdmin(d.createdAt),
+    };
+  });
+  const filtered = filterUid ? rows.filter((r) => r.actorUid === filterUid) : rows;
+  return filtered.sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
+}
+
+export async function getAdminOverviewData(
+  isOwner: boolean,
+  actorUid?: string
+): Promise<AdminOverviewPayload> {
+  if (!isAdminFirestoreConfigured()) {
+    throw new Error(
+      'Firebase Admin credentials (FIREBASE_SERVICE_ACCOUNT) are not configured on the server.'
+    );
+  }
+
+  const db = getAdminDb();
+
+  const [
+    usersSnap,
+    ordersSnap,
+    ticketsSnap,
+    adminsSnap,
+    invitesSnap,
+    pricingSnap,
+    paystackSnap,
+    monnifySnap,
+    cryptoSnap,
+    logsSnap,
+  ] = await Promise.all([
+    db.collection('users').limit(500).get(),
+    db.collectionGroup('orders').limit(500).get(),
+    db.collectionGroup('tickets').limit(500).get(),
+    isOwner ? db.collection('admins').limit(100).get() : Promise.resolve(null),
+    isOwner ? db.collection('staffInvites').limit(100).get() : Promise.resolve(null),
+    isOwner ? db.collection('settings').doc('pricing').get() : Promise.resolve(null),
+    isOwner ? db.collection('paystackTransactions').limit(150).get().catch(() => null) : Promise.resolve(null),
+    isOwner ? db.collection('monnifyTransactions').limit(150).get().catch(() => null) : Promise.resolve(null),
+    isOwner ? db.collection('cryptoTransactions').limit(150).get().catch(() => null) : Promise.resolve(null),
+    db.collection('adminActionLogs').limit(150).get().catch(() => null),
+  ]);
+
+  const { userDirectory, users: mappedUsers, totalWalletKobo } = mapUserDirectoryFromSnap(
+    usersSnap,
+    isOwner
+  );
 
   let totalRevenueKobo = 0;
   let activeOrders = 0;
   let completedOrders = 0;
   let refundedOrders = 0;
+  let dailyVolume = 0;
 
   const orders: AdminOverviewPayload['orders'] = ordersSnap.docs
     .map((docSnap) => {
-      const data = docSnap.data() || {};
-      const parentUserId = docSnap.ref.parent.parent?.id || '';
-      const ownerId = String(data.ownerId || parentUserId);
-      const rawStatus = String(data.status || 'active');
-      const status: 'active' | 'completed' | 'refunded' =
-        rawStatus === 'completed' || rawStatus === 'refunded' ? rawStatus : 'active';
-      const costCents = Math.max(0, Number(data.costCents ?? 0) || 0);
+      const { order, rawCostCents, isWithin24h } = mapAdminOrderSnapshot(docSnap, isOwner);
 
-      if (status === 'active') activeOrders += 1;
-      else if (status === 'completed') completedOrders += 1;
-      else if (status === 'refunded') refundedOrders += 1;
+      if (order.status === 'active') activeOrders += 1;
+      else if (order.status === 'completed') completedOrders += 1;
+      else if (order.status === 'refunded') refundedOrders += 1;
 
-      if (isOwner && status !== 'refunded') {
-        totalRevenueKobo += costCents;
+      if (isWithin24h) dailyVolume += 1;
+
+      if (isOwner && order.status !== 'refunded') {
+        totalRevenueKobo += rawCostCents;
       }
 
-      return {
-        id: docSnap.id,
-        ownerId,
-        channelId: String(data.channelId || ''),
-        platformName: String(data.platformName || ''),
-        region: String(data.region || ''),
-        address: String(data.address || ''),
-        rentalMode:
-          data.rentalMode === 'rental_30d' ? ('rental_30d' as const) : ('one_time' as const),
-        // Never expose financial cost amounts to Staff
-        costCents: isOwner ? costCents : 0,
-        status,
-        createdAt: tsToIsoAdmin(data.createdAt),
-      };
+      return order;
     })
     .sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
 
@@ -649,37 +1031,14 @@ export async function getAdminOverviewData(isOwner: boolean): Promise<AdminOverv
 
   const tickets: AdminOverviewPayload['tickets'] = ticketsSnap.docs
     .map((docSnap) => {
-      const data = docSnap.data() || {};
-      const parentUserId = docSnap.ref.parent.parent?.id || '';
-      const ownerId = String(data.ownerId || parentUserId);
-      const status: 'open' | 'in_review' | 'resolved' =
-        data.status === 'resolved' || data.status === 'in_review' ? data.status : 'open';
-      const ticketType: 'complaint' | 'wholesale' =
-        data.ticketType === 'wholesale' ? 'wholesale' : 'complaint';
-
-      if (status !== 'resolved') {
+      const ticket = mapAdminTicketSnapshot(docSnap);
+      if (ticket.status !== 'resolved') {
         openTickets += 1;
-        if (ticketType === 'wholesale') {
+        if (ticket.ticketType === 'wholesale') {
           wholesaleTickets += 1;
         }
       }
-
-      return {
-        id: docSnap.id,
-        ownerId,
-        ticketType,
-        category: String(data.category || ''),
-        subject: String(data.subject || ''),
-        message: String(data.message || ''),
-        contactInfo: String(data.contactInfo || ''),
-        orderReference: data.orderReference ? String(data.orderReference) : null,
-        businessName: data.businessName ? String(data.businessName) : null,
-        estimatedVolume: data.estimatedVolume ? String(data.estimatedVolume) : null,
-        targetCountries: data.targetCountries ? String(data.targetCountries) : null,
-        status,
-        adminReply: data.adminReply ? String(data.adminReply) : null,
-        createdAt: tsToIsoAdmin(data.createdAt),
-      };
+      return ticket;
     })
     .sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
 
@@ -759,6 +1118,11 @@ export async function getAdminOverviewData(isOwner: boolean): Promise<AdminOverv
     // Fallback to snapshot counts if count() fails
   }
 
+  const payments = isOwner
+    ? mapPaymentsFromSnapshots(paystackSnap, monnifySnap, cryptoSnap)
+    : [];
+  const actionLogs = mapActionLogsFromSnap(logsSnap, isOwner ? undefined : actorUid);
+
   return {
     role: isOwner ? 'owner' : 'staff',
     stats: {
@@ -769,6 +1133,9 @@ export async function getAdminOverviewData(isOwner: boolean): Promise<AdminOverv
       activeOrders,
       completedOrders,
       refundedOrders,
+      dailyVolume,
+      activeNumbers: activeOrders,
+      staffCount: isOwner ? admins.length : 0,
       totalTickets: exactTicketsCount,
       openTickets,
       wholesaleTickets,
@@ -780,6 +1147,241 @@ export async function getAdminOverviewData(isOwner: boolean): Promise<AdminOverv
     admins: isOwner ? admins : [],
     staffInvites: isOwner ? staffInvites : [],
     platformSettings,
+    payments,
+    actionLogs,
+  };
+}
+
+export async function getAdminPaymentsData(): Promise<{ payments: AdminPaymentRecord[] }> {
+  if (!isAdminFirestoreConfigured()) {
+    throw new Error(
+      'Firebase Admin credentials (FIREBASE_SERVICE_ACCOUNT) are not configured on the server.'
+    );
+  }
+  const db = getAdminDb();
+  const [paystackSnap, monnifySnap, cryptoSnap] = await Promise.all([
+    db.collection('paystackTransactions').limit(150).get().catch(() => null),
+    db.collection('monnifyTransactions').limit(150).get().catch(() => null),
+    db.collection('cryptoTransactions').limit(150).get().catch(() => null),
+  ]);
+  return { payments: mapPaymentsFromSnapshots(paystackSnap, monnifySnap, cryptoSnap) };
+}
+
+export async function getAdminActionLogsData(
+  actorUid: string,
+  isOwner: boolean
+): Promise<{ actionLogs: AdminActionLogRecord[] }> {
+  if (!isAdminFirestoreConfigured()) {
+    throw new Error(
+      'Firebase Admin credentials (FIREBASE_SERVICE_ACCOUNT) are not configured on the server.'
+    );
+  }
+  const db = getAdminDb();
+  const logsSnap = await db.collection('adminActionLogs').limit(150).get().catch(() => null);
+  return { actionLogs: mapActionLogsFromSnap(logsSnap, isOwner ? undefined : actorUid) };
+}
+
+export async function recordAdminActionLog(input: {
+  actorUid: string;
+  actorEmail: string;
+  actorRole: 'owner' | 'staff';
+  action: string;
+  target: string;
+  details: string;
+}): Promise<void> {
+  if (!isAdminFirestoreConfigured()) return;
+  try {
+    const db = getAdminDb();
+    await db.collection('adminActionLogs').add({
+      actorUid: input.actorUid,
+      actorEmail: input.actorEmail,
+      actorRole: input.actorRole,
+      action: input.action.slice(0, 120),
+      target: input.target.slice(0, 160),
+      details: input.details.slice(0, 400),
+      createdAt: FieldValue.serverTimestamp(),
+    });
+  } catch (err) {
+    console.warn('[AdminActionLog] Unable to persist action log:', err);
+  }
+}
+
+export async function getAdminTicketsData(): Promise<{
+  tickets: AdminOverviewPayload['tickets'];
+  userDirectory: AdminOverviewPayload['userDirectory'];
+  totalTickets: number;
+  openTickets: number;
+  wholesaleTickets: number;
+}> {
+  if (!isAdminFirestoreConfigured()) {
+    throw new Error(
+      'Firebase Admin credentials (FIREBASE_SERVICE_ACCOUNT) are not configured on the server.'
+    );
+  }
+  const db = getAdminDb();
+  const [usersSnap, ticketsSnap] = await Promise.all([
+    db.collection('users').limit(500).get(),
+    db.collectionGroup('tickets').limit(500).get(),
+  ]);
+
+  const { userDirectory } = mapUserDirectoryFromSnap(usersSnap, false);
+  let openTickets = 0;
+  let wholesaleTickets = 0;
+
+  const tickets = ticketsSnap.docs
+    .map((docSnap) => {
+      const ticket = mapAdminTicketSnapshot(docSnap);
+      if (ticket.status !== 'resolved') {
+        openTickets += 1;
+        if (ticket.ticketType === 'wholesale') wholesaleTickets += 1;
+      }
+      return ticket;
+    })
+    .sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
+
+  let totalTickets = tickets.length;
+  try {
+    const countSnap = await db.collectionGroup('tickets').count().get();
+    totalTickets = Math.max(totalTickets, countSnap.data().count);
+  } catch {
+    // Fallback to snapshot size
+  }
+
+  return { tickets, userDirectory, totalTickets, openTickets, wholesaleTickets };
+}
+
+export async function getAdminOrdersData(isOwner: boolean): Promise<{
+  orders: AdminOverviewPayload['orders'];
+  userDirectory: AdminOverviewPayload['userDirectory'];
+  totalOrders: number;
+  activeOrders: number;
+  completedOrders: number;
+  refundedOrders: number;
+  dailyVolume: number;
+  activeNumbers: number;
+  totalRevenueKobo: number;
+}> {
+  if (!isAdminFirestoreConfigured()) {
+    throw new Error(
+      'Firebase Admin credentials (FIREBASE_SERVICE_ACCOUNT) are not configured on the server.'
+    );
+  }
+  const db = getAdminDb();
+  const [usersSnap, ordersSnap] = await Promise.all([
+    db.collection('users').limit(500).get(),
+    db.collectionGroup('orders').limit(500).get(),
+  ]);
+
+  const { userDirectory } = mapUserDirectoryFromSnap(usersSnap, false);
+  let totalRevenueKobo = 0;
+  let activeOrders = 0;
+  let completedOrders = 0;
+  let refundedOrders = 0;
+  let dailyVolume = 0;
+
+  const orders = ordersSnap.docs
+    .map((docSnap) => {
+      const { order, rawCostCents, isWithin24h } = mapAdminOrderSnapshot(docSnap, isOwner);
+      if (order.status === 'active') activeOrders += 1;
+      else if (order.status === 'completed') completedOrders += 1;
+      else if (order.status === 'refunded') refundedOrders += 1;
+      if (isWithin24h) dailyVolume += 1;
+      if (isOwner && order.status !== 'refunded') totalRevenueKobo += rawCostCents;
+      return order;
+    })
+    .sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
+
+  let totalOrders = orders.length;
+  try {
+    const countSnap = await db.collectionGroup('orders').count().get();
+    totalOrders = Math.max(totalOrders, countSnap.data().count);
+  } catch {
+    // Fallback to snapshot size
+  }
+
+  return {
+    orders,
+    userDirectory,
+    totalOrders,
+    activeOrders,
+    completedOrders,
+    refundedOrders,
+    dailyVolume,
+    activeNumbers: activeOrders,
+    totalRevenueKobo: isOwner ? totalRevenueKobo : 0,
+  };
+}
+
+export async function getAdminUsersData(): Promise<{
+  users: AdminOverviewPayload['users'];
+  admins: AdminOverviewPayload['admins'];
+  staffInvites: AdminOverviewPayload['staffInvites'];
+  totalUsers: number;
+  totalWalletKobo: number;
+  staffCount: number;
+}> {
+  if (!isAdminFirestoreConfigured()) {
+    throw new Error(
+      'Firebase Admin credentials (FIREBASE_SERVICE_ACCOUNT) are not configured on the server.'
+    );
+  }
+  const db = getAdminDb();
+  const [usersSnap, adminsSnap, invitesSnap] = await Promise.all([
+    db.collection('users').limit(500).get(),
+    db.collection('admins').limit(100).get(),
+    db.collection('staffInvites').limit(100).get(),
+  ]);
+
+  const { users, totalWalletKobo } = mapUserDirectoryFromSnap(usersSnap, true);
+
+  const admins: AdminOverviewPayload['admins'] = adminsSnap.docs
+    .map((docSnap) => {
+      const data = docSnap.data() || {};
+      return {
+        uid: String(data.uid || docSnap.id),
+        email: String(data.email || ''),
+        role: 'staff' as const,
+        addedBy: String(data.addedBy || ''),
+        createdAt: tsToIsoAdmin(data.createdAt),
+      };
+    })
+    .sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
+
+  const staffInvites: AdminOverviewPayload['staffInvites'] = invitesSnap.docs
+    .map((docSnap) => {
+      const data = docSnap.data() || {};
+      return {
+        token: String(data.token || docSnap.id),
+        email: String(data.email || ''),
+        role: 'staff' as const,
+        status:
+          data.status === 'accepted' || data.status === 'revoked'
+            ? (data.status as 'accepted' | 'revoked')
+            : ('pending' as const),
+        createdBy: String(data.createdBy || ''),
+        createdAt: tsToIsoAdmin(data.createdAt),
+        expiresAtMs: Number(data.expiresAtMs || 0),
+        acceptedByUid: data.acceptedByUid ? String(data.acceptedByUid) : null,
+        acceptedAt: data.acceptedAt ? tsToIsoAdmin(data.acceptedAt) : null,
+      };
+    })
+    .sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
+
+  let totalUsers = users.length;
+  try {
+    const countSnap = await db.collection('users').count().get();
+    totalUsers = Math.max(totalUsers, countSnap.data().count);
+  } catch {
+    // Fallback to snapshot size
+  }
+
+  return {
+    users,
+    admins,
+    staffInvites,
+    totalUsers,
+    totalWalletKobo,
+    staffCount: admins.length,
   };
 }
 
@@ -1389,7 +1991,7 @@ export async function getPlatformPricingAdmin(): Promise<{
 export interface ServiceOrderHoldInput {
   orderId: string;
   userId: string;
-  provider: 'vtpass' | 'reloadly';
+  provider: 'clubkonnect' | 'reloadly';
   serviceKind: 'airtime-bills' | 'game-topup' | 'gift-card';
   title: string;
   targetLabel: string;

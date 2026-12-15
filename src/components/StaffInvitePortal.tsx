@@ -3,6 +3,7 @@ import {
   browserLocalPersistence,
   createUserWithEmailAndPassword,
   setPersistence,
+  signInWithCustomToken,
   signInWithEmailAndPassword,
   signOut,
   updateProfile,
@@ -10,6 +11,7 @@ import {
 } from 'firebase/auth';
 import { Eye, EyeOff, Lock, Mail, ShieldCheck } from 'lucide-react';
 import { auth } from '../firebase';
+import { toUserFriendlyError } from '../lib/errorFormat';
 import { acceptStaffInvite, ensureUserProfile } from '../services/firestoreService';
 import { AppBackground } from './AppBackground';
 
@@ -22,9 +24,9 @@ interface StaffInvitePortalProps {
 }
 
 function formatInviteError(error: unknown): string {
-  const msg = error instanceof Error ? error.message : 'Unable to activate Staff Admin invite.';
+  const msg = error instanceof Error ? error.message : '';
   if (msg.includes('auth/operation-not-allowed')) {
-    return 'Email/Password sign-in must be enabled in Firebase Console → Authentication → Sign-in method before Staff Admins can set a password.';
+    return 'Password sign-in is currently unavailable. Please contact the platform Owner.';
   }
   if (msg.includes('auth/email-already-in-use')) {
     return 'An account with this email already exists. Tap "Already have a password? Sign in & activate" below.';
@@ -38,7 +40,7 @@ function formatInviteError(error: unknown): string {
   if (msg.includes('Missing or insufficient permissions')) {
     return 'This invite link is invalid, expired, or has already been revoked by the Owner.';
   }
-  return msg.replace('Firebase: ', '');
+  return toUserFriendlyError(error, 'Unable to activate Staff Admin invite. Please try again.');
 }
 
 export function StaffInvitePortal({
@@ -70,14 +72,52 @@ export function StaffInvitePortal({
     await signOut(auth);
   };
 
+  const completeInviteActivation = async (signedInUser: User, explicitName?: string): Promise<User> => {
+    await ensureUserProfile(signedInUser);
+    const idToken = await signedInUser.getIdToken();
+    const res = await fetch('/api/auth/staff/complete-invite', {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${idToken}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({
+        token: inviteToken,
+        displayName: (explicitName || signedInUser.displayName || '').trim(),
+      }),
+    });
+
+    const data = (await res.json().catch(() => ({}))) as {
+      ok?: boolean;
+      customToken?: string;
+      code?: string;
+      error?: string;
+    };
+
+    if (res.ok && data.ok) {
+      if (data.customToken) {
+        const cred = await signInWithCustomToken(auth, data.customToken);
+        return cred.user;
+      }
+      return signedInUser;
+    }
+
+    // Fallback to client Firestore only if server Admin SDK isn't provisioned in preview
+    if (res.status === 503 && data.code === 'ADMIN_SDK_NOT_CONFIGURED') {
+      await acceptStaffInvite(signedInUser, inviteToken);
+      return signedInUser;
+    }
+
+    throw new Error(data.error || 'Unable to activate Staff Admin invite.');
+  };
+
   const handleActivateAlreadySignedIn = async () => {
     if (!currentUser) return;
     setIsSubmitting(true);
     setError(null);
     try {
-      await ensureUserProfile(currentUser);
-      await acceptStaffInvite(currentUser, inviteToken);
-      await onAccepted(currentUser);
+      const activatedUser = await completeInviteActivation(currentUser);
+      await onAccepted(activatedUser);
     } catch (err) {
       setError(formatInviteError(err));
     } finally {
@@ -106,22 +146,27 @@ export function StaffInvitePortal({
 
     setIsSubmitting(true);
     try {
-      await setPersistence(auth, browserLocalPersistence);
+      try {
+        await setPersistence(auth, browserLocalPersistence);
+      } catch {
+        // Fallback cleanly inside restricted preview iframes
+      }
 
       let signedInUser: User;
+      let staffDisplayName = '';
       if (mode === 'create') {
         const cred = await createUserWithEmailAndPassword(auth, cleanInvitedEmail, password);
-        const displayName = fullName.trim() || cleanInvitedEmail.split('@')[0] || 'Staff Admin';
-        await updateProfile(cred.user, { displayName });
+        staffDisplayName = fullName.trim() || cleanInvitedEmail.split('@')[0] || 'Staff Admin';
+        await updateProfile(cred.user, { displayName: staffDisplayName });
         signedInUser = cred.user;
       } else {
         const cred = await signInWithEmailAndPassword(auth, cleanInvitedEmail, password);
+        staffDisplayName = cred.user.displayName || cleanInvitedEmail.split('@')[0] || 'Staff Admin';
         signedInUser = cred.user;
       }
 
-      await ensureUserProfile(signedInUser);
-      await acceptStaffInvite(signedInUser, inviteToken);
-      await onAccepted(signedInUser);
+      const activatedUser = await completeInviteActivation(signedInUser, staffDisplayName);
+      await onAccepted(activatedUser);
     } catch (err) {
       const msg = formatInviteError(err);
       setError(msg);
@@ -263,7 +308,7 @@ export function StaffInvitePortal({
                       value={fullName}
                       onChange={(e) => setFullName(e.target.value)}
                       placeholder="e.g. Support Manager"
-                      className="w-full px-3.5 py-2.5 text-sm bg-slate-50 border border-slate-200 rounded-xl text-slate-900 placeholder:text-slate-400 focus:outline-none focus:border-[#7C3AED]"
+                      className="w-full px-3.5 py-2.5 text-base sm:text-sm bg-slate-50 border border-slate-200 rounded-xl text-slate-900 placeholder:text-slate-400 focus:outline-none focus:border-[#7C3AED]"
                     />
                   </div>
                 )}
@@ -285,7 +330,7 @@ export function StaffInvitePortal({
                       value={password}
                       onChange={(e) => setPassword(e.target.value)}
                       placeholder="Minimum 6 characters"
-                      className="w-full pl-10 pr-10 py-2.5 text-sm bg-slate-50 border border-slate-200 rounded-xl text-slate-900 placeholder:text-slate-400 focus:outline-none focus:border-[#7C3AED]"
+                      className="w-full pl-10 pr-10 py-2.5 text-base sm:text-sm bg-slate-50 border border-slate-200 rounded-xl text-slate-900 placeholder:text-slate-400 focus:outline-none focus:border-[#7C3AED]"
                     />
                     <button
                       type="button"
@@ -314,7 +359,7 @@ export function StaffInvitePortal({
                       value={confirmPassword}
                       onChange={(e) => setConfirmPassword(e.target.value)}
                       placeholder="Re-enter your password"
-                      className="w-full px-3.5 py-2.5 text-sm bg-slate-50 border border-slate-200 rounded-xl text-slate-900 placeholder:text-slate-400 focus:outline-none focus:border-[#7C3AED]"
+                      className="w-full px-3.5 py-2.5 text-base sm:text-sm bg-slate-50 border border-slate-200 rounded-xl text-slate-900 placeholder:text-slate-400 focus:outline-none focus:border-[#7C3AED]"
                     />
                   </div>
                 )}

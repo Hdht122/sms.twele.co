@@ -489,6 +489,31 @@ export function OwnerTotpSetupModal({
     );
   }
 
+  if (step === 'loading') {
+    return (
+      <div
+        className="relative min-h-screen w-full flex items-center justify-center px-6"
+        role="status"
+        aria-label="Loading Twele SMS"
+      >
+        <AppBackground />
+        <div className="relative z-10 flex flex-col items-center gap-5">
+          <div className="w-24 h-24 rounded-3xl overflow-hidden bg-[#5B21B6] shadow-xl shadow-purple-500/25">
+            <img
+              src="/assets/aistudio/IMG_6170_bc7a24d5.jpeg"
+              alt="Twele SMS logo"
+              className="w-full h-full object-cover object-[50%_46%] scale-[1.08]"
+            />
+          </div>
+          <div
+            aria-hidden="true"
+            className="w-8 h-8 rounded-full border-[3px] border-purple-200 border-t-[#7C3AED] animate-spin"
+          />
+        </div>
+      </div>
+    );
+  }
+
   return (
     <div className="relative min-h-screen w-full max-w-full overflow-x-hidden flex flex-col justify-center px-4 py-10">
       <AppBackground />

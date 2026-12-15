@@ -1,4 +1,5 @@
 import React from 'react';
+import { toUserFriendlyError } from '../lib/errorFormat';
 
 interface ErrorBoundaryState {
   hasError: boolean;
@@ -17,7 +18,10 @@ export class ErrorBoundary extends React.Component<
   static getDerivedStateFromError(error: Error): ErrorBoundaryState {
     return {
       hasError: true,
-      message: error.message || 'An unexpected error occurred.',
+      message: toUserFriendlyError(
+        error,
+        'An unexpected error occurred. Please reload the app to continue.'
+      ),
     };
   }
 
@@ -25,17 +29,17 @@ export class ErrorBoundary extends React.Component<
     if (this.state.hasError) {
       return (
         <div className="min-h-screen bg-slate-50 flex items-center justify-center p-6">
-          <div className="max-w-md w-full bg-white border border-slate-200 rounded-md p-6 space-y-4">
-            <h1 className="text-lg font-semibold text-slate-900">
+          <div className="max-w-md w-full bg-white border border-purple-100 rounded-3xl p-6 space-y-4 shadow-xl shadow-purple-500/10">
+            <h1 className="text-lg font-bold text-slate-900">
               Something went wrong
             </h1>
-            <p className="text-sm text-slate-600 break-words">
+            <p className="text-sm text-slate-600 break-words leading-relaxed">
               {this.state.message}
             </p>
             <button
               type="button"
               onClick={() => window.location.reload()}
-              className="px-4 py-2 text-xs font-medium text-white bg-blue-700 hover:bg-blue-800 rounded-md cursor-pointer"
+              className="px-5 py-2.5 text-xs font-bold text-white bg-gradient-to-r from-[#7C3AED] to-[#E11D74] hover:opacity-95 rounded-xl cursor-pointer transition-opacity"
             >
               Reload Application
             </button>

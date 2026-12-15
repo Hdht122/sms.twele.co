@@ -32,7 +32,10 @@ import { LoginPortal } from './components/LoginPortal';
 import { OfflineIndicator } from './components/OfflineIndicator';
 import { OrderHistoryView } from './components/OrderHistoryView';
 import { OwnerTotpSetupModal } from './components/OwnerTotpSetupModal';
-import { OwnerTotpVerifyGate } from './components/OwnerTotpVerifyGate';
+import {
+  OwnerTotpVerifyGate,
+  type OwnerTotpStatusSnapshot,
+} from './components/OwnerTotpVerifyGate';
 import { PlusVerifyHome } from './components/PlusVerifyHome';
 import { ProfileView } from './components/ProfileView';
 import { SideDrawerMenu } from './components/SideDrawerMenu';
@@ -40,7 +43,7 @@ import { StaffInvitePortal } from './components/StaffInvitePortal';
 import { SupportView } from './components/SupportView';
 import { TutorialView } from './components/TutorialView';
 import { usePWAInstall } from './hooks/usePWAInstall';
-import { OperationType, auth, db, handleFirestoreError } from './firebase';
+import { auth, db } from './firebase';
 import { SERVICE_OPTIONS, formatNaira, normalizeAddress } from './lib/catalog';
 import {
   cancelLiveProviderOrder,
@@ -67,7 +70,6 @@ import {
   recordVerificationMessage,
   refundOrderAndChannel,
   renewRentedChannel,
-  saveGlobalPlatformSettings,
   tsToIso,
   updateUserDisplayName,
   updateUserPhotoURL,
@@ -158,9 +160,12 @@ export default function App() {
   const [adminRole, setAdminRole] = useState<AdminRole | null>(null);
   const [wantsAdminRoute, setWantsAdminRoute] = useState<boolean>(() => isAdminPath());
   const [isEmailVerified, setIsEmailVerified] = useState<boolean>(false);
+  const [isUserOtpVerified, setIsUserOtpVerified] = useState<boolean>(false);
   const [isOwnerTotpVerified, setIsOwnerTotpVerified] = useState<boolean>(false);
+  const [ownerTotpStatus, setOwnerTotpStatus] = useState<OwnerTotpStatusSnapshot | null>(null);
   const [isStaffOtpVerified, setIsStaffOtpVerified] = useState<boolean>(false);
   const [isOwnerTotpModalOpen, setIsOwnerTotpModalOpen] = useState<boolean>(false);
+  const [sessionExpiredNotice, setSessionExpiredNotice] = useState<string | null>(null);
   const [pendingStaffInvite, setPendingStaffInvite] = useState<{
     token: string;
     email: string;
@@ -203,10 +208,65 @@ export default function App() {
   const loadUserSession = useCallback(async (nextUser: User) => {
     setProfileLoadError(null);
     try {
-      const [profile, role] = await Promise.all([
+      const isOwnerAcct =
+        (nextUser.email || '').trim().toLowerCase() === BOOTSTRAP_ADMIN_EMAIL.toLowerCase();
+
+      const fetchOwnerStatus = async (): Promise<OwnerTotpStatusSnapshot | null> => {
+        if (!isOwnerAcct) return null;
+        try {
+          const token = await nextUser.getIdToken();
+          const res = await fetch('/api/auth/owner/totp-status', {
+            headers: { Authorization: `Bearer ${token}` },
+          });
+          const data = (await res.json().catch(() => ({}))) as {
+            ok?: boolean;
+            totpEnabled?: boolean;
+            remainingBackupCodes?: number;
+            sessionTotpVerified?: boolean;
+            adminReady?: boolean;
+          };
+          if (!res.ok || !data.ok) return null;
+          return {
+            totpEnabled: Boolean(data.totpEnabled),
+            adminReady: data.adminReady !== false,
+            remainingBackupCodes: Number(data.remainingBackupCodes ?? 0),
+            sessionTotpVerified: Boolean(data.sessionTotpVerified),
+          };
+        } catch {
+          return null;
+        }
+      };
+
+      const fetchServerRole = async (): Promise<AdminRole | null> => {
+        if (isOwnerAcct) return null;
+        try {
+          const token = await nextUser.getIdToken();
+          const res = await fetch('/api/auth/session-role', {
+            headers: { Authorization: `Bearer ${token}` },
+          });
+          const data = (await res.json().catch(() => ({}))) as {
+            ok?: boolean;
+            role?: string;
+          };
+          if (res.ok && data.ok && data.role === 'staff') {
+            return 'staff';
+          }
+        } catch {
+          // Ignore network fallback errors
+        }
+        return null;
+      };
+
+      const [profile, clientRole, totpSnap] = await Promise.all([
         ensureUserProfile(nextUser),
         getUserAdminRole(nextUser),
+        fetchOwnerStatus(),
       ]);
+      const role = clientRole ?? (await fetchServerRole());
+      setOwnerTotpStatus(totpSnap);
+      if (totpSnap?.sessionTotpVerified) {
+        setIsOwnerTotpVerified(true);
+      }
       setUserProfile(profile);
       setAdminRole(role);
       if (role) {
@@ -231,7 +291,9 @@ export default function App() {
       if (!nextUser) {
         setUserProfile(null);
         setAdminRole(null);
+        setIsUserOtpVerified(false);
         setIsOwnerTotpVerified(false);
+        setOwnerTotpStatus(null);
         setIsStaffOtpVerified(false);
         setIsOwnerTotpModalOpen(false);
         setProfileLoadError(null);
@@ -245,21 +307,167 @@ export default function App() {
         return;
       }
 
+      setSessionExpiredNotice(null);
+      try {
+        sessionStorage.setItem('twelesms_last_activity_v1', String(Date.now()));
+      } catch {
+        // Ignore storage restrictions
+      }
+
       const isOwnerAcct =
         (nextUser.email || '').trim().toLowerCase() === BOOTSTRAP_ADMIN_EMAIL.toLowerCase();
       try {
         const tokenResult = await nextUser.getIdTokenResult();
-        setIsOwnerTotpVerified(isOwnerAcct ? tokenResult.claims.totpVerified === true : true);
-        setIsStaffOtpVerified(tokenResult.claims.otpVerified === true);
+        const isWebAuthn = tokenResult.claims.webauthnVerified === true;
+        const hasOtpClaim = tokenResult.claims.otpVerified === true;
+        if (isWebAuthn) {
+          setIsEmailVerified(true);
+        }
+        setIsOwnerTotpVerified(
+          isOwnerAcct ? tokenResult.claims.totpVerified === true || isWebAuthn : true
+        );
+        setIsStaffOtpVerified(hasOtpClaim || isWebAuthn);
+        setIsUserOtpVerified(hasOtpClaim || isWebAuthn);
       } catch {
         setIsOwnerTotpVerified(!isOwnerAcct);
         setIsStaffOtpVerified(false);
+        setIsUserOtpVerified(false);
       }
 
       await loadUserSession(nextUser);
     });
     return unsubscribe;
   }, [loadUserSession]);
+
+  // Role-based Inactivity Auto-Logout Timers (Client + Server Heartbeat):
+  // Regular User: 30 minutes | Staff Admin: 1 hour | Owner Admin: 2 hours
+  useEffect(() => {
+    if (!user) return;
+    const isOwnerAcct =
+      (user.email || '').trim().toLowerCase() === BOOTSTRAP_ADMIN_EMAIL.toLowerCase();
+    const roleKey: 'owner' | 'staff' | 'user' = isOwnerAcct
+      ? 'owner'
+      : adminRole === 'staff'
+        ? 'staff'
+        : 'user';
+    const timeoutMs =
+      roleKey === 'owner'
+        ? 120 * 60 * 1000
+        : roleKey === 'staff'
+          ? 60 * 60 * 1000
+          : 30 * 60 * 1000;
+    const timeoutLabel =
+      roleKey === 'owner' ? '2 hours' : roleKey === 'staff' ? '1 hour' : '30 minutes';
+
+    const STORAGE_KEY = 'twelesms_last_activity_v1';
+    let lastActivityAt = Date.now();
+    try {
+      const stored = Number(sessionStorage.getItem(STORAGE_KEY) || 0);
+      if (stored > 0 && Date.now() - stored < timeoutMs) {
+        lastActivityAt = stored;
+      } else {
+        sessionStorage.setItem(STORAGE_KEY, String(lastActivityAt));
+      }
+    } catch {
+      // Ignore storage errors
+    }
+
+    let lastWriteAt = 0;
+    let lastHeartbeatAt = Date.now();
+    let expiredTriggered = false;
+
+    const triggerIdleLogout = async (customReason?: string) => {
+      if (expiredTriggered) return;
+      expiredTriggered = true;
+      try {
+        sessionStorage.removeItem(STORAGE_KEY);
+      } catch {
+        // Ignore storage errors
+      }
+      try {
+        const token = await user.getIdToken();
+        void fetch('/api/auth/session-logout', {
+          method: 'POST',
+          headers: { Authorization: `Bearer ${token}` },
+        }).catch(() => {});
+      } catch {
+        // Ignore token errors during logout
+      }
+      setSessionExpiredNotice(
+        customReason ||
+          `You were automatically signed out after ${timeoutLabel} of inactivity. Please sign in again with Face ID or your email and password.`
+      );
+      await signOut(auth).catch(() => {});
+    };
+
+    const recordActivity = () => {
+      const now = Date.now();
+      lastActivityAt = now;
+      if (now - lastWriteAt > 5000) {
+        lastWriteAt = now;
+        try {
+          sessionStorage.setItem(STORAGE_KEY, String(now));
+        } catch {
+          // Ignore storage errors
+        }
+      }
+    };
+
+    const events: Array<keyof WindowEventMap> = [
+      'pointerdown',
+      'keydown',
+      'touchstart',
+      'click',
+      'scroll',
+    ];
+    events.forEach((evt) => window.addEventListener(evt, recordActivity, { passive: true }));
+
+    const intervalId = window.setInterval(() => {
+      const now = Date.now();
+      let effectiveLast = lastActivityAt;
+      try {
+        const stored = Number(sessionStorage.getItem(STORAGE_KEY) || 0);
+        if (stored > effectiveLast) effectiveLast = stored;
+      } catch {
+        // Ignore storage errors
+      }
+
+      if (now - effectiveLast >= timeoutMs) {
+        void triggerIdleLogout();
+        return;
+      }
+
+      // Send periodic server activity heartbeat every 4 minutes while user is active
+      if (now - lastHeartbeatAt >= 4 * 60 * 1000 && now - effectiveLast < 4 * 60 * 1000) {
+        lastHeartbeatAt = now;
+        void user
+          .getIdToken()
+          .then((token) =>
+            fetch('/api/auth/session-activity', {
+              method: 'POST',
+              headers: { Authorization: `Bearer ${token}` },
+            })
+          )
+          .then(async (res) => {
+            if (res.status === 401) {
+              const payload = (await res.json().catch(() => ({}))) as {
+                code?: string;
+                error?: string;
+              };
+              if (payload.code === 'SESSION_IDLE_TIMEOUT') {
+                await triggerIdleLogout(payload.error);
+              }
+            }
+          })
+          .catch(() => {});
+      }
+    }, 15_000);
+
+    return () => {
+      window.clearInterval(intervalId);
+      events.forEach((evt) => window.removeEventListener(evt, recordActivity));
+    };
+  }, [user, adminRole]);
 
   const uid = user?.uid ?? null;
   const isProfileReady = Boolean(uid && userProfile && userProfile.uid === uid);
@@ -268,7 +476,7 @@ export default function App() {
     const onPopState = () => {
       const onAdmin = isAdminPath();
       setWantsAdminRoute(onAdmin);
-      if (onAdmin && adminRole) {
+      if (adminRole) {
         setActiveTab('admin');
       } else if (!onAdmin && activeTab === 'admin') {
         setActiveTab('home');
@@ -281,15 +489,15 @@ export default function App() {
   useEffect(() => {
     try {
       const onAdmin = isAdminPath();
-      if (activeTab === 'admin' && adminRole && !onAdmin) {
+      if (adminRole && !onAdmin) {
         window.history.replaceState({}, '', '/admin');
-      } else if (activeTab !== 'admin' && onAdmin && !(!adminRole && wantsAdminRoute)) {
+      } else if (!adminRole && onAdmin && !wantsAdminRoute) {
         window.history.replaceState({}, '', '/');
       }
     } catch {
       // Ignore history API restrictions
     }
-  }, [activeTab, adminRole, wantsAdminRoute]);
+  }, [adminRole, wantsAdminRoute]);
 
   useEffect(() => {
     const resetViewportTop = () => {
@@ -343,7 +551,7 @@ export default function App() {
   }, [isProfileReady, user, showToast]);
 
   useEffect(() => {
-    if (!authReady || !uid || !isProfileReady || !isEmailVerified) return;
+    if (!authReady || !uid || !isProfileReady || !isUserOtpVerified || adminRole) return;
 
     const userUnsub = onSnapshot(
       doc(db, 'users', uid),
@@ -368,7 +576,7 @@ export default function App() {
           });
         }
       },
-      (err) => handleFirestoreError(err, OperationType.GET, `users/${uid}`)
+      (err) => console.warn('Profile sync paused:', err.message)
     );
 
     const channelsQuery = query(
@@ -391,7 +599,7 @@ export default function App() {
           return activeOnly[0]?.id || 'all';
         });
       },
-      (err) => handleFirestoreError(err, OperationType.LIST, `users/${uid}/channels`)
+      (err) => console.warn('Numbers sync paused:', err.message)
     );
 
     const messagesQuery = query(
@@ -407,7 +615,7 @@ export default function App() {
           .sort((a, b) => new Date(b.receivedAt).getTime() - new Date(a.receivedAt).getTime());
         setMessages(list);
       },
-      (err) => handleFirestoreError(err, OperationType.LIST, `users/${uid}/messages`)
+      (err) => console.warn('Messages sync paused:', err.message)
     );
 
     const ordersQuery = query(
@@ -423,7 +631,7 @@ export default function App() {
           .sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
         setOrders(list);
       },
-      (err) => handleFirestoreError(err, OperationType.LIST, `users/${uid}/orders`)
+      (err) => console.warn('Orders sync paused:', err.message)
     );
 
     const ticketsQuery = query(
@@ -439,7 +647,7 @@ export default function App() {
           .sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
         setTickets(list);
       },
-      (err) => handleFirestoreError(err, OperationType.LIST, `users/${uid}/tickets`)
+      (err) => console.warn('Tickets sync paused:', err.message)
     );
 
     const settingsUnsub = onSnapshot(
@@ -462,11 +670,11 @@ export default function App() {
       ticketsUnsub();
       settingsUnsub();
     };
-  }, [authReady, uid, isProfileReady, isEmailVerified]);
+  }, [authReady, uid, isProfileReady, isEmailVerified, adminRole]);
 
-  // Listen for live external SMS/OTP deliveries via SSE
+  // Listen for live external SMS/OTP deliveries via SSE (customer sessions only)
   useEffect(() => {
-    if (!user || !isEmailVerified) return;
+    if (!user || !isEmailVerified || adminRole) return;
     const eventSource = new EventSource('/api/stream');
 
     eventSource.addEventListener('message_received', async (evt) => {
@@ -504,7 +712,7 @@ export default function App() {
     return () => {
       eventSource.close();
     };
-  }, [user, isEmailVerified, showToast]);
+  }, [user, isEmailVerified, adminRole, showToast]);
 
   const handleGetNumber = async (input: {
     type: ChannelType;
@@ -807,7 +1015,7 @@ export default function App() {
     }
     const token = await user.getIdToken();
     const res = await fetch('/api/admin/pricing', {
-      method: 'POST',
+      method: 'PUT',
       headers: {
         Authorization: `Bearer ${token}`,
         'Content-Type': 'application/json',
@@ -819,11 +1027,9 @@ export default function App() {
         smsProvider: next.smsProvider,
       }),
     });
-    if (res.status === 503) {
-      await saveGlobalPlatformSettings(user.uid, next);
-    } else if (!res.ok) {
-      const data = (await res.json().catch(() => ({}))) as { error?: string };
-      throw new Error(data.error || 'Only the TOTP-verified Owner can modify pricing settings.');
+    const data = (await res.json().catch(() => ({}))) as { error?: string };
+    if (!res.ok) {
+      throw new Error(data.error || 'Could not save pricing settings. Please retry.');
     }
     setPlatformSettings({
       ...next,
@@ -836,10 +1042,14 @@ export default function App() {
   const handleOwnerTotpVerified = useCallback(async () => {
     const activeUser = auth.currentUser || user;
     if (!activeUser) return;
+    const isUnconfiguredPreview =
+      ownerTotpStatus?.adminReady === false && Boolean(activeUser.emailVerified);
     try {
       await activeUser.reload();
       const tokenResult = await activeUser.getIdTokenResult(true);
-      setIsOwnerTotpVerified(tokenResult.claims.totpVerified === true);
+      setIsOwnerTotpVerified(
+        tokenResult.claims.totpVerified === true || isUnconfiguredPreview
+      );
       setIsEmailVerified(Boolean(activeUser.emailVerified));
     } catch {
       setIsOwnerTotpVerified(true);
@@ -848,8 +1058,12 @@ export default function App() {
     const nextRole = await getUserAdminRole(activeUser);
     setAdminRole(nextRole || 'owner');
     setActiveTab('admin');
-    showToast('Owner Authenticator verified — Admin Dashboard unlocked!');
-  }, [user, showToast]);
+    showToast(
+      isUnconfiguredPreview
+        ? 'Opened Admin Dashboard preview'
+        : 'Owner Authenticator verified — Admin Dashboard unlocked!'
+    );
+  }, [user, ownerTotpStatus, showToast]);
 
   const handleEmailOtpVerified = useCallback(
     async (verifiedRole: 'staff' | 'user') => {
@@ -858,12 +1072,14 @@ export default function App() {
       try {
         await activeUser.reload();
         const tokenResult = await activeUser.getIdTokenResult(true);
-        setIsStaffOtpVerified(
-          tokenResult.claims.otpVerified === true || verifiedRole === 'staff'
-        );
+        const hasOtp = tokenResult.claims.otpVerified === true;
+        setIsStaffOtpVerified(hasOtp || verifiedRole === 'staff');
+        setIsUserOtpVerified(hasOtp || verifiedRole === 'user');
       } catch {
         if (verifiedRole === 'staff') {
           setIsStaffOtpVerified(true);
+        } else {
+          setIsUserOtpVerified(true);
         }
       }
       const nextRole = await getUserAdminRole(activeUser);
@@ -875,13 +1091,30 @@ export default function App() {
       } else {
         setActiveTab('home');
         setHomeSection('dashboard');
-        showToast('Email verified! Welcome to Twele SMS');
+        showToast('6-digit email verification complete — Welcome to Twele SMS');
       }
     },
     [user, showToast]
   );
 
   const handleSignOut = async () => {
+    try {
+      sessionStorage.removeItem('twelesms_last_activity_v1');
+    } catch {
+      // Ignore storage errors
+    }
+    try {
+      const activeUser = auth.currentUser || user;
+      if (activeUser) {
+        const token = await activeUser.getIdToken();
+        void fetch('/api/auth/session-logout', {
+          method: 'POST',
+          headers: { Authorization: `Bearer ${token}` },
+        }).catch(() => {});
+      }
+    } catch {
+      // Ignore network errors during logout
+    }
     await signOut(auth);
   };
 
@@ -929,9 +1162,11 @@ export default function App() {
           const profile = await ensureUserProfile(acceptedUser);
           setUserProfile(profile);
           setAdminRole('staff');
+          setIsStaffOtpVerified(true);
+          setIsEmailVerified(true);
           clearStaffInviteUrl();
           setActiveTab('admin');
-          showToast('Staff Admin account activated!');
+          showToast('Staff account active — Welcome email sent!');
         }}
         onCancel={clearStaffInviteUrl}
       />
@@ -1011,24 +1246,30 @@ export default function App() {
   }
 
   if (!user || !userProfile) {
-    return <LoginPortal />;
+    return (
+      <LoginPortal
+        sessionExpiredNotice={sessionExpiredNotice}
+        onDismissNotice={() => setSessionExpiredNotice(null)}
+      />
+    );
   }
 
   const isOwnerAccount =
     (user.email || '').trim().toLowerCase() === BOOTSTRAP_ADMIN_EMAIL.toLowerCase();
 
-  // TIER 1 OWNER: Mandatory Google/Microsoft Authenticator TOTP on every new session (NEVER email OTP)
+  // TIER 1 OWNER: Mandatory 6-digit Authenticator TOTP on Email+Password (Face ID/Passkey bypasses directly)
   if (isOwnerAccount && !isOwnerTotpVerified) {
     return (
       <OwnerTotpVerifyGate
         user={user}
+        initialStatus={ownerTotpStatus}
         onVerified={handleOwnerTotpVerified}
         onSignOut={handleSignOut}
       />
     );
   }
 
-  // TIER 2 SECOND ADMIN (STAFF): Mandatory 5-digit Email OTP verification on each login session
+  // TIER 2 SECOND ADMIN (STAFF): Mandatory 5-digit Email OTP on Email+Password (Face ID/Passkey bypasses directly)
   if (!isOwnerAccount && adminRole === 'staff' && !isStaffOtpVerified) {
     return (
       <EmailOtpVerifyGate
@@ -1040,8 +1281,8 @@ export default function App() {
     );
   }
 
-  // TIER 3 ORDINARY USER: Mandatory 6-digit Email OTP verification for newly created / unverified accounts
-  if (!isOwnerAccount && adminRole !== 'staff' && !isEmailVerified) {
+  // TIER 3 REGULAR USER: Mandatory 6-digit Email OTP on Email+Password (Face ID/Passkey bypasses directly)
+  if (!isOwnerAccount && adminRole !== 'staff' && (!isUserOtpVerified || !isEmailVerified)) {
     return (
       <EmailOtpVerifyGate
         user={user}
@@ -1049,6 +1290,58 @@ export default function App() {
         onVerified={handleEmailOtpVerified}
         onSignOut={handleSignOut}
       />
+    );
+  }
+
+  // STANDALONE ADMIN SHELL: Lock verified Owner & Staff strictly inside Admin Dashboard
+  // (No customer header, no side drawer, no notifications dropdown, no customer bottom bar)
+  const resolvedAdminRole = isOwnerAccount ? 'owner' : adminRole;
+  if (resolvedAdminRole === 'owner' || resolvedAdminRole === 'staff') {
+    return (
+      <div className="relative min-h-[100dvh] w-full max-w-full overflow-x-clip flex flex-col text-slate-900">
+        <AppBackground />
+        <main className="relative z-10 flex-1 w-full min-w-0">
+          <AdminDashboardView
+            adminRole={resolvedAdminRole}
+            currentAdminUid={user.uid}
+            currentAdminEmail={userProfile.email}
+            currentAdminName={userProfile.displayName}
+            currentAdminPhotoURL={userProfile.photoURL}
+            onUpdateAdminPhotoURL={async (photoURL) => {
+              await updateUserPhotoURL(user.uid, photoURL);
+              setUserProfile((prev) => (prev ? { ...prev, photoURL } : prev));
+            }}
+            platformSettings={platformSettings}
+            onPlatformSettingsLoaded={(loaded) => setPlatformSettings(loaded)}
+            onSavePlatformSettings={handleSavePlatformSettings}
+            onOpenOwnerTotpSetup={
+              resolvedAdminRole === 'owner' ? () => setIsOwnerTotpModalOpen(true) : undefined
+            }
+            onSignOut={handleSignOut}
+            onCopyToast={showToast}
+          />
+        </main>
+
+        {toastMessage && (
+          <div className="fixed bottom-6 left-1/2 -translate-x-1/2 z-50 max-w-[calc(100vw-2rem)] px-4 py-2.5 bg-slate-900 text-white text-xs font-bold rounded-xl shadow-lg flex items-center gap-2">
+            <CheckCircle2 className="w-4 h-4 shrink-0 text-[#F42882]" />
+            <span className="truncate">{toastMessage}</span>
+          </div>
+        )}
+
+        <OfflineIndicator />
+
+        {isOwnerTotpModalOpen && resolvedAdminRole === 'owner' && (
+          <OwnerTotpSetupModal
+            user={user}
+            onComplete={async () => {
+              setIsOwnerTotpModalOpen(false);
+              await handleOwnerTotpVerified();
+            }}
+            onClose={() => setIsOwnerTotpModalOpen(false)}
+          />
+        )}
+      </div>
     );
   }
 
@@ -1277,25 +1570,6 @@ export default function App() {
       {/* Main Content */}
       <main className="relative z-10 flex-1 w-full min-w-0 overflow-x-hidden">
 
-        {adminRole && activeTab !== 'admin' && (
-          <div className="max-w-xl mx-auto px-4 pt-3">
-            <button
-              type="button"
-              onClick={() => setActiveTab('admin')}
-              className="w-full rounded-2xl bg-gradient-to-r from-[#7C3AED] to-[#E11D74] hover:opacity-95 text-white px-4 py-2.5 shadow-sm flex items-center justify-between gap-2 text-xs font-bold cursor-pointer transition-opacity"
-            >
-              <span>
-                {adminRole === 'owner' ? 'Owner Admin Mode' : 'Staff Admin Mode'} · Manage Users,
-                Tickets &amp; Pricing
-              </span>
-              <span className="inline-flex items-center gap-1 shrink-0 bg-white/20 px-2.5 py-1 rounded-lg">
-                <span>Open Admin</span>
-                <ChevronRight className="w-3.5 h-3.5" />
-              </span>
-            </button>
-          </div>
-        )}
-
         {activeTab === 'home' && homeSection === 'dashboard' && (
           <PlusVerifyHome
             userProfile={userProfile}
@@ -1432,20 +1706,6 @@ export default function App() {
           />
         )}
 
-        {activeTab === 'admin' && adminRole && (
-          <AdminDashboardView
-            adminRole={adminRole}
-            currentAdminUid={user.uid}
-            currentAdminEmail={userProfile.email}
-            platformSettings={platformSettings}
-            onSavePlatformSettings={handleSavePlatformSettings}
-            onOpenOwnerTotpSetup={
-              adminRole === 'owner' ? () => setIsOwnerTotpModalOpen(true) : undefined
-            }
-            onBackHome={() => navigateHomeSection('dashboard')}
-            onCopyToast={showToast}
-          />
-        )}
       </main>
 
       {/* Bottom Navigation Bar (Home, Buy Numbers, History, Active Inbox) */}

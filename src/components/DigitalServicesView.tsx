@@ -25,6 +25,7 @@ import {
 } from 'lucide-react';
 import { auth } from '../firebase';
 import { formatNaira } from '../lib/catalog';
+import { toUserFriendlyError } from '../lib/errorFormat';
 import {
   BETTING_AMOUNT_PRESETS,
   BETTING_MAX_NGN,
@@ -61,9 +62,18 @@ interface DigitalServicesViewProps {
 }
 
 interface DigitalServicesStatusResponse {
-  vtpass?: { configured: boolean; env: 'live' | 'sandbox' };
+  clubkonnect?: {
+    configured: boolean;
+    status?: 'operational' | 'degraded' | 'down';
+    operational?: boolean;
+  };
   reloadly?: { configured: boolean; env: 'live' | 'sandbox' };
   adminReady?: boolean;
+  services?: {
+    sms?: { operational: boolean; status: string; message: string | null };
+    airtime?: { operational: boolean; status: string; message: string | null };
+    data?: { operational: boolean; status: string; message: string | null };
+  };
 }
 
 interface DigitalPurchaseReceipt {
@@ -76,6 +86,14 @@ interface DigitalPurchaseReceipt {
   createdAt: string;
   secretLabel?: string;
   secretValue?: string;
+  electricityDetails?: {
+    discoName: string;
+    meterNo: string;
+    meterType: 'Prepaid' | 'Postpaid';
+    token: string | null;
+    units: string | null;
+    providerRef: string;
+  };
   cardDetails?: {
     brand: string;
     holder: string;
@@ -96,6 +114,14 @@ interface DigitalPurchaseReceipt {
   };
 }
 
+function formatMeterTokenDisplay(raw: string): string {
+  const digits = raw.replace(/\s+/g, '');
+  if (/^\d{12,24}$/.test(digits)) {
+    return digits.replace(/(\d{4})(?=\d)/g, '$1 ');
+  }
+  return raw;
+}
+
 const AIRTIME_NETWORKS = [
   { id: 'MTN', name: 'MTN Nigeria', accent: 'bg-amber-50 text-amber-700 border-amber-200' },
   { id: 'Airtel', name: 'Airtel', accent: 'bg-red-50 text-red-700 border-red-200' },
@@ -112,13 +138,42 @@ const DATA_BUNDLES = [
   { id: '20gb', label: '20GB · 30 Days', priceNgn: 6500 },
 ];
 
+const CABLE_PACKAGES: Record<string, Array<{ id: string; label: string; priceNgn: number }>> = {
+  dstv: [
+    { id: 'dstv-padi', label: 'DStv Padi', priceNgn: 3600 },
+    { id: 'dstv-yanga', label: 'DStv Yanga', priceNgn: 5100 },
+    { id: 'dstv-confam', label: 'DStv Confam', priceNgn: 9300 },
+    { id: 'dstv-compact', label: 'DStv Compact', priceNgn: 15700 },
+    { id: 'dstv-compact-plus', label: 'DStv Compact Plus', priceNgn: 25000 },
+    { id: 'dstv-premium', label: 'DStv Premium', priceNgn: 37000 },
+  ],
+  gotv: [
+    { id: 'gotv-smallie', label: 'GOtv Smallie', priceNgn: 1575 },
+    { id: 'gotv-jinja', label: 'GOtv Jinja', priceNgn: 3300 },
+    { id: 'gotv-jolli', label: 'GOtv Jolli', priceNgn: 4850 },
+    { id: 'gotv-max', label: 'GOtv Max', priceNgn: 7200 },
+    { id: 'gotv-supa', label: 'GOtv Supa', priceNgn: 9600 },
+  ],
+  startimes: [
+    { id: 'nova', label: 'StarTimes Nova', priceNgn: 1900 },
+    { id: 'basic', label: 'StarTimes Basic', priceNgn: 3800 },
+    { id: 'smart', label: 'StarTimes Smart', priceNgn: 4700 },
+    { id: 'classic', label: 'StarTimes Classic', priceNgn: 6200 },
+    { id: 'super', label: 'StarTimes Super', priceNgn: 9500 },
+  ],
+};
+
 const BILL_PROVIDERS = [
-  { id: 'dstv', name: 'DSTV', category: 'Cable TV', placeholder: 'Enter 10-digit Smartcard / IUC', presets: [3600, 7900, 15700, 29500] },
-  { id: 'gotv', name: 'GOtv', category: 'Cable TV', placeholder: 'Enter 10-digit IUC Number', presets: [2400, 4850, 7600, 12500] },
-  { id: 'startimes', name: 'Startimes', category: 'Cable TV', placeholder: 'Enter Smartcard Number', presets: [1900, 3800, 6200, 9500] },
-  { id: 'ekedc', name: 'EKEDC Prepaid', category: 'Electricity', placeholder: 'Enter 11-digit Meter Number', presets: [2000, 5000, 10000, 20000] },
-  { id: 'ikedc', name: 'IKEDC Prepaid', category: 'Electricity', placeholder: 'Enter 11-digit Meter Number', presets: [2000, 5000, 10000, 20000] },
-  { id: 'aedc', name: 'AEDC Prepaid', category: 'Electricity', placeholder: 'Enter 11-digit Meter Number', presets: [2000, 5000, 10000, 20000] },
+  { id: 'dstv', name: 'DSTV', category: 'Cable TV' as const, placeholder: 'Enter 10-digit Smartcard / IUC', presets: [3600, 5100, 9300, 15700] },
+  { id: 'gotv', name: 'GOtv', category: 'Cable TV' as const, placeholder: 'Enter 10-digit IUC Number', presets: [1575, 3300, 4850, 7200] },
+  { id: 'startimes', name: 'StarTimes', category: 'Cable TV' as const, placeholder: 'Enter Smartcard Number', presets: [1900, 3800, 6200, 9500] },
+  { id: 'ekedc', name: 'Eko (EKEDC)', category: 'Electricity' as const, placeholder: 'Enter 11-digit Meter Number', presets: [2000, 5000, 10000, 20000] },
+  { id: 'ikedc', name: 'Ikeja (IKEDC)', category: 'Electricity' as const, placeholder: 'Enter 11-digit Meter Number', presets: [2000, 5000, 10000, 20000] },
+  { id: 'aedc', name: 'Abuja (AEDC)', category: 'Electricity' as const, placeholder: 'Enter 11-digit Meter Number', presets: [2000, 5000, 10000, 20000] },
+  { id: 'kedco', name: 'Kano (KEDCO)', category: 'Electricity' as const, placeholder: 'Enter 11-digit Meter Number', presets: [2000, 5000, 10000, 20000] },
+  { id: 'phed', name: 'Port Harcourt (PHED)', category: 'Electricity' as const, placeholder: 'Enter 11-digit Meter Number', presets: [2000, 5000, 10000, 20000] },
+  { id: 'eedc', name: 'Enugu (EEDC)', category: 'Electricity' as const, placeholder: 'Enter 11-digit Meter Number', presets: [2000, 5000, 10000, 20000] },
+  { id: 'ibedc', name: 'Ibadan (IBEDC)', category: 'Electricity' as const, placeholder: 'Enter 11-digit Meter Number', presets: [2000, 5000, 10000, 20000] },
 ];
 
 const CARD_PRODUCTS = [
@@ -291,7 +346,9 @@ export function DigitalServicesView({
   const [selectedBundleId, setSelectedBundleId] = useState(DATA_BUNDLES[2].id);
   const [billProviderId, setBillProviderId] = useState(BILL_PROVIDERS[0].id);
   const [billAccountNumber, setBillAccountNumber] = useState('');
-  const [billAmountNgn, setBillAmountNgn] = useState<number>(BILL_PROVIDERS[0].presets[1]);
+  const [billMeterType, setBillMeterType] = useState<'01' | '02'>('01');
+  const [cablePackageId, setCablePackageId] = useState(CABLE_PACKAGES.dstv[1].id);
+  const [billAmountNgn, setBillAmountNgn] = useState<number>(CABLE_PACKAGES.dstv[1].priceNgn);
   const [bettingProviderId, setBettingProviderId] = useState(BETTING_PROVIDERS[0].id);
   const [bettingCustomerId, setBettingCustomerId] = useState('');
   const [bettingAmountNgn, setBettingAmountNgn] = useState<number>(1000);
@@ -332,8 +389,6 @@ export function DigitalServicesView({
     CARD_PRODUCTS.find((c) => c.id === cardProductId) || CARD_PRODUCTS[0];
   const selectedGame = GAME_TITLES.find((g) => g.id === selectedGameId) || GAME_TITLES[0];
   const selectedGamePackage = selectedGame.packages[gamePkgIdx] || selectedGame.packages[0];
-  const selectedGiftBrand =
-    GIFT_CARD_BRANDS.find((b) => b.id === giftBrandId) || GIFT_CARD_BRANDS[0];
   const selectedGiftRegion =
     GIFT_REGIONS.find((r) => r.id === giftRegion) || GIFT_REGIONS[0];
   const filteredEsimDestinations = filterTravelEsimDestinations(
@@ -348,9 +403,10 @@ export function DigitalServicesView({
     : null;
 
   const computeUsdToKobo = (usd: number) => {
-    const rate = selectedGiftRegion.id === 'UK' && activeService === 'gift-card'
-      ? Math.round(exchangeRateNgn * 1.24)
-      : exchangeRateNgn;
+    const rate =
+      selectedGiftRegion.id === 'UK' && activeService === 'gift-card'
+        ? Math.round(exchangeRateNgn * 1.24)
+        : exchangeRateNgn;
     const ngn = Math.round(usd * rate + markupNgn);
     return ngn * 100;
   };
@@ -384,12 +440,29 @@ export function DigitalServicesView({
   const isComingSoonService =
     activeService === 'virtual-card' || activeService === 'travel-esim';
 
+  const isCurrentProviderDown = (() => {
+    if (!servicesStatus) return false;
+    if (activeService === 'airtime-bills') {
+      return (
+        servicesStatus.clubkonnect?.status === 'down' ||
+        servicesStatus.clubkonnect?.operational === false ||
+        servicesStatus.services?.airtime?.operational === false ||
+        servicesStatus.services?.data?.operational === false
+      );
+    }
+    return false;
+  })();
+
+  const providerMaintenanceNotice =
+    servicesStatus?.services?.airtime?.message ||
+    'Temporarily under provider maintenance; please check back shortly.';
+
   const isCurrentProviderConfigured = (() => {
     if (isComingSoonService) return false;
     if (!servicesStatus) return true; // Avoid premature lock while loading
     if (servicesStatus.adminReady === false) return false;
     if (activeService === 'airtime-bills') {
-      return Boolean(servicesStatus.vtpass?.configured);
+      return Boolean(servicesStatus.clubkonnect?.configured);
     }
     return Boolean(servicesStatus.reloadly?.configured);
   })();
@@ -409,6 +482,11 @@ export function DigitalServicesView({
 
     if (isComingSoonService) {
       setError('This service is coming soon and cannot be purchased yet.');
+      return;
+    }
+
+    if (isCurrentProviderDown) {
+      setError(providerMaintenanceNotice);
       return;
     }
 
@@ -476,6 +554,8 @@ export function DigitalServicesView({
           phone: phoneInput.trim(),
           billProviderId,
           billAccountNumber: billAccountNumber.trim(),
+          meterType: selectedBillProvider.category === 'Electricity' ? billMeterType : undefined,
+          cablePackageId: selectedBillProvider.category === 'Cable TV' ? cablePackageId : undefined,
           bettingProviderId,
           bettingCustomerId: bettingCustomerId.trim(),
           amountNgn:
@@ -517,35 +597,58 @@ export function DigitalServicesView({
       const data = (await res.json().catch(() => ({}))) as {
         error?: string;
         orderId?: string;
+        providerRef?: string;
         title?: string;
         subtitle?: string;
         targetLabel?: string;
         costKobo?: number;
         fulfillmentLabel?: string;
         fulfillmentCode?: string;
+        isElectricity?: boolean;
+        token?: string | null;
+        meterToken?: string | null;
+        units?: string | null;
+        meterNo?: string | null;
+        meterType?: string | null;
+        discoName?: string | null;
       };
 
       if (!res.ok) {
         throw new Error(data.error || 'Unable to complete purchase right now.');
       }
 
+      const resolvedToken = (data.meterToken || data.token || '').trim() || null;
+      const isElectricityOrder = Boolean(data.isElectricity);
+
       const newReceipt: DigitalPurchaseReceipt = {
         id: data.orderId || `ord_${Date.now().toString(36)}`,
         kind: activeService,
         title: data.title || activeMeta.title,
-        subtitle: data.subtitle || 'Instant live fulfillment confirmed',
+        subtitle: data.subtitle || 'Instant VTU delivery confirmed',
         targetLabel: data.targetLabel || '',
         costCents: typeof data.costKobo === 'number' ? data.costKobo : currentCostKobo,
         createdAt: new Date().toISOString(),
         secretLabel: data.fulfillmentLabel || 'Reference Code',
-        secretValue: data.fulfillmentCode || data.orderId || '',
+        secretValue: resolvedToken || data.fulfillmentCode || data.orderId || '',
+        electricityDetails: isElectricityOrder
+          ? {
+              discoName: data.discoName || selectedBillProvider.name,
+              meterNo: data.meterNo || billAccountNumber.trim(),
+              meterType: data.meterType === '02' ? 'Postpaid' : 'Prepaid',
+              token: resolvedToken,
+              units: data.units || null,
+              providerRef: data.providerRef || data.orderId || '',
+            }
+          : undefined,
       };
 
       setLatestReceipt(newReceipt);
       setReceipts((prev) => [newReceipt, ...prev]);
       onCopyToast(`${newReceipt.title} completed`);
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Unable to complete purchase.');
+      setError(
+        toUserFriendlyError(err, 'Unable to complete purchase right now. Please try again.')
+      );
     } finally {
       setIsSubmitting(false);
     }
@@ -664,35 +767,109 @@ export function DigitalServicesView({
             </div>
           </div>
 
-          {latestReceipt.secretValue && (
-            <div className="bg-white border border-emerald-200 rounded-2xl p-3 flex items-center justify-between gap-2">
-              <div className="min-w-0">
-                <div className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
-                  {latestReceipt.secretLabel}
+          {latestReceipt.electricityDetails ? (
+            <div className="bg-gradient-to-br from-[#1E1B4B] via-[#312E81] to-[#4C1D95] text-white rounded-2xl p-4 space-y-3 shadow-md">
+              <div className="flex items-center justify-between gap-2">
+                <span className="inline-flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider text-amber-300">
+                  <Zap className="w-3.5 h-3.5" />
+                  <span>
+                    {latestReceipt.electricityDetails.meterType === 'Prepaid'
+                      ? 'Prepaid Token'
+                      : 'Electricity Receipt'}
+                  </span>
+                </span>
+                {latestReceipt.electricityDetails.units && (
+                  <span className="px-2 py-0.5 rounded-lg bg-white/15 text-[11px] font-mono font-bold text-emerald-200">
+                    {latestReceipt.electricityDetails.units} Units
+                  </span>
+                )}
+              </div>
+
+              {latestReceipt.electricityDetails.token ? (
+                <div className="bg-white/10 border border-white/20 rounded-xl p-3 flex items-center justify-between gap-3">
+                  <div className="min-w-0">
+                    <div className="text-[10px] font-semibold uppercase tracking-wider text-purple-200">
+                      Enter on Meter Keypad
+                    </div>
+                    <div className="font-mono text-lg sm:text-xl font-extrabold tracking-widest text-white break-all mt-0.5">
+                      {formatMeterTokenDisplay(latestReceipt.electricityDetails.token)}
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      handleCopyText(
+                        `token-${latestReceipt.id}`,
+                        latestReceipt.electricityDetails?.token || '',
+                        'Prepaid Token'
+                      )
+                    }
+                    className="min-h-[44px] px-3.5 bg-white text-[#4C1D95] hover:bg-purple-50 text-xs font-extrabold rounded-xl inline-flex items-center gap-1.5 shrink-0 cursor-pointer shadow-xs"
+                  >
+                    {copiedId === `token-${latestReceipt.id}` ? (
+                      <Check className="w-3.5 h-3.5" />
+                    ) : (
+                      <Copy className="w-3.5 h-3.5" />
+                    )}
+                    <span>{copiedId === `token-${latestReceipt.id}` ? 'Copied' : 'Copy Token'}</span>
+                  </button>
                 </div>
-                <div className="font-mono font-bold text-sm text-slate-900 break-all">
-                  {latestReceipt.secretValue}
+              ) : (
+                <div className="bg-white/10 border border-white/15 rounded-xl p-3 text-xs text-purple-100">
+                  Payment received by {latestReceipt.electricityDetails.discoName}. Reference:{' '}
+                  <span className="font-mono font-bold text-white">
+                    {latestReceipt.electricityDetails.providerRef}
+                  </span>
+                </div>
+              )}
+
+              <div className="grid grid-cols-2 gap-2 text-[11px] text-purple-100/90 pt-1 border-t border-white/15">
+                <div>
+                  <span className="block text-purple-200/75 text-[10px] uppercase">Meter No.</span>
+                  <span className="font-mono font-bold text-white">
+                    {latestReceipt.electricityDetails.meterNo}
+                  </span>
+                </div>
+                <div className="text-right">
+                  <span className="block text-purple-200/75 text-[10px] uppercase">DISCO · Paid</span>
+                  <span className="font-semibold text-white">
+                    {latestReceipt.electricityDetails.discoName} ·{' '}
+                    {formatNaira(latestReceipt.costCents)}
+                  </span>
                 </div>
               </div>
-              <button
-                type="button"
-                onClick={() =>
-                  handleCopyText(
-                    `latest-${latestReceipt.id}`,
-                    latestReceipt.secretValue || '',
-                    latestReceipt.secretLabel || 'Code'
-                  )
-                }
-                className="min-h-[44px] px-3 bg-[#E11D74] hover:bg-pink-700 text-white text-xs font-bold rounded-xl inline-flex items-center gap-1.5 shrink-0 cursor-pointer"
-              >
-                {copiedId === `latest-${latestReceipt.id}` ? (
-                  <Check className="w-3.5 h-3.5" />
-                ) : (
-                  <Copy className="w-3.5 h-3.5" />
-                )}
-                <span>Copy</span>
-              </button>
             </div>
+          ) : (
+            latestReceipt.secretValue && (
+              <div className="bg-white border border-emerald-200 rounded-2xl p-3 flex items-center justify-between gap-2">
+                <div className="min-w-0">
+                  <div className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                    {latestReceipt.secretLabel}
+                  </div>
+                  <div className="font-mono font-bold text-sm text-slate-900 break-all">
+                    {latestReceipt.secretValue}
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() =>
+                    handleCopyText(
+                      `latest-${latestReceipt.id}`,
+                      latestReceipt.secretValue || '',
+                      latestReceipt.secretLabel || 'Code'
+                    )
+                  }
+                  className="min-h-[44px] px-3 bg-[#E11D74] hover:bg-pink-700 text-white text-xs font-bold rounded-xl inline-flex items-center gap-1.5 shrink-0 cursor-pointer"
+                >
+                  {copiedId === `latest-${latestReceipt.id}` ? (
+                    <Check className="w-3.5 h-3.5" />
+                  ) : (
+                    <Copy className="w-3.5 h-3.5" />
+                  )}
+                  <span>Copy</span>
+                </button>
+              </div>
+            )
           )}
 
           {latestReceipt.cardDetails && (
@@ -901,7 +1078,7 @@ export function DigitalServicesView({
               <>
                 <div>
                   <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-400 mb-2">
-                    Select Biller
+                    Select Biller (Cable TV &amp; Electricity DISCOs)
                   </label>
                   <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
                     {BILL_PROVIDERS.map((prov) => {
@@ -912,7 +1089,13 @@ export function DigitalServicesView({
                           type="button"
                           onClick={() => {
                             setBillProviderId(prov.id);
-                            setBillAmountNgn(prov.presets[1]);
+                            const pkgs = CABLE_PACKAGES[prov.id];
+                            if (pkgs && pkgs.length > 0) {
+                              setCablePackageId(pkgs[0].id);
+                              setBillAmountNgn(pkgs[0].priceNgn);
+                            } else {
+                              setBillAmountNgn(prov.presets[1]);
+                            }
                           }}
                           className={`min-h-[44px] p-2.5 rounded-xl border text-left cursor-pointer ${
                             active
@@ -935,10 +1118,75 @@ export function DigitalServicesView({
                   </div>
                 </div>
 
+                {selectedBillProvider.category === 'Electricity' && (
+                  <div>
+                    <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-400 mb-2">
+                      Meter Type
+                    </label>
+                    <div className="grid grid-cols-2 gap-2">
+                      {(
+                        [
+                          { id: '01', label: 'Prepaid (Instant Token)' },
+                          { id: '02', label: 'Postpaid Bill' },
+                        ] as const
+                      ).map((mt) => (
+                        <button
+                          key={mt.id}
+                          type="button"
+                          onClick={() => setBillMeterType(mt.id)}
+                          className={`min-h-[44px] px-3 rounded-xl border text-xs font-bold cursor-pointer transition-colors ${
+                            billMeterType === mt.id
+                              ? 'border-[#E11D74] bg-pink-50 text-[#E11D74]'
+                              : 'border-slate-200 bg-slate-50 text-slate-700'
+                          }`}
+                        >
+                          {mt.label}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                )}
+
+                {selectedBillProvider.category === 'Cable TV' &&
+                  CABLE_PACKAGES[selectedBillProvider.id] && (
+                    <div>
+                      <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-400 mb-2">
+                        Select {selectedBillProvider.name} Package
+                      </label>
+                      <div className="grid grid-cols-2 gap-2">
+                        {CABLE_PACKAGES[selectedBillProvider.id].map((pkg) => {
+                          const active = cablePackageId === pkg.id;
+                          return (
+                            <button
+                              key={pkg.id}
+                              type="button"
+                              onClick={() => {
+                                setCablePackageId(pkg.id);
+                                setBillAmountNgn(pkg.priceNgn);
+                              }}
+                              className={`p-3 rounded-2xl border text-left transition-colors cursor-pointer ${
+                                active
+                                  ? 'border-[#E11D74] bg-pink-50'
+                                  : 'border-slate-200 bg-slate-50 hover:border-pink-200'
+                              }`}
+                            >
+                              <div className="text-xs font-bold text-slate-900 truncate">
+                                {pkg.label}
+                              </div>
+                              <div className="text-xs font-mono font-bold text-[#E11D74] tabular-nums mt-0.5">
+                                ₦{pkg.priceNgn.toLocaleString('en-NG')}
+                              </div>
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  )}
+
                 <div>
                   <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-400 mb-1.5">
                     {selectedBillProvider.category === 'Electricity'
-                      ? 'Prepaid Meter Number'
+                      ? `${billMeterType === '01' ? 'Prepaid' : 'Postpaid'} Meter Number`
                       : 'Smartcard / IUC Number'}
                   </label>
                   <input
@@ -950,35 +1198,51 @@ export function DigitalServicesView({
                   />
                 </div>
 
-                <div className="space-y-2">
-                  <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-400">
-                    Bill Amount (₦)
+                <div>
+                  <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-400 mb-1.5">
+                    Phone Number (Optional SMS Receipt)
                   </label>
-                  <div className="flex flex-wrap gap-2">
-                    {selectedBillProvider.presets.map((amt) => (
-                      <button
-                        key={amt}
-                        type="button"
-                        onClick={() => setBillAmountNgn(amt)}
-                        className={`min-h-[44px] px-3 rounded-xl border text-xs font-bold font-mono tabular-nums cursor-pointer ${
-                          billAmountNgn === amt
-                            ? 'bg-[#E11D74] text-white border-[#E11D74]'
-                            : 'bg-slate-50 text-slate-700 border-slate-200'
-                        }`}
-                      >
-                        ₦{amt.toLocaleString('en-NG')}
-                      </button>
-                    ))}
-                  </div>
                   <input
-                    type="number"
-                    min={500}
-                    max={200000}
-                    value={billAmountNgn || ''}
-                    onChange={(e) => setBillAmountNgn(Number(e.target.value))}
+                    type="tel"
+                    inputMode="numeric"
+                    value={phoneInput}
+                    onChange={(e) => setPhoneInput(e.target.value)}
+                    placeholder="e.g. 0803 123 4567"
                     className="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-base text-slate-900 font-mono focus:outline-none focus:border-[#E11D74]"
                   />
                 </div>
+
+                {selectedBillProvider.category === 'Electricity' && (
+                  <div className="space-y-2">
+                    <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-400">
+                      Bill Amount (₦)
+                    </label>
+                    <div className="flex flex-wrap gap-2">
+                      {selectedBillProvider.presets.map((amt) => (
+                        <button
+                          key={amt}
+                          type="button"
+                          onClick={() => setBillAmountNgn(amt)}
+                          className={`min-h-[44px] px-3 rounded-xl border text-xs font-bold font-mono tabular-nums cursor-pointer ${
+                            billAmountNgn === amt
+                              ? 'bg-[#E11D74] text-white border-[#E11D74]'
+                              : 'bg-slate-50 text-slate-700 border-slate-200'
+                          }`}
+                        >
+                          ₦{amt.toLocaleString('en-NG')}
+                        </button>
+                      ))}
+                    </div>
+                    <input
+                      type="number"
+                      min={500}
+                      max={200000}
+                      value={billAmountNgn || ''}
+                      onChange={(e) => setBillAmountNgn(Number(e.target.value))}
+                      className="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-base text-slate-900 font-mono focus:outline-none focus:border-[#E11D74]"
+                    />
+                  </div>
+                )}
               </>
             )}
 
@@ -1352,7 +1616,7 @@ export function DigitalServicesView({
                     onChange={(e) => setEsimSearch(e.target.value)}
                     placeholder="Search a country — United States, Nigeria..."
                     aria-label="Search a country for Travel eSIM"
-                    className="w-full pl-10 pr-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-2xl text-sm text-slate-900 placeholder:text-slate-400 focus:outline-none focus:border-[#E11D74]"
+                    className="w-full pl-10 pr-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-2xl text-base sm:text-sm text-slate-900 placeholder:text-slate-400 focus:outline-none focus:border-[#E11D74]"
                   />
                 </div>
 
@@ -1531,12 +1795,21 @@ export function DigitalServicesView({
               )}
             </div>
 
-            {!isCurrentProviderConfigured && (
-              <div className="px-3.5 py-2.5 bg-amber-50 border border-amber-200 rounded-xl text-xs font-medium text-amber-800">
-                {activeService === 'airtime-bills'
-                  ? 'Live VTpass checkout is waiting for server API keys. Your wallet will not be charged until live keys are activated.'
-                  : 'Live Reloadly checkout is waiting for server API keys. Your wallet will not be charged until live keys are activated.'}
+            {isCurrentProviderDown ? (
+              <div
+                role="status"
+                className="px-3.5 py-2.5 bg-amber-50 border border-amber-200 rounded-xl text-xs font-semibold text-amber-900"
+              >
+                {providerMaintenanceNotice}
               </div>
+            ) : (
+              !isCurrentProviderConfigured && (
+                <div className="px-3.5 py-2.5 bg-amber-50 border border-amber-200 rounded-xl text-xs font-medium text-amber-800">
+                  {activeService === 'airtime-bills'
+                    ? 'Nigerian VTU airtime, data & bill payment checkout is temporarily paused while live service credentials are being activated. Your wallet will not be charged.'
+                    : 'Digital top-up & gift card checkout is temporarily paused while live service credentials are being activated. Your wallet will not be charged.'}
+                </div>
+              )
             )}
 
             {error && (
@@ -1547,16 +1820,18 @@ export function DigitalServicesView({
 
             <button
               type="submit"
-              disabled={isSubmitting || !isCurrentProviderConfigured}
+              disabled={isSubmitting || !isCurrentProviderConfigured || isCurrentProviderDown}
               className="w-full min-h-[48px] py-3 px-4 bg-[#E11D74] hover:bg-pink-700 disabled:opacity-50 disabled:cursor-not-allowed text-white text-sm font-bold rounded-2xl shadow-sm transition-colors flex items-center justify-center gap-2 cursor-pointer"
             >
               <ShieldCheck className="w-4 h-4" />
               <span>
                 {isSubmitting
-                  ? 'Processing live order...'
-                  : !isCurrentProviderConfigured
-                    ? 'Awaiting Live API Keys'
-                    : `Pay ${formatNaira(currentCostKobo)}`}
+                  ? 'Processing VTU order...'
+                  : isCurrentProviderDown
+                    ? 'Temporarily Under Maintenance'
+                    : !isCurrentProviderConfigured
+                      ? 'VTU Gateway Standby'
+                      : `Pay ${formatNaira(currentCostKobo)}`}
               </span>
             </button>
           </>
@@ -1591,26 +1866,61 @@ export function DigitalServicesView({
                     </div>
                   </div>
 
-                  {item.secretValue && (
-                    <div className="bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 flex items-center justify-between gap-2">
-                      <span className="font-mono text-xs font-bold text-slate-800 truncate">
-                        {item.secretValue}
-                      </span>
-                      <button
-                        type="button"
-                        onClick={() =>
-                          handleCopyText(
-                            item.id,
-                            item.secretValue || '',
-                            item.secretLabel || 'Code'
-                          )
-                        }
-                        className="text-xs font-bold text-[#E11D74] hover:text-pink-700 inline-flex items-center gap-1 shrink-0 cursor-pointer"
-                      >
-                        <Copy className="w-3.5 h-3.5" />
-                        <span>Copy</span>
-                      </button>
+                  {item.electricityDetails?.token ? (
+                    <div className="bg-purple-50 border border-purple-200 rounded-xl px-3 py-2.5 space-y-1">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-[10px] font-bold uppercase tracking-wider text-[#6D28D9] inline-flex items-center gap-1">
+                          <Zap className="w-3 h-3" />
+                          <span>Prepaid Token</span>
+                        </span>
+                        {item.electricityDetails.units && (
+                          <span className="text-[10px] font-mono font-bold text-emerald-700">
+                            {item.electricityDetails.units} Units
+                          </span>
+                        )}
+                      </div>
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="font-mono text-xs font-extrabold tracking-wider text-[#1E1B4B] break-all">
+                          {formatMeterTokenDisplay(item.electricityDetails.token)}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            handleCopyText(
+                              item.id,
+                              item.electricityDetails?.token || '',
+                              'Prepaid Token'
+                            )
+                          }
+                          className="text-xs font-bold text-[#6D28D9] hover:text-purple-900 inline-flex items-center gap-1 shrink-0 cursor-pointer"
+                        >
+                          <Copy className="w-3.5 h-3.5" />
+                          <span>Copy</span>
+                        </button>
+                      </div>
                     </div>
+                  ) : (
+                    item.secretValue && (
+                      <div className="bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 flex items-center justify-between gap-2">
+                        <span className="font-mono text-xs font-bold text-slate-800 truncate">
+                          {item.secretValue}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            handleCopyText(
+                              item.id,
+                              item.secretValue || '',
+                              item.secretLabel || 'Code'
+                            )
+                          }
+                          className="text-xs font-bold text-[#E11D74] hover:text-pink-700 inline-flex items-center gap-1 shrink-0 cursor-pointer"
+                        >
+                          <Copy className="w-3.5 h-3.5" />
+                          <span>Copy</span>
+                        </button>
+                      </div>
+                    )
                   )}
 
                   {item.cardDetails && (

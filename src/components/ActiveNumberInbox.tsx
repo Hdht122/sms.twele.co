@@ -25,6 +25,7 @@ import {
   formatNaira,
 } from '../lib/catalog';
 import { formatRelativeTime } from '../lib/codeExtractor';
+import { toUserFriendlyError } from '../lib/errorFormat';
 import { isLiveSmsProvider } from '../lib/smsClient';
 import type {
   Channel,
@@ -424,7 +425,9 @@ export function ActiveNumberInbox({
       });
       setSubTab('active');
     } catch (err) {
-      setRentError(err instanceof Error ? err.message : 'Unable to rent 30-day number.');
+      setRentError(
+        toUserFriendlyError(err, 'Unable to rent a 30-day number right now. Please try again.')
+      );
     } finally {
       setIsRenting(false);
     }

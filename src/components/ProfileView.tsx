@@ -15,8 +15,10 @@ import {
   User,
 } from 'lucide-react';
 import { auth } from '../firebase';
+import { toUserFriendlyError } from '../lib/errorFormat';
 import { isValidUsername, normalizeUsername } from '../lib/usernameAuth';
 import type { UserProfile } from '../types';
+import { BiometricPasskeyCard } from './BiometricPasskeyCard';
 
 interface ProfileViewProps {
   userProfile: UserProfile;
@@ -125,7 +127,7 @@ export function ProfileView({
       onCopyToast('Profile picture updated');
     } catch (err) {
       onCopyToast(
-        err instanceof Error ? err.message : 'Unable to upload profile picture right now'
+        toUserFriendlyError(err, 'Unable to upload profile picture right now.')
       );
     } finally {
       setIsUploadingPhoto(false);
@@ -152,6 +154,8 @@ export function ProfileView({
     try {
       await onUpdateDisplayName(trimmed);
       onCopyToast('Profile name updated');
+    } catch (err) {
+      onCopyToast(toUserFriendlyError(err, 'Unable to update profile name right now.'));
     } finally {
       setIsSaving(false);
     }
@@ -177,7 +181,7 @@ export function ProfileView({
       onCopyToast(`Username updated to @${saved}`);
     } catch (err) {
       setUsernameError(
-        err instanceof Error ? err.message : 'Unable to update username right now.'
+        toUserFriendlyError(err, 'Unable to update username right now.')
       );
     } finally {
       setIsSavingUsername(false);
@@ -431,6 +435,9 @@ export function ProfileView({
           </div>
         </div>
       </section>
+
+      {/* Biometric Sign-In (Face ID / Touch ID / Fingerprint / Windows Hello) */}
+      <BiometricPasskeyCard onToast={onCopyToast} />
 
       {/* Account Security */}
       <section className="bg-white border border-slate-100 shadow-sm rounded-3xl p-4 flex items-center justify-between gap-3">

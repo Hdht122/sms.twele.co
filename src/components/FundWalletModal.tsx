@@ -18,6 +18,7 @@ import {
 } from 'lucide-react';
 import { auth } from '../firebase';
 import { formatNaira } from '../lib/catalog';
+import { toUserFriendlyError } from '../lib/errorFormat';
 
 interface FundWalletModalProps {
   isOpen: boolean;
@@ -211,7 +212,7 @@ export function FundWalletModal({
       setIdNumber('');
     } catch (err) {
       setAccountError(
-        err instanceof Error ? err.message : 'Unable to generate Moniepoint account right now.'
+        toUserFriendlyError(err, 'Unable to generate your Moniepoint account right now.')
       );
     } finally {
       setIsGenerating(false);
@@ -255,7 +256,7 @@ export function FundWalletModal({
       window.location.assign(checkoutUrl.toString());
     } catch (err) {
       setPaystackError(
-        err instanceof Error ? err.message : 'Unable to connect to Paystack right now.'
+        toUserFriendlyError(err, 'Unable to connect to Paystack right now.')
       );
       setIsInitiatingPaystack(false);
     }
@@ -298,7 +299,7 @@ export function FundWalletModal({
       window.location.assign(invoiceUrl.toString());
     } catch (err) {
       setCryptoError(
-        err instanceof Error ? err.message : 'Unable to connect to crypto gateway right now.'
+        toUserFriendlyError(err, 'Unable to connect to crypto gateway right now.')
       );
       setIsInitiatingCrypto(false);
     }
@@ -341,7 +342,7 @@ export function FundWalletModal({
       window.location.assign(checkoutUrl.toString());
     } catch (err) {
       setMomoError(
-        err instanceof Error ? err.message : 'Unable to connect to Mobile Money right now.'
+        toUserFriendlyError(err, 'Unable to connect to Mobile Money right now.')
       );
       setIsInitiatingMomo(false);
     }
@@ -610,7 +611,7 @@ export function FundWalletModal({
                         value={fullName}
                         onChange={(e) => setFullName(e.target.value)}
                         placeholder="Enter your full legal name"
-                        className="w-full px-3.5 py-2.5 text-sm bg-slate-50 border border-slate-200 rounded-xl text-slate-900 focus:outline-none focus:border-[#7C3AED]"
+                        className="w-full px-3.5 py-2.5 text-base sm:text-sm bg-slate-50 border border-slate-200 rounded-xl text-slate-900 focus:outline-none focus:border-[#7C3AED]"
                       />
                     </div>
 
@@ -661,7 +662,7 @@ export function FundWalletModal({
                           setIdNumber(e.target.value.replace(/\D/g, '').slice(0, 11))
                         }
                         placeholder={`Enter 11-digit ${idType.toUpperCase()}`}
-                        className="w-full px-3.5 py-2.5 text-sm font-mono bg-slate-50 border border-slate-200 rounded-xl text-slate-900 focus:outline-none focus:border-[#7C3AED]"
+                        className="w-full px-3.5 py-2.5 text-base sm:text-sm font-mono bg-slate-50 border border-slate-200 rounded-xl text-slate-900 focus:outline-none focus:border-[#7C3AED]"
                       />
                       <p className="text-[11px] text-slate-500 leading-snug">
                         Required once by CBN/Monnify to issue your personal Moniepoint account.
@@ -806,7 +807,7 @@ export function FundWalletModal({
                           setPaystackError(null);
                           setAmountNaira(e.target.value);
                         }}
-                        className="w-full px-3.5 py-2.5 text-sm font-mono bg-slate-50 border border-slate-200 rounded-xl text-slate-900 focus:outline-none focus:border-[#7C3AED]"
+                        className="w-full px-3.5 py-2.5 text-base sm:text-sm font-mono bg-slate-50 border border-slate-200 rounded-xl text-slate-900 focus:outline-none focus:border-[#7C3AED]"
                       />
                     </div>
 
@@ -910,7 +911,7 @@ export function FundWalletModal({
                     setCryptoError(null);
                     setAmountUsd(e.target.value);
                   }}
-                  className="w-full px-3.5 py-2.5 text-sm font-mono bg-slate-50 border border-slate-200 rounded-xl text-slate-900 focus:outline-none focus:border-[#7C3AED]"
+                  className="w-full px-3.5 py-2.5 text-base sm:text-sm font-mono bg-slate-50 border border-slate-200 rounded-xl text-slate-900 focus:outline-none focus:border-[#7C3AED]"
                 />
               </div>
 
@@ -1021,7 +1022,7 @@ export function FundWalletModal({
                     setMomoError(null);
                     setAmountGhs(e.target.value);
                   }}
-                  className="w-full px-3.5 py-2.5 text-sm font-mono bg-slate-50 border border-slate-200 rounded-xl text-slate-900 focus:outline-none focus:border-[#7C3AED]"
+                  className="w-full px-3.5 py-2.5 text-base sm:text-sm font-mono bg-slate-50 border border-slate-200 rounded-xl text-slate-900 focus:outline-none focus:border-[#7C3AED]"
                 />
               </div>
 

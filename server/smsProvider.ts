@@ -868,3 +868,98 @@ export async function finishLiveOrder(
     signal: AbortSignal.timeout(10000),
   });
 }
+
+export interface LiveProviderBalanceResult {
+  available: boolean;
+  provider: SmsProviderMode;
+  balance: number | null;
+  currency: string;
+  formatted: string;
+}
+
+export async function getLiveSmsProviderBalance(): Promise<LiveProviderBalanceResult> {
+  const cfg = getSmsProviderConfig();
+  if (!cfg.configured || cfg.provider === 'simulation') {
+    return {
+      available: false,
+      provider: cfg.provider,
+      balance: null,
+      currency: 'USD',
+      formatted: '$0.00',
+    };
+  }
+
+  const apiKey = getApiKey();
+  try {
+    if (cfg.provider === 'smspool') {
+      const form = new URLSearchParams({ key: apiKey });
+      const res = await fetch('https://api.smspool.net/request/balance', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/x-www-form-urlencoded', Accept: 'application/json' },
+        body: form.toString(),
+        signal: AbortSignal.timeout(4500),
+      });
+      const json = (await res.json().catch(() => ({}))) as { balance?: string | number };
+      const num = Number(json.balance);
+      if (Number.isFinite(num)) {
+        return {
+          available: true,
+          provider: 'smspool',
+          balance: num,
+          currency: 'USD',
+          formatted: `$${num.toFixed(2)}`,
+        };
+      }
+    } else if (cfg.provider === '5sim') {
+      const res = await fetch('https://5sim.net/v1/user/profile', {
+        headers: { Authorization: `Bearer ${apiKey}`, Accept: 'application/json' },
+        signal: AbortSignal.timeout(4500),
+      });
+      const json = (await res.json().catch(() => ({}))) as { balance?: string | number };
+      const num = Number(json.balance);
+      if (Number.isFinite(num)) {
+        return {
+          available: true,
+          provider: '5sim',
+          balance: num,
+          currency: 'RUB',
+          formatted: `${num.toFixed(2)} RUB`,
+        };
+      }
+    } else {
+      const baseUrl =
+        cfg.provider === 'daisysms'
+          ? 'https://daisysms.com/stubs/handler_api.php'
+          : 'https://api.sms-activate.ae/stubs/handler_api.php';
+      const params = new URLSearchParams({ api_key: apiKey, action: 'getBalance' });
+      const res = await fetch(`${baseUrl}?${params.toString()}`, {
+        signal: AbortSignal.timeout(4500),
+      });
+      const text = (await res.text()).trim();
+      const match = text.match(/ACCESS_BALANCE:([\d.]+)/i);
+      if (match) {
+        const num = Number(match[1]);
+        if (Number.isFinite(num)) {
+          return {
+            available: true,
+            provider: cfg.provider,
+            balance: num,
+            currency: 'USD',
+            formatted: `$${num.toFixed(2)}`,
+          };
+        }
+      }
+    }
+  } catch {
+    // Non-fatal fallback when upstream provider is unreachable
+  }
+
+  return {
+    available: false,
+    provider: cfg.provider,
+    balance: null,
+    currency: 'USD',
+    formatted: '$0.00',
+  };
+}
+

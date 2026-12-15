@@ -7,6 +7,7 @@ import {
   Ticket,
   Trash2,
 } from 'lucide-react';
+import { toUserFriendlyError } from '../lib/errorFormat';
 import type { SupportTicket, SupportTicketType, UserProfile } from '../types';
 
 interface SupportViewProps {
@@ -79,23 +80,8 @@ export function SupportView({
   const [formError, setFormError] = useState<string | null>(null);
   const [lastSubmittedId, setLastSubmittedId] = useState<string | null>(null);
 
-  const formatTicketError = (err: unknown, fallback: string): string => {
-    const raw = err instanceof Error ? err.message : '';
-    if (!raw) return fallback;
-    try {
-      const parsed = JSON.parse(raw) as { error?: string };
-      if (parsed.error && /permission/i.test(parsed.error)) {
-        return 'Permission denied by Firestore rules. Please publish the latest firestore.rules in Firebase Console → Firestore Database → Rules.';
-      }
-      if (parsed.error) return parsed.error;
-    } catch {
-      // Not JSON
-    }
-    if (/permission/i.test(raw)) {
-      return 'Permission denied by Firestore rules. Please publish the latest firestore.rules in Firebase Console → Firestore Database → Rules.';
-    }
-    return raw;
-  };
+  const formatTicketError = (err: unknown, fallback: string): string =>
+    toUserFriendlyError(err, fallback);
 
   const handleComplaintSubmit = async (e: React.FormEvent) => {
     e.preventDefault();

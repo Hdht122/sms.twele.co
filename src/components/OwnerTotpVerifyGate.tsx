@@ -5,21 +5,32 @@ import { auth } from '../firebase';
 import { AppBackground } from './AppBackground';
 import { OwnerTotpSetupModal } from './OwnerTotpSetupModal';
 
+export interface OwnerTotpStatusSnapshot {
+  totpEnabled: boolean;
+  adminReady: boolean;
+  remainingBackupCodes: number;
+  sessionTotpVerified: boolean;
+}
+
 interface OwnerTotpVerifyGateProps {
   user: User;
+  initialStatus?: OwnerTotpStatusSnapshot | null;
   onVerified: () => Promise<void> | void;
   onSignOut: () => Promise<void> | void;
 }
 
 export function OwnerTotpVerifyGate({
   user,
+  initialStatus = null,
   onVerified,
   onSignOut,
 }: OwnerTotpVerifyGateProps) {
-  const [statusLoading, setStatusLoading] = useState(true);
-  const [totpEnabled, setTotpEnabled] = useState<boolean>(false);
-  const [adminReady, setAdminReady] = useState<boolean>(true);
-  const [remainingBackupCodes, setRemainingBackupCodes] = useState<number>(0);
+  const [statusLoading, setStatusLoading] = useState(!initialStatus);
+  const [totpEnabled, setTotpEnabled] = useState<boolean>(Boolean(initialStatus?.totpEnabled));
+  const [adminReady, setAdminReady] = useState<boolean>(initialStatus?.adminReady !== false);
+  const [remainingBackupCodes, setRemainingBackupCodes] = useState<number>(
+    Number(initialStatus?.remainingBackupCodes ?? 0)
+  );
 
   const [useBackupMode, setUseBackupMode] = useState(false);
   const [digits, setDigits] = useState<string[]>(['', '', '', '', '', '']);
@@ -30,6 +41,17 @@ export function OwnerTotpVerifyGate({
   const inputRefs = useRef<Array<HTMLInputElement | null>>([null, null, null, null, null, null]);
 
   useEffect(() => {
+    if (initialStatus) {
+      if (initialStatus.sessionTotpVerified) {
+        void onVerified();
+        return;
+      }
+      setAdminReady(initialStatus.adminReady !== false);
+      setTotpEnabled(Boolean(initialStatus.totpEnabled));
+      setRemainingBackupCodes(Number(initialStatus.remainingBackupCodes ?? 0));
+      setStatusLoading(false);
+      return;
+    }
     let active = true;
     const loadStatus = async () => {
       setStatusLoading(true);
@@ -73,7 +95,7 @@ export function OwnerTotpVerifyGate({
     return () => {
       active = false;
     };
-  }, [user, onVerified]);
+  }, [user, initialStatus, onVerified]);
 
   const handleSubmitVerify = useCallback(
     async (overrideCode?: string) => {
@@ -203,13 +225,24 @@ export function OwnerTotpVerifyGate({
 
   if (statusLoading) {
     return (
-      <div className="relative min-h-screen w-full flex items-center justify-center px-6">
+      <div
+        className="relative min-h-screen w-full flex items-center justify-center px-6"
+        role="status"
+        aria-label="Loading Twele SMS"
+      >
         <AppBackground />
-        <div className="relative z-10 flex flex-col items-center gap-3 text-slate-700">
-          <Loader2 className="w-7 h-7 text-[#7C3AED] animate-spin" />
-          <p className="text-xs font-medium text-slate-600">
-            Verifying security status...
-          </p>
+        <div className="relative z-10 flex flex-col items-center gap-5">
+          <div className="w-24 h-24 rounded-3xl overflow-hidden bg-[#5B21B6] shadow-xl shadow-purple-500/25">
+            <img
+              src="/assets/aistudio/IMG_6170_bc7a24d5.jpeg"
+              alt="Twele SMS logo"
+              className="w-full h-full object-cover object-[50%_46%] scale-[1.08]"
+            />
+          </div>
+          <div
+            aria-hidden="true"
+            className="w-8 h-8 rounded-full border-[3px] border-purple-200 border-t-[#7C3AED] animate-spin"
+          />
         </div>
       </div>
     );
@@ -223,21 +256,31 @@ export function OwnerTotpVerifyGate({
           <div className="text-center space-y-2">
             <ShieldCheck className="w-10 h-10 text-[#7C3AED] mx-auto" />
             <h2 className="text-lg font-bold font-display text-slate-900">
-              Owner Security Server Pending
+              Preview Environment
             </h2>
             <p className="text-xs text-slate-600 leading-relaxed">
-              Owner TOTP security requires{' '}
-              <code className="font-mono text-[#7C3AED]">FIREBASE_SERVICE_ACCOUNT</code> configured
-              on the server.
+              Authenticator 2FA and live Admin database access activate automatically on your live
+              server. You can preview the Admin Dashboard layout below.
             </p>
           </div>
-          <button
-            type="button"
-            onClick={() => void onSignOut()}
-            className="w-full min-h-[44px] py-2.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-xs font-semibold text-slate-800 cursor-pointer"
-          >
-            Sign Out
-          </button>
+          <div className="space-y-2">
+            {user.emailVerified && (
+              <button
+                type="button"
+                onClick={() => void onVerified()}
+                className="w-full min-h-[46px] py-3 px-4 rounded-2xl bg-gradient-to-r from-[#7C3AED] to-[#E11D74] hover:opacity-95 text-white text-sm font-bold shadow-md shadow-pink-500/20 cursor-pointer transition-opacity"
+              >
+                Open Admin Dashboard Preview
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => void onSignOut()}
+              className="w-full min-h-[44px] py-2.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-xs font-semibold text-slate-800 cursor-pointer"
+            >
+              Sign Out
+            </button>
+          </div>
         </div>
       </div>
     );

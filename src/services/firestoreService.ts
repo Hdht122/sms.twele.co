@@ -779,10 +779,24 @@ export async function getUserAdminRole(user: User): Promise<AdminRole | null> {
   }
   try {
     const snap = await getDoc(doc(db, 'admins', user.uid));
-    return snap.exists() ? 'staff' : null;
+    if (snap.exists()) return 'staff';
   } catch {
-    return null;
+    // Fall through to users/{uid} role check
   }
+  try {
+    const userSnap = await getDoc(doc(db, 'users', user.uid));
+    if (userSnap.exists()) {
+      const rawRole = String(userSnap.data()?.role || '')
+        .trim()
+        .toLowerCase();
+      if (rawRole === 'staff' || rawRole === 'admin') {
+        return 'staff';
+      }
+    }
+  } catch {
+    // Ignore read errors
+  }
+  return null;
 }
 
 export function mapPlatformSettingsDoc(data: Record<string, unknown>): PlatformSettings {

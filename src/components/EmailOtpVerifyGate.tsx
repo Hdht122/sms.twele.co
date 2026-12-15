@@ -11,14 +11,25 @@ interface EmailOtpVerifyGateProps {
   onSignOut: () => Promise<void> | void;
 }
 
+function maskEmailAddress(rawEmail: string): string {
+  const clean = rawEmail.trim().toLowerCase();
+  const atIndex = clean.indexOf('@');
+  if (atIndex <= 0) return clean;
+  const local = clean.slice(0, atIndex);
+  const domain = clean.slice(atIndex + 1);
+  return `${local[0]}***@${domain}`;
+}
+
 export function EmailOtpVerifyGate({
   user,
   role,
   onVerified,
   onSignOut,
 }: EmailOtpVerifyGateProps) {
-  const codeLength: 5 | 6 = role === 'staff' ? 5 : 6;
+  const isStaff = role === 'staff';
+  const codeLength: 5 | 6 = isStaff ? 5 : 6;
   const email = (user.email || '').trim().toLowerCase();
+  const maskedEmail = maskEmailAddress(email);
 
   const [digits, setDigits] = useState<string[]>(() => Array(codeLength).fill(''));
   const [isSending, setIsSending] = useState(true);
@@ -30,11 +41,10 @@ export function EmailOtpVerifyGate({
 
   const inputRefs = useRef<Array<HTMLInputElement | null>>([]);
   const hasAutoSentRef = useRef(false);
-  const lastSubmittedRef = useRef('');
 
   useEffect(() => {
     setDigits(Array(codeLength).fill(''));
-    lastSubmittedRef.current = '';
+    window.setTimeout(() => inputRefs.current[0]?.focus(), 80);
   }, [codeLength]);
 
   useEffect(() => {
@@ -53,7 +63,7 @@ export function EmailOtpVerifyGate({
         await sendEmailVerification(user);
         setCooldown(60);
         setInfoMessage(
-          `We sent a verification link to ${email}. Open your inbox (or Spam), tap the link, then tap Continue below.`
+          `We sent a verification link to ${maskedEmail}. Open your inbox (or Spam), tap the link, then tap Continue below.`
         );
       } catch (err) {
         const raw = err instanceof Error ? err.message : 'Unable to send verification email.';
@@ -61,7 +71,7 @@ export function EmailOtpVerifyGate({
           setCooldown(60);
           if (silentIfLimited) {
             setInfoMessage(
-              `A verification link was already sent to ${email}. Open it in your inbox, then tap Continue below.`
+              `A verification link was already sent to ${maskedEmail}. Open it in your inbox, then tap Continue below.`
             );
           } else {
             setErrorMessage('Please wait a moment before requesting another email.');
@@ -73,13 +83,16 @@ export function EmailOtpVerifyGate({
         setIsSending(false);
       }
     },
-    [user, email]
+    [user, maskedEmail]
   );
 
   const sendChallenge = useCallback(
     async (isResend = false) => {
       setIsSending(true);
       setErrorMessage(null);
+      if (isResend) {
+        setInfoMessage(null);
+      }
       try {
         const token = await user.getIdToken();
         const endpoint = isResend ? '/api/auth/resend-otp' : '/api/auth/post-password-challenge';
@@ -90,7 +103,6 @@ export function EmailOtpVerifyGate({
             'Content-Type': 'application/json',
           },
           body: JSON.stringify({
-            email,
             displayName: user.displayName || '',
           }),
         });
@@ -110,7 +122,7 @@ export function EmailOtpVerifyGate({
         }
 
         if (
-          role === 'user' &&
+          !isStaff &&
           res.status === 503 &&
           (data.code === 'EMAIL_OTP_NOT_CONFIGURED' || data.code === 'ADMIN_SDK_NOT_CONFIGURED')
         ) {
@@ -121,23 +133,29 @@ export function EmailOtpVerifyGate({
 
         if (!res.ok || !data.ok) {
           const waitMatch = (data.error || '').match(/(\d+)s/i);
-          if (waitMatch) setCooldown(Number(waitMatch[1]));
+          if (waitMatch) {
+            setCooldown(Number(waitMatch[1]));
+            if (!isResend && res.status === 429) {
+              setInfoMessage(null);
+              window.setTimeout(() => inputRefs.current[0]?.focus(), 80);
+              return;
+            }
+          }
           setErrorMessage(
             data.error ||
-              'Unable to send verification code right now. Please tap Resend Code to try again.'
+              'Unable to send verification code right now. Please tap Resend to try again.'
           );
           return;
         }
 
         setCooldown(Number(data.cooldownSeconds ?? 60));
-        setInfoMessage(
-          role === 'staff'
-            ? `Sent a 5-digit Staff verification code to ${email} (valid for 5 minutes).`
-            : `Sent a 6-digit verification code to ${email} (valid for 10 minutes).`
-        );
         if (isResend) {
           setDigits(Array(codeLength).fill(''));
-          lastSubmittedRef.current = '';
+          setInfoMessage(
+            isStaff
+              ? 'A new 5-digit security code has been sent to your email.'
+              : `A new 6-digit verification code has been sent to ${maskedEmail}.`
+          );
         }
         window.setTimeout(() => inputRefs.current[0]?.focus(), 80);
       } catch {
@@ -146,7 +164,7 @@ export function EmailOtpVerifyGate({
         setIsSending(false);
       }
     },
-    [user, email, role, codeLength, onVerified, sendFallbackLink]
+    [user, role, isStaff, codeLength, maskedEmail, onVerified, sendFallbackLink]
   );
 
   useEffect(() => {
@@ -166,11 +184,14 @@ export function EmailOtpVerifyGate({
       setIsVerifying(true);
       setErrorMessage(null);
       try {
+        const token = await user.getIdToken();
         const res = await fetch('/api/auth/verify-email-otp', {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
+          headers: {
+            Authorization: `Bearer ${token}`,
+            'Content-Type': 'application/json',
+          },
           body: JSON.stringify({
-            email,
             code,
             displayName: user.displayName || '',
           }),
@@ -195,7 +216,7 @@ export function EmailOtpVerifyGate({
         setIsVerifying(false);
       }
     },
-    [digits, codeLength, email, user.displayName, onVerified, role]
+    [digits, codeLength, user, onVerified, role]
   );
 
   const handleCheckLinkVerified = async () => {
@@ -218,21 +239,6 @@ export function EmailOtpVerifyGate({
     }
   };
 
-  const applyDigits = (next: string[]) => {
-    setDigits(next);
-    setErrorMessage(null);
-    const joined = next.join('');
-    if (
-      joined.length === codeLength &&
-      new RegExp(`^\\d{${codeLength}}$`).test(joined) &&
-      !isVerifying &&
-      lastSubmittedRef.current !== joined
-    ) {
-      lastSubmittedRef.current = joined;
-      void handleVerify(joined);
-    }
-  };
-
   const handleDigitChange = (index: number, raw: string) => {
     const cleaned = raw.replace(/\D/g, '');
     if (!cleaned) {
@@ -248,14 +254,16 @@ export function EmailOtpVerifyGate({
       for (let i = 0; i < codeLength; i += 1) {
         if (cleaned[i]) next[i] = cleaned[i];
       }
-      applyDigits(next);
+      setDigits(next);
+      setErrorMessage(null);
       inputRefs.current[Math.min(cleaned.length, codeLength - 1)]?.focus();
       return;
     }
 
     const next = [...digits];
     next[index] = cleaned;
-    applyDigits(next);
+    setDigits(next);
+    setErrorMessage(null);
     if (index < codeLength - 1) {
       inputRefs.current[index + 1]?.focus();
     }
@@ -290,7 +298,8 @@ export function EmailOtpVerifyGate({
     for (let i = 0; i < pasted.length; i += 1) {
       next[i] = pasted[i];
     }
-    applyDigits(next);
+    setDigits(next);
+    setErrorMessage(null);
     inputRefs.current[Math.min(pasted.length, codeLength - 1)]?.focus();
   };
 
@@ -299,46 +308,41 @@ export function EmailOtpVerifyGate({
       <AppBackground />
 
       <div className="relative z-10 w-full max-w-md mx-auto space-y-5">
+        {/* Brand Title */}
         <div className="text-center space-y-2.5">
           <div className="w-16 h-16 rounded-2xl overflow-hidden bg-[#5B21B6] shadow-lg shadow-purple-500/25 mx-auto">
             <img
               src="/assets/aistudio/IMG_6170_bc7a24d5.jpeg"
-              alt="Twele SMS logo"
+              alt="TweleSMS logo"
               className="w-full h-full object-cover object-[50%_46%] scale-[1.08]"
             />
           </div>
-          <h1 className="text-xl font-bold font-display tracking-tight text-slate-900">
-            {role === 'staff' ? 'Staff Verification' : 'Verify Your Email'}
-          </h1>
-          <p className="text-xs text-slate-600 leading-relaxed break-all">
-            {useLinkFallback ? (
-              <>
-                Confirm <strong className="font-semibold text-slate-900">{email}</strong> to open
-                your dashboard
-              </>
-            ) : (
-              <>
-                Enter the {codeLength}-digit code sent to{' '}
-                <strong className="font-semibold text-slate-900">{email}</strong>
-              </>
-            )}
-          </p>
+          <div className="text-2xl font-extrabold font-display tracking-tight text-slate-900">
+            Twele<span className="text-[#7C3AED]">SMS</span>
+          </div>
         </div>
 
+        {/* Verification Card */}
         <div className="bg-white/95 backdrop-blur-md border border-purple-100 rounded-3xl p-6 sm:p-7 shadow-xl shadow-purple-500/10 space-y-5">
+          <div className="text-center space-y-1.5">
+            <h1 className="text-xl font-bold font-display tracking-tight text-slate-900">
+              {isStaff ? 'Two-step verification' : 'Verify your email address'}
+            </h1>
+            <p className="text-xs sm:text-[13px] text-slate-600 leading-relaxed">
+              {isStaff
+                ? 'A security code has been sent to your registered administrator email.'
+                : 'We’ve sent a 6-digit verification code to your email address.'}
+            </p>
+            {!isStaff && maskedEmail && (
+              <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-purple-50 border border-purple-100 text-xs font-semibold text-slate-800 mt-1">
+                <Mail className="w-3.5 h-3.5 text-[#7C3AED]" />
+                <span>{maskedEmail}</span>
+              </div>
+            )}
+          </div>
+
           {useLinkFallback ? (
             <div className="space-y-4">
-              <div className="flex items-start gap-3 rounded-2xl bg-purple-50/80 border border-purple-100 p-3.5">
-                <div className="w-9 h-9 rounded-xl bg-white border border-purple-100 text-[#7C3AED] flex items-center justify-center shrink-0">
-                  <Mail className="w-4 h-4" />
-                </div>
-                <div className="min-w-0 text-xs text-slate-700 leading-relaxed">
-                  Open the verification email sent to{' '}
-                  <strong className="text-slate-900 break-all">{email}</strong>, tap the link, then
-                  tap Continue below.
-                </div>
-              </div>
-
               {infoMessage && !errorMessage && (
                 <div className="rounded-xl bg-emerald-50 border border-emerald-200 px-3.5 py-2.5 text-xs text-emerald-800 flex items-start gap-2">
                   <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0 mt-0.5" />
@@ -366,26 +370,24 @@ export function EmailOtpVerifyGate({
                 ) : (
                   <>
                     <ShieldCheck className="w-4 h-4" />
-                    <span>I&apos;ve Verified — Continue</span>
+                    <span>Verify &amp; Continue</span>
                   </>
                 )}
               </button>
 
-              <div className="text-center">
+              <div className="text-center text-xs text-slate-600">
+                <span>Didn’t receive a code? </span>
                 <button
                   type="button"
                   disabled={cooldown > 0 || isSending}
                   onClick={() => void sendFallbackLink(false)}
-                  className="inline-flex items-center gap-1.5 text-xs font-bold text-[#7C3AED] hover:text-purple-800 disabled:text-slate-400 cursor-pointer disabled:cursor-not-allowed"
+                  className="font-bold text-[#7C3AED] hover:text-purple-800 disabled:text-slate-400 cursor-pointer disabled:cursor-not-allowed"
                 >
-                  <RefreshCw className={`w-3.5 h-3.5 ${isSending ? 'animate-spin' : ''}`} />
-                  <span>
-                    {isSending
-                      ? 'Sending email...'
-                      : cooldown > 0
-                        ? `Resend email in ${cooldown}s`
-                        : 'Resend Verification Email'}
-                  </span>
+                  {isSending
+                    ? 'Sending...'
+                    : cooldown > 0
+                      ? `Resend (${cooldown}s)`
+                      : 'Resend'}
                 </button>
               </div>
             </div>
@@ -397,45 +399,50 @@ export function EmailOtpVerifyGate({
               }}
               className="space-y-4"
             >
-              <div className="flex items-center gap-3 rounded-2xl bg-purple-50/80 border border-purple-100 px-3.5 py-3">
-                <div className="w-9 h-9 rounded-xl bg-white border border-purple-100 text-[#7C3AED] flex items-center justify-center shrink-0">
-                  <Mail className="w-4 h-4" />
-                </div>
-                <div className="min-w-0 text-xs text-slate-700 leading-relaxed">
-                  Enter the <strong className="text-slate-900">{codeLength}-digit code</strong> sent
-                  to your email inbox.
-                </div>
-              </div>
+              <div className="space-y-2.5">
+                <label
+                  htmlFor="otp-digit-0"
+                  className="block text-center text-xs font-semibold text-slate-700"
+                >
+                  {isStaff ? 'Enter your 5-digit security code.' : 'Enter verification code'}
+                </label>
 
-              <div className="flex items-center justify-center gap-2 sm:gap-2.5 pt-1">
-                {digits.map((digit, idx) => (
-                  <input
-                    key={idx}
-                    ref={(el) => {
-                      inputRefs.current[idx] = el;
-                    }}
-                    type="text"
-                    inputMode="numeric"
-                    pattern="[0-9]*"
-                    autoComplete={idx === 0 ? 'one-time-code' : 'off'}
-                    aria-label={`Verification digit ${idx + 1}`}
-                    value={digit}
-                    disabled={isVerifying}
-                    onChange={(e) => handleDigitChange(idx, e.target.value)}
-                    onKeyDown={(e) => handleKeyDown(idx, e)}
-                    onPaste={handlePaste}
-                    onFocus={(e) => e.currentTarget.select()}
-                    className={`${
-                      codeLength === 5 ? 'w-12 h-14' : 'w-11 h-14'
-                    } rounded-2xl border-2 border-slate-200 focus:border-[#7C3AED] focus:ring-4 focus:ring-purple-500/15 bg-slate-50 focus:bg-white text-center text-xl font-mono font-bold text-slate-900 outline-none transition-all disabled:opacity-50`}
-                  />
-                ))}
+                <div className="flex items-center justify-center gap-2 sm:gap-2.5">
+                  {digits.map((digit, idx) => (
+                    <input
+                      key={idx}
+                      id={idx === 0 ? 'otp-digit-0' : undefined}
+                      ref={(el) => {
+                        inputRefs.current[idx] = el;
+                      }}
+                      type="text"
+                      inputMode="numeric"
+                      pattern="[0-9]*"
+                      maxLength={codeLength}
+                      autoComplete={idx === 0 ? 'one-time-code' : 'off'}
+                      aria-label={`Verification digit ${idx + 1}`}
+                      value={digit}
+                      disabled={isVerifying}
+                      onChange={(e) => handleDigitChange(idx, e.target.value)}
+                      onKeyDown={(e) => handleKeyDown(idx, e)}
+                      onPaste={handlePaste}
+                      onFocus={(e) => e.currentTarget.select()}
+                      className={`${
+                        isStaff ? 'w-12 h-14' : 'w-11 h-14'
+                      } rounded-2xl border-2 border-slate-200 focus:border-[#7C3AED] focus:ring-4 focus:ring-purple-500/15 bg-slate-50 focus:bg-white text-center text-xl font-mono font-bold text-slate-900 outline-none transition-all disabled:opacity-50`}
+                    />
+                  ))}
+                </div>
+
+                <p className="text-center text-xs text-slate-500">
+                  {isStaff ? 'Code expires in 15 minutes.' : 'Your code expires in 15 minutes.'}
+                </p>
               </div>
 
               {isSending && !infoMessage && !errorMessage && (
                 <div className="flex items-center justify-center gap-2 text-xs text-slate-500">
                   <Loader2 className="w-3.5 h-3.5 animate-spin text-[#7C3AED]" />
-                  <span>Sending {codeLength}-digit code to your inbox...</span>
+                  <span>Sending {codeLength}-digit code...</span>
                 </div>
               )}
 
@@ -460,48 +467,49 @@ export function EmailOtpVerifyGate({
                 {isVerifying ? (
                   <>
                     <Loader2 className="w-4 h-4 animate-spin" />
-                    <span>Verifying Code...</span>
+                    <span>Verifying...</span>
                   </>
                 ) : (
                   <>
                     <ShieldCheck className="w-4 h-4" />
                     <span>
-                      {role === 'staff' ? 'Verify & Open Staff Dashboard' : 'Verify & Open Dashboard'}
+                      {isStaff ? 'Verify & Access Dashboard' : 'Verify & Continue'}
                     </span>
                   </>
                 )}
               </button>
 
-              <div className="text-center pt-1">
+              <div className="text-center pt-1 text-xs text-slate-600 flex items-center justify-center gap-1.5">
+                <span>Didn’t receive a code?</span>
                 <button
                   type="button"
                   disabled={cooldown > 0 || isSending}
                   onClick={() => void sendChallenge(true)}
-                  className="inline-flex items-center gap-1.5 text-xs font-bold text-[#7C3AED] hover:text-purple-800 disabled:text-slate-400 cursor-pointer disabled:cursor-not-allowed"
+                  className="inline-flex items-center gap-1 font-bold text-[#7C3AED] hover:text-purple-800 disabled:text-slate-400 cursor-pointer disabled:cursor-not-allowed"
                 >
-                  <RefreshCw className={`w-3.5 h-3.5 ${isSending ? 'animate-spin' : ''}`} />
+                  {isSending && <RefreshCw className="w-3 h-3 animate-spin" />}
                   <span>
                     {isSending
-                      ? 'Sending fresh code...'
+                      ? 'Sending...'
                       : cooldown > 0
-                        ? `Resend code in ${cooldown}s`
-                        : 'Resend Verification Code'}
+                        ? `Resend (${cooldown}s)`
+                        : 'Resend'}
                   </span>
                 </button>
               </div>
             </form>
           )}
+        </div>
 
-          <div className="pt-3 border-t border-slate-100 flex justify-center">
-            <button
-              type="button"
-              onClick={() => void onSignOut()}
-              className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-500 hover:text-slate-800 cursor-pointer"
-            >
-              <LogOut className="w-3.5 h-3.5" />
-              <span>Sign out / Switch account</span>
-            </button>
-          </div>
+        <div className="flex justify-center">
+          <button
+            type="button"
+            onClick={() => void onSignOut()}
+            className="inline-flex items-center gap-1.5 text-xs font-medium text-slate-500 hover:text-slate-800 cursor-pointer"
+          >
+            <LogOut className="w-3.5 h-3.5" />
+            <span>Sign out</span>
+          </button>
         </div>
       </div>
     </div>
