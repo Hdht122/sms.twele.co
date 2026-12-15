@@ -40,7 +40,7 @@ export function toUserFriendlyError(error: unknown, fallback: string): string {
   // Strip raw Firebase prefix and avoid leaking environment variable / console hints
   const cleaned = raw.replace(/^Firebase:\s*/i, '');
   if (
-    /FIREBASE_SERVICE_ACCOUNT|firestore\.rules|Firebase Console|RESEND_API_KEY|SMS_API_KEY/i.test(
+    /FIREBASE_SERVICE_ACCOUNT|firestore\.rules|Firebase Console|BREVO_API_KEY|SMS_API_KEY/i.test(
       cleaned
     )
   ) {

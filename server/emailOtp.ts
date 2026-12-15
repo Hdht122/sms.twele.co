@@ -2,7 +2,7 @@ import crypto from 'node:crypto';
 
 export interface EmailOtpConfigStatus {
   configured: boolean;
-  provider: 'resend' | 'brevo' | 'none';
+  provider: 'brevo' | 'none';
   fromEmail: string;
 }
 
@@ -25,9 +25,9 @@ const OTP_RESEND_COOLDOWN_MS = 60 * 1000; // 60 seconds
 const OTP_MAX_ATTEMPTS = 5;
 const OTP_LOCKOUT_MS = 15 * 60 * 1000; // 15 minutes
 const OTP_MAX_SENDS_PER_HOUR = 8;
-const DEFAULT_FROM_ADDRESS = 'support@sms.twele.co';
-const DEFAULT_FROM_HEADER = 'TweleSMS Security Team <support@sms.twele.co>';
-const PLACEHOLDERS = new Set(['', 'YOUR_RESEND_API_KEY', 'YOUR_BREVO_API_KEY', 'CHANGE_ME']);
+const DEFAULT_FROM_ADDRESS = 'support@twele.co';
+const DEFAULT_FROM_HEADER = 'TweleSMS Security Team <support@twele.co>';
+const PLACEHOLDERS = new Set(['', 'YOUR_BREVO_API_KEY', 'CHANGE_ME']);
 
 const otpMemoryStore = new Map<string, StoredOtpRecord>();
 
@@ -43,26 +43,23 @@ function resolveSecurityFromHeader(): string {
   if (!rawFrom) {
     return DEFAULT_FROM_HEADER;
   }
-  const angleMatch = rawFrom.match(/<([^>]+)>/);
-  const address = (angleMatch ? angleMatch[1] : rawFrom).trim();
-  if (address && address.includes('@')) {
-    return `TweleSMS Security Team <${address}>`;
+  const angleMatch = rawFrom.match(/^(.*)<([^>]+)>$/);
+  if (angleMatch) {
+    const customName = angleMatch[1].trim().replace(/^["']|["']$/g, '');
+    const address = angleMatch[2].trim();
+    if (address && address.includes('@')) {
+      return `${customName || 'TweleSMS Security Team'} <${address}>`;
+    }
   }
-  return `TweleSMS Security Team <${DEFAULT_FROM_ADDRESS}>`;
+  if (rawFrom.includes('@')) {
+    return `TweleSMS Security Team <${rawFrom}>`;
+  }
+  return DEFAULT_FROM_HEADER;
 }
 
 export function getEmailOtpConfigStatus(): EmailOtpConfigStatus {
-  const resendKey = (process.env.RESEND_API_KEY || '').trim();
   const brevoKey = (process.env.BREVO_API_KEY || '').trim();
   const fromEmail = resolveSecurityFromHeader();
-
-  if (resendKey && !PLACEHOLDERS.has(resendKey)) {
-    return {
-      configured: true,
-      provider: 'resend',
-      fromEmail,
-    };
-  }
 
   if (brevoKey && !PLACEHOLDERS.has(brevoKey)) {
     return {
@@ -151,38 +148,6 @@ function buildVerificationEmailContent(code: string, recipientName: string): {
   return { subject, text, html };
 }
 
-async function sendViaResend(params: {
-  to: string;
-  name: string;
-  code: string;
-  fromEmail: string;
-}): Promise<void> {
-  const apiKey = (process.env.RESEND_API_KEY || '').trim();
-  const content = buildVerificationEmailContent(params.code, params.name);
-  const res = await fetch('https://api.resend.com/emails', {
-    method: 'POST',
-    headers: {
-      Authorization: `Bearer ${apiKey}`,
-      'Content-Type': 'application/json',
-      Accept: 'application/json',
-    },
-    body: JSON.stringify({
-      from: params.fromEmail,
-      to: [params.to],
-      subject: content.subject,
-      html: content.html,
-      text: content.text,
-    }),
-    signal: AbortSignal.timeout(15000),
-  });
-
-  if (!res.ok) {
-    const data = (await res.json().catch(() => null)) as { message?: string; error?: string } | null;
-    const msg = data?.message || data?.error || `HTTP ${res.status}`;
-    throw new Error(`Email delivery failed: ${String(msg).slice(0, 140)}`);
-  }
-}
-
 async function sendViaBrevo(params: {
   to: string;
   name: string;
@@ -213,9 +178,9 @@ async function sendViaBrevo(params: {
   });
 
   if (!res.ok) {
-    const data = (await res.json().catch(() => null)) as { message?: string } | null;
-    const msg = data?.message || `HTTP ${res.status}`;
-    throw new Error(`Email delivery failed: ${String(msg).slice(0, 140)}`);
+    const data = (await res.json().catch(() => null)) as { message?: string; code?: string } | null;
+    const msg = data?.message || data?.code || `HTTP ${res.status}`;
+    throw new Error(`Brevo email delivery failed: ${String(msg).slice(0, 140)}`);
   }
 }
 
@@ -256,21 +221,12 @@ export async function issueAndSendEmailOtp(input: {
   const salt = crypto.randomBytes(16).toString('hex');
   const codeHash = hashOtpCode(code, salt);
 
-  if (cfg.provider === 'resend') {
-    await sendViaResend({
-      to: input.email,
-      name: input.name,
-      code,
-      fromEmail: cfg.fromEmail,
-    });
-  } else {
-    await sendViaBrevo({
-      to: input.email,
-      name: input.name,
-      code,
-      fromEmail: cfg.fromEmail,
-    });
-  }
+  await sendViaBrevo({
+    to: input.email,
+    name: input.name,
+    code,
+    fromEmail: cfg.fromEmail,
+  });
 
   const withinHour = existing ? now - existing.hourWindowStartMs < 60 * 60 * 1000 : false;
   otpMemoryStore.set(input.uid, {

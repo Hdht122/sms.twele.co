@@ -1536,7 +1536,7 @@ export function AdminWorkspaceViews(props: AdminWorkspaceViewsProps) {
       { name: 'NOWPayments Crypto', live: Boolean(gatewayStatus?.crypto) },
       { name: 'Clubkonnect Airtime, Data & Bills', live: Boolean(gatewayStatus?.clubkonnect) },
       { name: 'Reloadly Gift Cards', live: Boolean(gatewayStatus?.reloadly) },
-      { name: 'Email OTP Mailer', live: Boolean(gatewayStatus?.emailOtp) },
+      { name: 'Brevo Email Mailer', live: Boolean(gatewayStatus?.emailOtp) },
     ];
 
     return (

@@ -1183,7 +1183,7 @@ async function startServer() {
       res.status(503).json({
         code: 'EMAIL_OTP_NOT_CONFIGURED',
         error:
-          '6-digit email code delivery is waiting for RESEND_API_KEY in server environment variables.',
+          '6-digit email code delivery is waiting for BREVO_API_KEY in server environment variables.',
       });
       return;
     }
