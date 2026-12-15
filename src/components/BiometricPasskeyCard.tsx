@@ -239,7 +239,7 @@ export function BiometricPasskeyCard({
                 {supported === false
                   ? 'Not supported in this browser'
                   : !serverConfigured
-                    ? 'Available once deployed on sms.twele.co'
+                    ? 'Temporarily unavailable — use email & password'
                     : isEnabledOnThisDevice
                       ? `Active on ${localProfile?.deviceName || detectClientDeviceLabel()}`
                       : '1-tap unlock when you return'}
@@ -286,7 +286,7 @@ export function BiometricPasskeyCard({
               {supported === false
                 ? 'Open sms.twele.co directly on a Face ID, Touch ID, Fingerprint, or Windows Hello device to enable.'
                 : !serverConfigured
-                  ? 'Biometric passkey storage activates automatically on your live sms.twele.co server.'
+                  ? 'Biometric sign-in is temporarily unavailable right now. Please sign in with your email and password.'
                   : isToggling
                     ? 'Waiting for your device biometric confirmation...'
                     : isEnabledOnThisDevice

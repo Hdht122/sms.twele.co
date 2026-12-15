@@ -1920,7 +1920,7 @@ async function startServer() {
       res.status(503).json({
         ok: false,
         configured: false,
-        error: 'Biometric sign-in is only available on the live deployed server (sms.twele.co).',
+        error: 'Biometric sign-in is temporarily unavailable right now. Please sign in with your email and password.',
       });
       return;
     }
@@ -1953,7 +1953,7 @@ async function startServer() {
       res.status(503).json({
         ok: false,
         configured: false,
-        error: 'Biometric sign-in is only available on the live deployed server (sms.twele.co).',
+        error: 'Biometric sign-in is temporarily unavailable right now. Please sign in with your email and password.',
       });
       return;
     }
@@ -1982,7 +1982,7 @@ async function startServer() {
       res.status(503).json({
         ok: false,
         configured: false,
-        error: 'Biometric sign-in is only available on the live deployed server (sms.twele.co).',
+        error: 'Biometric sign-in is temporarily unavailable right now. Please sign in with your email and password.',
       });
       return;
     }
@@ -2031,7 +2031,7 @@ async function startServer() {
       res.status(503).json({
         ok: false,
         configured: false,
-        error: 'Biometric sign-in is only available on the live deployed server (sms.twele.co).',
+        error: 'Biometric sign-in is temporarily unavailable right now. Please sign in with your email and password.',
       });
       return;
     }
@@ -2083,7 +2083,7 @@ async function startServer() {
       res.status(503).json({
         ok: false,
         configured: false,
-        error: 'Biometric sign-in is only available on the live deployed server (sms.twele.co).',
+        error: 'Biometric sign-in is temporarily unavailable right now. Please sign in with your email and password.',
       });
       return;
     }

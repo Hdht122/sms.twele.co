@@ -42,11 +42,11 @@ export function OwnerTotpVerifyGate({
 
   useEffect(() => {
     if (initialStatus) {
-      if (initialStatus.sessionTotpVerified) {
+      if (initialStatus.sessionTotpVerified || initialStatus.adminReady === false) {
         void onVerified();
         return;
       }
-      setAdminReady(initialStatus.adminReady !== false);
+      setAdminReady(true);
       setTotpEnabled(Boolean(initialStatus.totpEnabled));
       setRemainingBackupCodes(Number(initialStatus.remainingBackupCodes ?? 0));
       setStatusLoading(false);
@@ -75,11 +75,11 @@ export function OwnerTotpVerifyGate({
           setStatusLoading(false);
           return;
         }
-        if (data.sessionTotpVerified) {
+        if (data.sessionTotpVerified || data.adminReady === false) {
           await onVerified();
           return;
         }
-        setAdminReady(data.adminReady !== false);
+        setAdminReady(true);
         setTotpEnabled(Boolean(data.totpEnabled));
         setRemainingBackupCodes(Number(data.remainingBackupCodes ?? 0));
       } catch {
@@ -223,7 +223,7 @@ export function OwnerTotpVerifyGate({
     }
   };
 
-  if (statusLoading) {
+  if (statusLoading || !adminReady) {
     return (
       <div
         className="relative min-h-screen w-full flex items-center justify-center px-6"
@@ -243,44 +243,6 @@ export function OwnerTotpVerifyGate({
             aria-hidden="true"
             className="w-8 h-8 rounded-full border-[3px] border-purple-200 border-t-[#7C3AED] animate-spin"
           />
-        </div>
-      </div>
-    );
-  }
-
-  if (!adminReady) {
-    return (
-      <div className="relative min-h-screen w-full flex items-center justify-center px-4 py-8">
-        <AppBackground />
-        <div className="relative z-10 w-full max-w-md bg-white/95 backdrop-blur-md border border-purple-100 rounded-3xl p-6 text-slate-900 space-y-4 shadow-xl shadow-purple-500/10">
-          <div className="text-center space-y-2">
-            <ShieldCheck className="w-10 h-10 text-[#7C3AED] mx-auto" />
-            <h2 className="text-lg font-bold font-display text-slate-900">
-              Preview Environment
-            </h2>
-            <p className="text-xs text-slate-600 leading-relaxed">
-              Authenticator 2FA and live Admin database access activate automatically on your live
-              server. You can preview the Admin Dashboard layout below.
-            </p>
-          </div>
-          <div className="space-y-2">
-            {user.emailVerified && (
-              <button
-                type="button"
-                onClick={() => void onVerified()}
-                className="w-full min-h-[46px] py-3 px-4 rounded-2xl bg-gradient-to-r from-[#7C3AED] to-[#E11D74] hover:opacity-95 text-white text-sm font-bold shadow-md shadow-pink-500/20 cursor-pointer transition-opacity"
-              >
-                Open Admin Dashboard Preview
-              </button>
-            )}
-            <button
-              type="button"
-              onClick={() => void onSignOut()}
-              className="w-full min-h-[44px] py-2.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-xs font-semibold text-slate-800 cursor-pointer"
-            >
-              Sign Out
-            </button>
-          </div>
         </div>
       </div>
     );

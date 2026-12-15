@@ -102,7 +102,7 @@ function formatAuthError(error: unknown): string {
     return 'Network error while reaching the login server. Please check your connection and try again.';
   }
   if (msg.includes('auth/operation-not-supported-in-this-environment')) {
-    return 'Browser storage is restricted in this preview window. Please try signing in again or open the app in a new tab.';
+    return 'Browser storage is restricted in this window. Please try signing in again or open Twele SMS in a new browser tab.';
   }
   return msg.replace('Firebase: ', '');
 }

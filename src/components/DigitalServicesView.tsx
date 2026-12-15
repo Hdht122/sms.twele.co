@@ -747,7 +747,7 @@ export function DigitalServicesView({
               {activeMeta.title} is launching soon
             </div>
             <p className="text-xs text-amber-800 leading-relaxed">
-              You can preview available plans and pricing below. Checkout is paused while we finalize our live issuing partner — your wallet will not be charged.
+              Browse available plans and pricing below. Checkout is paused while we finalize our issuing partner — your wallet will not be charged.
             </p>
           </div>
         </section>

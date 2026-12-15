@@ -312,7 +312,7 @@ export function sanitizeAdminError(raw: unknown, fallback: string): string {
     return 'Could not connect to Twele SMS servers. Check your connection and tap Retry.';
   }
   if (/FIREBASE_SERVICE_ACCOUNT/i.test(message)) {
-    return 'Admin database is waiting for server configuration in this environment.';
+    return 'Unable to reach the admin database right now. Please tap Retry.';
   }
   return message.length > 180 ? `${message.slice(0, 177)}...` : message;
 }

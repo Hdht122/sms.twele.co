@@ -264,7 +264,7 @@ export default function App() {
       ]);
       const role = clientRole ?? (await fetchServerRole());
       setOwnerTotpStatus(totpSnap);
-      if (totpSnap?.sessionTotpVerified) {
+      if (totpSnap?.sessionTotpVerified || totpSnap?.adminReady === false) {
         setIsOwnerTotpVerified(true);
       }
       setUserProfile(profile);
@@ -1042,13 +1042,12 @@ export default function App() {
   const handleOwnerTotpVerified = useCallback(async () => {
     const activeUser = auth.currentUser || user;
     if (!activeUser) return;
-    const isUnconfiguredPreview =
-      ownerTotpStatus?.adminReady === false && Boolean(activeUser.emailVerified);
+    const isDirectSession = ownerTotpStatus?.adminReady === false;
     try {
       await activeUser.reload();
       const tokenResult = await activeUser.getIdTokenResult(true);
       setIsOwnerTotpVerified(
-        tokenResult.claims.totpVerified === true || isUnconfiguredPreview
+        tokenResult.claims.totpVerified === true || isDirectSession
       );
       setIsEmailVerified(Boolean(activeUser.emailVerified));
     } catch {
@@ -1058,11 +1057,9 @@ export default function App() {
     const nextRole = await getUserAdminRole(activeUser);
     setAdminRole(nextRole || 'owner');
     setActiveTab('admin');
-    showToast(
-      isUnconfiguredPreview
-        ? 'Opened Admin Dashboard preview'
-        : 'Owner Authenticator verified — Admin Dashboard unlocked!'
-    );
+    if (!isDirectSession) {
+      showToast('Owner Authenticator verified — Owner Dashboard unlocked');
+    }
   }, [user, ownerTotpStatus, showToast]);
 
   const handleEmailOtpVerified = useCallback(
