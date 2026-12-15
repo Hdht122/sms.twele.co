@@ -17,6 +17,99 @@ export interface RegisteredPasskey {
   lastUsedAt: string;
 }
 
+export interface LocalBiometricProfile {
+  uid: string;
+  displayName: string;
+  email: string;
+  role: 'user' | 'staff' | 'owner';
+  credentialId: string;
+  deviceName: string;
+  enrolledAt: string;
+}
+
+const LOCAL_BIOMETRIC_PROFILE_KEY = 'twelesms_biometric_device_v1';
+
+export function loadLocalBiometricProfile(): LocalBiometricProfile | null {
+  if (typeof window === 'undefined') return null;
+  try {
+    const raw = window.localStorage.getItem(LOCAL_BIOMETRIC_PROFILE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as Partial<LocalBiometricProfile>;
+    if (
+      !parsed ||
+      typeof parsed.uid !== 'string' ||
+      !parsed.uid.trim() ||
+      typeof parsed.email !== 'string' ||
+      !parsed.email.includes('@') ||
+      typeof parsed.credentialId !== 'string' ||
+      !parsed.credentialId.trim()
+    ) {
+      return null;
+    }
+    const role =
+      parsed.role === 'owner' || parsed.role === 'staff' || parsed.role === 'user'
+        ? parsed.role
+        : 'user';
+    const fallbackName = parsed.email.split('@')[0] || 'User';
+    return {
+      uid: parsed.uid.trim(),
+      displayName:
+        typeof parsed.displayName === 'string' && parsed.displayName.trim()
+          ? parsed.displayName.trim()
+          : fallbackName,
+      email: parsed.email.trim().toLowerCase(),
+      role,
+      credentialId: parsed.credentialId.trim(),
+      deviceName:
+        typeof parsed.deviceName === 'string' && parsed.deviceName.trim()
+          ? parsed.deviceName.trim()
+          : detectClientDeviceLabel(),
+      enrolledAt:
+        typeof parsed.enrolledAt === 'string' && parsed.enrolledAt.trim()
+          ? parsed.enrolledAt
+          : new Date().toISOString(),
+    };
+  } catch {
+    return null;
+  }
+}
+
+export function saveLocalBiometricProfile(profile: LocalBiometricProfile): void {
+  if (typeof window === 'undefined') return;
+  try {
+    window.localStorage.setItem(LOCAL_BIOMETRIC_PROFILE_KEY, JSON.stringify(profile));
+  } catch {
+    // Ignore restricted storage errors
+  }
+}
+
+export function clearLocalBiometricProfile(): void {
+  if (typeof window === 'undefined') return;
+  try {
+    window.localStorage.removeItem(LOCAL_BIOMETRIC_PROFILE_KEY);
+  } catch {
+    // Ignore restricted storage errors
+  }
+}
+
+export function updateLocalBiometricDisplayName(uid: string, displayName: string): void {
+  const existing = loadLocalBiometricProfile();
+  if (!existing || existing.uid !== uid) return;
+  const clean = displayName.trim();
+  if (!clean) return;
+  saveLocalBiometricProfile({ ...existing, displayName: clean });
+}
+
+export function maskEmailForUnlock(email: string): string {
+  const clean = email.trim().toLowerCase();
+  const atIndex = clean.indexOf('@');
+  if (atIndex <= 1) return clean;
+  const local = clean.slice(0, atIndex);
+  const domain = clean.slice(atIndex);
+  if (local.length <= 2) return `${local[0]}*${domain}`;
+  return `${local.slice(0, 2)}${'•'.repeat(Math.min(4, local.length - 2))}${local.slice(-1)}${domain}`;
+}
+
 export async function isPlatformBiometricsAvailable(): Promise<boolean> {
   if (typeof window === 'undefined') return false;
   if (!browserSupportsWebAuthn()) return false;

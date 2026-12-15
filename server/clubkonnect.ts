@@ -36,7 +36,7 @@ export interface ClubkonnectPurchaseResult {
   discoName?: string | null;
 }
 
-const CLUBKONNECT_BASE_URL = 'https://www.clubkonnect.com/API';
+const CLUBKONNECT_BASE_URL = 'https://www.nellobytesystems.com';
 
 const PLACEHOLDERS = new Set([
   '',

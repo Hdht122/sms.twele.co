@@ -20,6 +20,7 @@ export type AdminSection =
   | 'staff'
   | 'providers'
   | 'staff-activity'
+  | 'login-settings'
   | 'logs';
 
 export type DateRangeKey = 'today' | '7d' | '30d' | 'all';

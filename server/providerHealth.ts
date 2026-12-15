@@ -27,7 +27,7 @@ export interface ServiceOperationalState {
   message: string | null;
 }
 
-const POLL_INTERVAL_MS = 5 * 60 * 1000; // 5 minutes
+const POLL_INTERVAL_MS = 30 * 60 * 1000; // 30 minutes
 const DEGRADED_LATENCY_MS = 3500;
 const MAINTENANCE_NOTICE =
   'Temporarily under provider maintenance; please check back shortly.';
@@ -59,10 +59,11 @@ const providerStates: Record<MonitoredProviderId, ProviderHealthEntry> = {
   },
 };
 
-// Track last alerted degraded/down status per provider so we alert immediately on transitions without spamming every 5m
-const lastAlertedStatus: Record<MonitoredProviderId, ProviderHealthStatus> = {
-  smspool: 'operational',
-  clubkonnect: 'operational',
+// Track whether an outage/degraded alert has already been sent for each provider
+// so we send strictly ONE alert email on degraded/down and ONE recovery email on operational
+const providerAlertActive: Record<MonitoredProviderId, boolean> = {
+  smspool: false,
+  clubkonnect: false,
 };
 
 let monitorTimer: ReturnType<typeof setInterval> | null = null;
@@ -112,15 +113,30 @@ function persistProviderHealthSnapshot(): void {
 }
 
 function maybeAlertOwnerOnStatusTransition(entry: ProviderHealthEntry): void {
-  const prevAlerted = lastAlertedStatus[entry.provider];
+  const alertAlreadySent = providerAlertActive[entry.provider];
+
   if (entry.status === 'operational') {
-    lastAlertedStatus[entry.provider] = 'operational';
+    // Send strictly ONE recovery email when transitioning back to operational
+    if (alertAlreadySent) {
+      providerAlertActive[entry.provider] = false;
+      void sendOwnerProviderStatusAlertEmail({
+        provider: entry.provider,
+        label: entry.label,
+        status: 'operational',
+        latencyMs: entry.latencyMs,
+        consecutiveFailures: 0,
+        errorMessage: null,
+      }).catch((err) => {
+        const msg = err instanceof Error ? err.message : String(err);
+        console.error('[ProviderHealthAlert] Failed to send Owner recovery email:', msg);
+      });
+    }
     return;
   }
 
-  // Trigger instant Resend email whenever a provider enters 'degraded' or escalates to 'down'
-  if (entry.status !== prevAlerted) {
-    lastAlertedStatus[entry.provider] = entry.status;
+  // Send strictly ONE alert email when entering degraded/down; never repeat while still unhealthy
+  if (!alertAlreadySent) {
+    providerAlertActive[entry.provider] = true;
     void sendOwnerProviderStatusAlertEmail({
       provider: entry.provider,
       label: entry.label,
@@ -130,7 +146,7 @@ function maybeAlertOwnerOnStatusTransition(entry: ProviderHealthEntry): void {
       errorMessage: entry.lastError,
     }).catch((err) => {
       const msg = err instanceof Error ? err.message : String(err);
-      console.error('[ProviderHealthAlert] Failed to send Owner email:', msg);
+      console.error('[ProviderHealthAlert] Failed to send Owner alert email:', msg);
     });
   }
 }

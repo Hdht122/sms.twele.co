@@ -287,53 +287,89 @@ export async function sendOwnerSecurityAlertEmail(input: {
 export async function sendOwnerProviderStatusAlertEmail(input: {
   provider: string;
   label: string;
-  status: 'degraded' | 'down';
+  status: 'operational' | 'degraded' | 'down';
   latencyMs: number | null;
   consecutiveFailures: number;
   errorMessage: string | null;
 }): Promise<void> {
   const exactTimestamp = formatWatTimestamp();
+  const isRecovery = input.status === 'operational';
   const statusUpper = input.status.toUpperCase();
-  const subject = `[TweleSMS Provider Alert] ${input.label} is ${statusUpper}`;
+  const subject = isRecovery
+    ? `[TweleSMS Provider Recovered] ${input.label} is OPERATIONAL`
+    : `[TweleSMS Provider Alert] ${input.label} is ${statusUpper}`;
 
-  const text = [
-    'Dear Owner,',
-    '',
-    `TweleSMS automated provider health monitoring detected a status change for ${input.label}:`,
-    '',
-    `Provider: ${input.label} (${input.provider})`,
-    `Current Status: ${statusUpper}`,
-    `Response Latency: ${input.latencyMs !== null ? `${input.latencyMs} ms` : 'Unavailable'}`,
-    `Consecutive Failures: ${input.consecutiveFailures}`,
-    `Diagnostic Detail: ${input.errorMessage || 'High latency or endpoint timeout'}`,
-    `Exact Timestamp: ${exactTimestamp}`,
-    '',
-    input.status === 'down'
-      ? 'Customer checkout for this service has been automatically paused with a maintenance banner until the provider recovers.'
-      : 'Service remains active while monitoring continues every 5 minutes.',
-    '',
-    'Regards,',
-    'TweleSMS Health Monitor',
-  ].join('\n');
+  const text = isRecovery
+    ? [
+        'Dear Owner,',
+        '',
+        `Good news — ${input.label} has recovered and is now OPERATIONAL:`,
+        '',
+        `Provider: ${input.label} (${input.provider})`,
+        'Current Status: OPERATIONAL',
+        `Response Latency: ${input.latencyMs !== null ? `${input.latencyMs} ms` : 'Normal'}`,
+        `Exact Timestamp: ${exactTimestamp}`,
+        '',
+        'All customer services on this provider are active. Automated health monitoring continues every 30 minutes.',
+        '',
+        'Regards,',
+        'TweleSMS Health Monitor',
+      ].join('\n')
+    : [
+        'Dear Owner,',
+        '',
+        `TweleSMS automated provider health monitoring detected a status change for ${input.label}:`,
+        '',
+        `Provider: ${input.label} (${input.provider})`,
+        `Current Status: ${statusUpper}`,
+        `Response Latency: ${input.latencyMs !== null ? `${input.latencyMs} ms` : 'Unavailable'}`,
+        `Consecutive Failures: ${input.consecutiveFailures}`,
+        `Diagnostic Detail: ${input.errorMessage || 'High latency or endpoint timeout'}`,
+        `Exact Timestamp: ${exactTimestamp}`,
+        '',
+        input.status === 'down'
+          ? 'Customer checkout for this service has been automatically paused with a maintenance banner until the provider recovers.'
+          : 'Service remains active while monitoring continues every 30 minutes. You will receive one recovery email when it returns to operational.',
+        '',
+        'Regards,',
+        'TweleSMS Health Monitor',
+      ].join('\n');
 
-  const badgeColor = input.status === 'down' ? '#be123c' : '#b45309';
+  const badgeColor = isRecovery
+    ? '#15803d'
+    : input.status === 'down'
+      ? '#be123c'
+      : '#b45309';
+  const headerLabel = isRecovery
+    ? 'TweleSMS Provider Recovery'
+    : 'TweleSMS Provider Health Alert';
+  const headline = isRecovery
+    ? `${escapeHtml(input.label)} is back to OPERATIONAL`
+    : `${escapeHtml(input.label)} is currently ${escapeHtml(statusUpper)}`;
+
   const html = `
     <div style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; max-width: 580px; margin: 0 auto; padding: 24px; color: #0f172a; background: #ffffff; border: 1px solid #e2e8f0; border-radius: 16px;">
-      <div style="font-size: 12px; font-weight: 800; color: ${badgeColor}; text-transform: uppercase; letter-spacing: 0.08em; margin-bottom: 6px;">TweleSMS Provider Health Alert</div>
-      <h2 style="margin: 0 0 14px; font-size: 18px; color: #1e1b4b;">${escapeHtml(input.label)} is currently ${escapeHtml(statusUpper)}</h2>
+      <div style="font-size: 12px; font-weight: 800; color: ${badgeColor}; text-transform: uppercase; letter-spacing: 0.08em; margin-bottom: 6px;">${headerLabel}</div>
+      <h2 style="margin: 0 0 14px; font-size: 18px; color: #1e1b4b;">${headline}</h2>
       <div style="background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 12px; padding: 14px 16px; font-size: 13px; line-height: 1.7;">
         <div><strong>Provider:</strong> ${escapeHtml(input.label)} (${escapeHtml(input.provider)})</div>
         <div><strong>Status:</strong> <strong style="color: ${badgeColor};">${escapeHtml(statusUpper)}</strong></div>
-        <div><strong>Latency:</strong> ${escapeHtml(input.latencyMs !== null ? `${input.latencyMs} ms` : 'Unavailable')}</div>
-        <div><strong>Consecutive Failures:</strong> ${escapeHtml(String(input.consecutiveFailures))}</div>
-        <div><strong>Error Detail:</strong> ${escapeHtml(input.errorMessage || 'High latency or endpoint timeout')}</div>
+        <div><strong>Latency:</strong> ${escapeHtml(input.latencyMs !== null ? `${input.latencyMs} ms` : isRecovery ? 'Normal' : 'Unavailable')}</div>
+        ${
+          isRecovery
+            ? ''
+            : `<div><strong>Consecutive Failures:</strong> ${escapeHtml(String(input.consecutiveFailures))}</div>
+        <div><strong>Error Detail:</strong> ${escapeHtml(input.errorMessage || 'High latency or endpoint timeout')}</div>`
+        }
         <div><strong>Exact Timestamp:</strong> ${escapeHtml(exactTimestamp)}</div>
       </div>
       <p style="font-size: 12px; color: #64748b; margin-top: 16px;">
         ${
-          input.status === 'down'
-            ? 'Customer purchase checkout for this service is automatically paused with a maintenance notice until recovery.'
-            : 'Automated health checks continue every 5 minutes via sms.twele.co.'
+          isRecovery
+            ? 'All customer services on this provider are active. Automated health checks continue every 30 minutes via sms.twele.co.'
+            : input.status === 'down'
+              ? 'Customer purchase checkout for this service is automatically paused with a maintenance notice until recovery. One recovery email will be sent when it returns to operational.'
+              : 'Automated health checks continue every 30 minutes via sms.twele.co. You will receive one recovery email when it returns to operational.'
         }
       </p>
     </div>

@@ -26,6 +26,7 @@ import {
   Menu,
   Phone,
   RefreshCw,
+  ScanFace,
   Settings,
   Shield,
   ShieldAlert,
@@ -493,7 +494,13 @@ export function AdminDashboardView({
       setDrawerOpen(false);
       setShowNotifMenu(false);
       setShowSecurityMenu(false);
-      if (!isLoading && !loadError && section !== 'dashboard' && section !== 'pricing') {
+      if (
+        !isLoading &&
+        !loadError &&
+        section !== 'dashboard' &&
+        section !== 'pricing' &&
+        section !== 'login-settings'
+      ) {
         void refreshSectionData(section);
       }
     },
@@ -1522,6 +1529,11 @@ export function AdminDashboardView({
         badgeTone: 'bg-rose-50 text-rose-700',
       },
       {
+        id: 'login-settings',
+        label: 'Login Settings',
+        icon: ScanFace,
+      },
+      {
         id: 'logs',
         label: 'My Action Log',
         icon: Clock,
@@ -1874,7 +1886,13 @@ export function AdminDashboardView({
                         <span>Manage Authenticator 2FA</span>
                       </button>
                     )}
-                    <BiometricPasskeyCard compact onToast={onCopyToast} />
+                    <BiometricPasskeyCard
+                      compact
+                      displayName={currentAdminName || currentAdminEmail}
+                      email={currentAdminEmail}
+                      role={isOwner ? 'owner' : 'staff'}
+                      onToast={onCopyToast}
+                    />
                   </div>
                 )}
               </div>
@@ -2317,6 +2335,8 @@ export function AdminDashboardView({
               isOwner={isOwner}
               isLoading={isLoading}
               currentAdminUid={currentAdminUid}
+              currentAdminEmail={currentAdminEmail}
+              currentAdminName={currentAdminName}
               users={users}
               usersById={usersById}
               orders={orders}
@@ -2416,6 +2436,7 @@ export function AdminDashboardView({
               onRejectRefundRequest={handleRejectRefundRequest}
               onBackToDashboard={() => navigateTo('dashboard')}
               onCopyText={copyText}
+              onToast={onCopyToast}
             />
           )}
         </main>

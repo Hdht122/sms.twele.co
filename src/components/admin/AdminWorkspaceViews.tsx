@@ -40,6 +40,7 @@ import type {
   SupportTicket,
   UserProfile,
 } from '../../types';
+import { BiometricPasskeyCard } from '../BiometricPasskeyCard';
 import { DisputesDeskSection } from './DisputesDeskSection';
 import { OwnerActivityLogSection } from './OwnerActivityLogSection';
 import { PendingApprovalsSection } from './PendingApprovalsSection';
@@ -71,6 +72,8 @@ export interface AdminWorkspaceViewsProps {
   isOwner: boolean;
   isLoading: boolean;
   currentAdminUid: string;
+  currentAdminEmail: string;
+  currentAdminName?: string;
   users: UserProfile[];
   usersById: Map<string, DirectoryEntry>;
   orders: OrderRecord[];
@@ -219,6 +222,7 @@ export interface AdminWorkspaceViewsProps {
   // Common helpers
   onBackToDashboard: () => void;
   onCopyText: (text: string, label: string) => void;
+  onToast: (msg: string) => void;
 }
 
 function formatDateTime(iso: string): string {
@@ -272,6 +276,8 @@ export function AdminWorkspaceViews(props: AdminWorkspaceViewsProps) {
     isOwner,
     isLoading,
     currentAdminUid,
+    currentAdminEmail,
+    currentAdminName,
     usersById,
     orders,
     tickets,
@@ -369,6 +375,7 @@ export function AdminWorkspaceViews(props: AdminWorkspaceViewsProps) {
     onRejectRefundRequest,
     onBackToDashboard,
     onCopyText,
+    onToast,
   } = props;
 
   // Inline strict refund panel state for SMS Orders
@@ -1602,7 +1609,7 @@ export function AdminWorkspaceViews(props: AdminWorkspaceViewsProps) {
             <div className="flex items-center gap-2">
               <Activity className="w-4 h-4 text-[#6D28D9]" />
               <h3 className="text-sm font-extrabold text-slate-900">
-                Live Provider Health Monitor (5-min Auto Check)
+                Live Provider Health Monitor (30-min Auto Check)
               </h3>
             </div>
             <button
@@ -1706,6 +1713,13 @@ export function AdminWorkspaceViews(props: AdminWorkspaceViewsProps) {
             </button>
           </div>
         )}
+
+        <BiometricPasskeyCard
+          displayName={currentAdminName || currentAdminEmail}
+          email={currentAdminEmail}
+          role="owner"
+          onToast={onToast}
+        />
       </section>
     );
   }
@@ -1721,6 +1735,52 @@ export function AdminWorkspaceViews(props: AdminWorkspaceViewsProps) {
         onBackToDashboard={onBackToDashboard}
         onCopyText={onCopyText}
       />
+    );
+  }
+
+  // 8C. LOGIN SETTINGS (Staff & Owner)
+  if (activeSection === 'login-settings') {
+    return (
+      <section className="space-y-4">
+        <SectionTopBar
+          title="Login Settings"
+          subtitle="Manage Face ID / Biometrics quick unlock and login security for this device"
+          onBack={onBackToDashboard}
+        />
+
+        <BiometricPasskeyCard
+          displayName={currentAdminName || currentAdminEmail}
+          email={currentAdminEmail}
+          role={isOwner ? 'owner' : 'staff'}
+          onToast={onToast}
+        />
+
+        {isOwner && onOpenOwnerTotpSetup && (
+          <div className="bg-white border border-slate-200/80 rounded-3xl p-5 shadow-sm flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+            <div className="flex items-start gap-3">
+              <span className="w-10 h-10 rounded-2xl bg-[#EEFBF3] text-[#15803D] flex items-center justify-center shrink-0">
+                <ShieldCheck className="w-5 h-5" />
+              </span>
+              <div className="space-y-0.5">
+                <h3 className="text-sm font-bold text-slate-900">
+                  Owner Authenticator 2FA & Backup Codes
+                </h3>
+                <p className="text-xs text-slate-500">
+                  Manage your 6-digit Authenticator app TOTP verification for password logins.
+                </p>
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={onOpenOwnerTotpSetup}
+              className="min-h-[42px] px-4 rounded-xl bg-[#6D28D9] hover:bg-[#5B21B6] text-white text-xs font-bold inline-flex items-center justify-center gap-1.5 shrink-0 cursor-pointer"
+            >
+              <KeyRound className="w-4 h-4" />
+              <span>Configure 2FA</span>
+            </button>
+          </div>
+        )}
+      </section>
     );
   }
 

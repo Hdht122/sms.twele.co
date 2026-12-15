@@ -17,6 +17,7 @@ import {
 import { auth } from '../firebase';
 import { toUserFriendlyError } from '../lib/errorFormat';
 import { isValidUsername, normalizeUsername } from '../lib/usernameAuth';
+import { updateLocalBiometricDisplayName } from '../lib/webauthnClient';
 import type { UserProfile } from '../types';
 import { BiometricPasskeyCard } from './BiometricPasskeyCard';
 
@@ -153,6 +154,7 @@ export function ProfileView({
     setIsSaving(true);
     try {
       await onUpdateDisplayName(trimmed);
+      updateLocalBiometricDisplayName(userProfile.uid, trimmed);
       onCopyToast('Profile name updated');
     } catch (err) {
       onCopyToast(toUserFriendlyError(err, 'Unable to update profile name right now.'));
@@ -436,8 +438,13 @@ export function ProfileView({
         </div>
       </section>
 
-      {/* Biometric Sign-In (Face ID / Touch ID / Fingerprint / Windows Hello) */}
-      <BiometricPasskeyCard onToast={onCopyToast} />
+      {/* Login Settings: OPay-Style Face ID / Biometrics Toggle */}
+      <BiometricPasskeyCard
+        displayName={userProfile.displayName}
+        email={userProfile.email}
+        role="user"
+        onToast={onCopyToast}
+      />
 
       {/* Account Security */}
       <section className="bg-white border border-slate-100 shadow-sm rounded-3xl p-4 flex items-center justify-between gap-3">
