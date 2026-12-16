@@ -275,19 +275,41 @@ export interface OwnerProfitLedgerEntry {
   provider: string;
 }
 
+export interface PaystackBankOption {
+  name: string;
+  code: string;
+  slug: string;
+  type?: string;
+}
+
+export type OwnerPayoutStatus =
+  | 'pending'
+  | 'successful'
+  | 'failed'
+  | 'reversed'
+  | 'recorded'
+  | 'completed';
+
 export interface OwnerPayoutRequestRecord {
   id: string;
   reference: string;
   amountKobo: number;
   amountNgn: number;
+  feeKobo?: number;
   bankName: string;
+  bankCode?: string;
   accountNumber: string;
   accountName: string;
   note: string;
-  status: 'recorded' | 'completed';
+  status: OwnerPayoutStatus;
+  provider?: 'paystack' | 'manual';
+  transferCode?: string;
+  recipientCode?: string;
+  failureReason?: string | null;
   requestedByUid: string;
   requestedByEmail: string;
   createdAt: string;
+  completedAt?: string | null;
 }
 
 export interface OwnerProfitDashboardResponse {

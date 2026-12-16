@@ -204,6 +204,7 @@ export function AdminDashboardView({
     }
   });
   const [ownerProfitData, setOwnerProfitData] = useState<OwnerProfitDashboardResponse | null>(null);
+  const [openOwnerWithdrawModal, setOpenOwnerWithdrawModal] = useState(false);
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [dateRange, setDateRange] = useState<DateRangeKey>('7d');
   const [showNotifMenu, setShowNotifMenu] = useState(false);
@@ -1789,12 +1790,27 @@ export function AdminDashboardView({
                 {hideOwnerProfit
                   ? '₦••••••'
                   : formatNairaWhole(
-                      ownerProfitData?.summary?.allTimeProfitKobo ??
+                      ownerProfitData?.summary?.availableProfitBalanceKobo ??
+                        ownerProfitData?.summary?.allTimeProfitKobo ??
                         rangedProfitSummary?.totalGainKobo ??
                         0
                     )}
               </div>
               <ChevronRight className="w-4 h-4 text-purple-200 shrink-0" />
+            </div>
+            <div className="mt-2.5 pt-2 border-t border-white/15 flex items-center justify-between gap-2">
+              <span className="text-[11px] font-medium text-purple-100/90">Owner Balance</span>
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  setOpenOwnerWithdrawModal(true);
+                  navigateTo('profit');
+                }}
+                className="px-2.5 py-1 rounded-lg bg-white text-[#5B21B6] hover:bg-[#F5F3FF] text-[11px] font-extrabold transition-colors cursor-pointer"
+              >
+                Withdraw
+              </button>
             </div>
           </div>
         </div>
@@ -2579,6 +2595,8 @@ export function AdminDashboardView({
               onOpenPricing={() => navigateTo('pricing')}
               onBackToDashboard={() => navigateTo('dashboard')}
               onCopyToast={onCopyToast}
+              autoOpenWithdrawModal={openOwnerWithdrawModal}
+              onAutoOpenWithdrawHandled={() => setOpenOwnerWithdrawModal(false)}
             />
           ) : (
             <AdminWorkspaceViews

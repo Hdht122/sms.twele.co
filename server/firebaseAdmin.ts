@@ -3569,19 +3569,34 @@ export interface OwnerProfitLedgerEntryAdmin {
   provider: string;
 }
 
+export type OwnerPayoutStatusAdmin =
+  | 'pending'
+  | 'successful'
+  | 'failed'
+  | 'reversed'
+  | 'recorded'
+  | 'completed';
+
 export interface OwnerPayoutRequestAdmin {
   id: string;
   reference: string;
   amountKobo: number;
   amountNgn: number;
+  feeKobo?: number;
   bankName: string;
+  bankCode?: string;
   accountNumber: string;
   accountName: string;
   note: string;
-  status: 'recorded' | 'completed';
+  status: OwnerPayoutStatusAdmin;
+  provider?: 'paystack' | 'manual';
+  transferCode?: string;
+  recipientCode?: string;
+  failureReason?: string | null;
   requestedByUid: string;
   requestedByEmail: string;
   createdAt: string;
+  completedAt?: string | null;
 }
 
 export async function recordOwnerProfitEntryAdmin(input: {
@@ -3815,24 +3830,50 @@ export async function getOwnerProfitDashboardAdmin(): Promise<{
     .map((docSnap) => {
       const d = docSnap.data() || {};
       const amountKobo = Math.max(0, Math.round(Number(d.amountKobo ?? 0)));
+      const feeKobo = Math.max(0, Math.round(Number(d.feeKobo ?? 0)));
+      const rawStatus = String(d.status || 'recorded').toLowerCase();
+      let status: OwnerPayoutStatusAdmin = 'recorded';
+      if (
+        rawStatus === 'pending' ||
+        rawStatus === 'successful' ||
+        rawStatus === 'failed' ||
+        rawStatus === 'reversed' ||
+        rawStatus === 'completed' ||
+        rawStatus === 'recorded'
+      ) {
+        status = rawStatus;
+      } else if (rawStatus === 'success') {
+        status = 'successful';
+      }
       return {
         id: docSnap.id,
         reference: String(d.reference || docSnap.id),
         amountKobo,
         amountNgn: Math.round(amountKobo / 100),
+        feeKobo: feeKobo > 0 ? feeKobo : undefined,
         bankName: String(d.bankName || ''),
+        bankCode: d.bankCode ? String(d.bankCode) : undefined,
         accountNumber: String(d.accountNumber || ''),
         accountName: String(d.accountName || ''),
         note: String(d.note || ''),
-        status: d.status === 'completed' ? ('completed' as const) : ('recorded' as const),
+        status,
+        provider: d.provider === 'paystack' ? ('paystack' as const) : ('manual' as const),
+        transferCode: d.transferCode ? String(d.transferCode) : undefined,
+        recipientCode: d.recipientCode ? String(d.recipientCode) : undefined,
+        failureReason: typeof d.failureReason === 'string' && d.failureReason ? d.failureReason : null,
         requestedByUid: String(d.requestedByUid || ''),
         requestedByEmail: String(d.requestedByEmail || ''),
         createdAt: tsToIsoAdmin(d.createdAt),
+        completedAt: d.completedAt ? tsToIsoAdmin(d.completedAt) : null,
       };
     })
     .sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
 
-  const totalPayoutsKobo = payoutRequests.reduce((sum, p) => sum + p.amountKobo, 0);
+  // Failed and reversed transfers do NOT deduct from the Owner's available balance
+  const totalPayoutsKobo = payoutRequests.reduce(
+    (sum, p) => (p.status === 'failed' || p.status === 'reversed' ? sum : sum + p.amountKobo),
+    0
+  );
   const availableProfitBalanceKobo = Math.max(0, allTimeProfitKobo - totalPayoutsKobo);
 
   let totalCreditedKobo = 0;
@@ -3979,8 +4020,184 @@ export async function createOwnerPayoutRequestAdmin(input: {
     accountName,
     note,
     status: 'recorded',
+    provider: 'manual',
     requestedByUid: input.requestedByUid,
     requestedByEmail: input.requestedByEmail,
     createdAt: new Date().toISOString(),
+  };
+}
+
+export async function recordOwnerPaystackPayoutAdmin(input: {
+  reference: string;
+  amountKobo: number;
+  feeKobo: number;
+  bankName: string;
+  bankCode: string;
+  accountNumber: string;
+  accountName: string;
+  transferCode: string;
+  recipientCode: string;
+  status: 'pending' | 'successful';
+  note?: string;
+  requestedByUid: string;
+  requestedByEmail: string;
+}): Promise<OwnerPayoutRequestAdmin> {
+  if (!isAdminFirestoreConfigured()) {
+    throw new Error('Firebase Admin credentials are not configured on the server.');
+  }
+  const reference = input.reference.trim().slice(0, 128);
+  const amountKobo = Math.max(0, Math.round(Number(input.amountKobo)));
+  const amountNgn = Math.round(amountKobo / 100);
+  const feeKobo = Math.max(0, Math.round(Number(input.feeKobo || 0)));
+  const bankName = input.bankName.trim().slice(0, 80);
+  const bankCode = input.bankCode.trim().slice(0, 16);
+  const accountNumber = input.accountNumber.replace(/\D/g, '').slice(0, 16);
+  const accountName = input.accountName.trim().slice(0, 100);
+  const transferCode = input.transferCode.trim().slice(0, 80);
+  const recipientCode = input.recipientCode.trim().slice(0, 80);
+  const note = (input.note || 'Twele SMS Owner Withdrawal').trim().slice(0, 200);
+  const status: 'pending' | 'successful' = input.status === 'successful' ? 'successful' : 'pending';
+
+  const db = getAdminDb();
+  const docId = reference;
+  const nowIso = new Date().toISOString();
+
+  await db.collection('owner_payout_requests').doc(docId).set({
+    id: docId,
+    reference,
+    amountKobo,
+    amountNgn,
+    feeKobo,
+    bankName,
+    bankCode,
+    accountNumber,
+    accountName,
+    note,
+    status,
+    provider: 'paystack',
+    transferCode,
+    recipientCode,
+    failureReason: null,
+    requestedByUid: input.requestedByUid.trim().slice(0, 128),
+    requestedByEmail: input.requestedByEmail.trim().toLowerCase().slice(0, 128),
+    createdAt: FieldValue.serverTimestamp(),
+    updatedAt: FieldValue.serverTimestamp(),
+    ...(status === 'successful' ? { completedAt: FieldValue.serverTimestamp() } : {}),
+  });
+
+  await recordAdminActionLog({
+    actorUid: input.requestedByUid,
+    actorEmail: input.requestedByEmail,
+    actorRole: 'owner',
+    action: 'Owner Bank Transfer Initiated (Paystack)',
+    target: `${bankName} • ****${accountNumber.slice(-4)}`,
+    details: `Initiated ₦${amountNgn.toLocaleString()} transfer (${reference}, status: ${status.toUpperCase()}) to ${accountName}`,
+  }).catch(() => {});
+
+  return {
+    id: docId,
+    reference,
+    amountKobo,
+    amountNgn,
+    feeKobo,
+    bankName,
+    bankCode,
+    accountNumber,
+    accountName,
+    note,
+    status,
+    provider: 'paystack',
+    transferCode,
+    recipientCode,
+    failureReason: null,
+    requestedByUid: input.requestedByUid,
+    requestedByEmail: input.requestedByEmail,
+    createdAt: nowIso,
+    completedAt: status === 'successful' ? nowIso : null,
+  };
+}
+
+export async function updateOwnerPayoutStatusByReferenceAdmin(input: {
+  reference?: string;
+  transferCode?: string;
+  status: 'successful' | 'failed' | 'reversed';
+  failureReason?: string;
+}): Promise<{
+  updated: boolean;
+  id?: string;
+  previousStatus?: string;
+  status: 'successful' | 'failed' | 'reversed';
+}> {
+  if (!isAdminFirestoreConfigured()) {
+    return { updated: false, status: input.status };
+  }
+  const db = getAdminDb();
+  const col = db.collection('owner_payout_requests');
+  const cleanRef = String(input.reference || '').trim().slice(0, 128);
+  const cleanTransferCode = String(input.transferCode || '').trim().slice(0, 80);
+
+  let targetRef: FirebaseFirestore.DocumentReference | null = null;
+  let existingData: FirebaseFirestore.DocumentData | undefined;
+
+  if (cleanRef && /^[a-zA-Z0-9._-]{4,128}$/.test(cleanRef)) {
+    const directSnap = await col.doc(cleanRef).get();
+    if (directSnap.exists) {
+      targetRef = directSnap.ref;
+      existingData = directSnap.data();
+    } else {
+      const byRefSnap = await col.where('reference', '==', cleanRef).limit(1).get();
+      if (!byRefSnap.empty) {
+        targetRef = byRefSnap.docs[0].ref;
+        existingData = byRefSnap.docs[0].data();
+      }
+    }
+  }
+
+  if (!targetRef && cleanTransferCode) {
+    const byCodeSnap = await col.where('transferCode', '==', cleanTransferCode).limit(1).get();
+    if (!byCodeSnap.empty) {
+      targetRef = byCodeSnap.docs[0].ref;
+      existingData = byCodeSnap.docs[0].data();
+    }
+  }
+
+  if (!targetRef || !existingData) {
+    return { updated: false, status: input.status };
+  }
+
+  const previousStatus = String(existingData.status || 'pending').toLowerCase();
+  const reason = (input.failureReason || '').trim().slice(0, 240);
+
+  const patch: Record<string, unknown> = {
+    status: input.status,
+    updatedAt: FieldValue.serverTimestamp(),
+  };
+  if (input.status === 'successful') {
+    patch.completedAt = FieldValue.serverTimestamp();
+    patch.failureReason = null;
+  } else {
+    patch.failureReason =
+      reason ||
+      (input.status === 'reversed'
+        ? 'Transfer reversed by Paystack; funds returned to owner balance.'
+        : 'Transfer failed on Paystack; funds returned to owner balance.');
+  }
+
+  await targetRef.set(patch, { merge: true });
+
+  await recordAdminActionLog({
+    actorUid: 'system-paystack-webhook',
+    actorEmail: 'paystack-webhook@twelesms.internal',
+    actorRole: 'owner',
+    action: `Owner Bank Transfer ${input.status.toUpperCase()}`,
+    target: `${String(existingData.bankName || 'Bank')} • ****${String(existingData.accountNumber || '').slice(-4)}`,
+    details: `Paystack transfer ${String(existingData.reference || targetRef.id)} updated from ${previousStatus.toUpperCase()} to ${input.status.toUpperCase()}${reason ? ` (${reason})` : ''}`,
+  }).catch(() => {});
+
+  return {
+    updated: true,
+    id: targetRef.id,
+    previousStatus,
+    status: input.status,
   };
 }

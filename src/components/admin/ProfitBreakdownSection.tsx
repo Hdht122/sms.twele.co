@@ -1,5 +1,6 @@
-import { useMemo, useState, type FormEvent } from 'react';
+import { useEffect, useMemo, useState, type FormEvent } from 'react';
 import {
+  AlertCircle,
   ArrowDownLeft,
   ArrowLeft,
   ArrowUpRight,
@@ -10,8 +11,10 @@ import {
   Download,
   Eye,
   EyeOff,
+  Loader2,
   RefreshCw,
   Search,
+  ShieldCheck,
   TrendingUp,
   Wallet,
   X,
@@ -27,8 +30,10 @@ import {
   type DateRangeKey,
   type DirectoryEntry,
   type OwnerPayoutRequestRecord,
+  type OwnerPayoutStatus,
   type OwnerProfitDashboardResponse,
   type OwnerProfitLedgerEntry,
+  type PaystackBankOption,
   type SmsBalanceInfo,
 } from './adminTypes';
 
@@ -48,6 +53,8 @@ export interface ProfitBreakdownSectionProps {
   onOpenPricing: () => void;
   onBackToDashboard: () => void;
   onCopyToast?: (msg: string) => void;
+  autoOpenWithdrawModal?: boolean;
+  onAutoOpenWithdrawHandled?: () => void;
 }
 
 export interface ProfitSummarySnapshot {
@@ -203,6 +210,48 @@ function resolveRegionFlagFallback(regionRaw: string): { code: string; flag: str
   return { code: (regionRaw || 'GL').slice(0, 4).toUpperCase(), flag: '🌍' };
 }
 
+function computeTransferFeeNgn(amountNgn: number): number {
+  const naira = Math.max(0, Math.round(amountNgn || 0));
+  if (naira <= 0) return 0;
+  if (naira <= 5_000) return 10;
+  if (naira <= 50_000) return 25;
+  return 50;
+}
+
+function getPayoutStatusMeta(status: OwnerPayoutStatus): {
+  label: string;
+  badgeClass: string;
+} {
+  switch (status) {
+    case 'successful':
+    case 'completed':
+      return {
+        label: 'SUCCESSFUL',
+        badgeClass: 'bg-emerald-50 text-emerald-700 border-emerald-200',
+      };
+    case 'pending':
+      return {
+        label: 'PENDING',
+        badgeClass: 'bg-amber-50 text-amber-700 border-amber-200',
+      };
+    case 'failed':
+      return {
+        label: 'FAILED',
+        badgeClass: 'bg-rose-50 text-rose-700 border-rose-200',
+      };
+    case 'reversed':
+      return {
+        label: 'REVERSED',
+        badgeClass: 'bg-purple-50 text-[#6D28D9] border-purple-200',
+      };
+    default:
+      return {
+        label: 'RECORDED',
+        badgeClass: 'bg-slate-100 text-slate-700 border-slate-200',
+      };
+  }
+}
+
 export function ProfitBreakdownSection({
   ownerProfitData,
   orders,
@@ -216,6 +265,8 @@ export function ProfitBreakdownSection({
   onRefresh,
   onBackToDashboard,
   onCopyToast,
+  autoOpenWithdrawModal,
+  onAutoOpenWithdrawHandled,
 }: ProfitBreakdownSectionProps) {
   const [searchQuery, setSearchQuery] = useState('');
   const [copiedRef, setCopiedRef] = useState<string | null>(null);
@@ -224,16 +275,129 @@ export function ProfitBreakdownSection({
   const [isPayoutModalOpen, setIsPayoutModalOpen] = useState(false);
   const [isReceiveModalOpen, setIsReceiveModalOpen] = useState(false);
 
-  // Payout Form State
-  const [payoutAmountNgn, setPayoutAmountNgn] = useState('');
-  const [payoutBankName, setPayoutBankName] = useState<string>(platformSettings.bankName || 'Moniepoint');
+  // Paystack Owner Bank Transfer State
+  const [banks, setBanks] = useState<PaystackBankOption[]>([]);
+  const [banksLoading, setBanksLoading] = useState(false);
+  const [banksError, setBanksError] = useState<string | null>(null);
+  const [bankSearch, setBankSearch] = useState('');
+  const [selectedBankCode, setSelectedBankCode] = useState('');
   const [payoutAccountNumber, setPayoutAccountNumber] = useState('');
-  const [payoutAccountName, setPayoutAccountName] = useState('');
+  const [resolvedAccountName, setResolvedAccountName] = useState('');
+  const [resolvingAccount, setResolvingAccount] = useState(false);
+  const [resolveError, setResolveError] = useState<string | null>(null);
+  const [payoutAmountNgn, setPayoutAmountNgn] = useState('');
   const [payoutNote, setPayoutNote] = useState('');
+  const [payoutStep, setPayoutStep] = useState<'form' | 'confirm'>('form');
   const [payoutSubmitting, setPayoutSubmitting] = useState(false);
   const [payoutError, setPayoutError] = useState<string | null>(null);
   const [payoutSuccessMsg, setPayoutSuccessMsg] = useState<string | null>(null);
   const [localPayouts, setLocalPayouts] = useState<OwnerPayoutRequestRecord[]>([]);
+
+  // Allow parent Owner Dashboard Balance card to open the withdrawal modal directly
+  useEffect(() => {
+    if (autoOpenWithdrawModal) {
+      setPayoutError(null);
+      setPayoutSuccessMsg(null);
+      setPayoutStep('form');
+      setIsPayoutModalOpen(true);
+      onAutoOpenWithdrawHandled?.();
+    }
+  }, [autoOpenWithdrawModal, onAutoOpenWithdrawHandled]);
+
+  // Fetch Nigerian banks (commercial + microfinance) via protected Owner Paystack endpoint when modal opens
+  useEffect(() => {
+    if (!isPayoutModalOpen || banks.length > 0) return;
+    let cancelled = false;
+    setBanksLoading(true);
+    setBanksError(null);
+    adminApiFetch<{ ok?: boolean; banks?: PaystackBankOption[] }>('/api/owner/banks')
+      .then((res) => {
+        if (cancelled) return;
+        const list = Array.isArray(res.banks) ? res.banks : [];
+        setBanks(list);
+      })
+      .catch((err) => {
+        if (cancelled) return;
+        setBanksError(sanitizeAdminError(err, 'Unable to load Nigerian banks.'));
+      })
+      .finally(() => {
+        if (!cancelled) setBanksLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [isPayoutModalOpen, banks.length]);
+
+  // Automatically resolve Account Name via Paystack /bank/resolve as soon as 10 digits + bank selected
+  useEffect(() => {
+    if (!isPayoutModalOpen) return;
+    const cleanAcct = payoutAccountNumber.replace(/\D/g, '');
+    if (cleanAcct.length !== 10 || !selectedBankCode) {
+      setResolvedAccountName('');
+      setResolveError(null);
+      setResolvingAccount(false);
+      return;
+    }
+
+    let cancelled = false;
+    setResolvingAccount(true);
+    setResolveError(null);
+    setResolvedAccountName('');
+
+    const timer = window.setTimeout(() => {
+      adminApiFetch<{
+        ok?: boolean;
+        accountName?: string;
+        accountNumber?: string;
+        bankCode?: string;
+      }>(
+        `/api/owner/banks/resolve?account_number=${encodeURIComponent(
+          cleanAcct
+        )}&bank_code=${encodeURIComponent(selectedBankCode)}`
+      )
+        .then((res) => {
+          if (cancelled) return;
+          if (res.accountName) {
+            setResolvedAccountName(res.accountName);
+            setResolveError(null);
+          } else {
+            setResolvedAccountName('');
+            setResolveError('Could not verify account name for these bank details.');
+          }
+        })
+        .catch((err) => {
+          if (cancelled) return;
+          setResolvedAccountName('');
+          setResolveError(
+            sanitizeAdminError(
+              err,
+              'Could not verify this account number with the selected bank.'
+            )
+          );
+        })
+        .finally(() => {
+          if (!cancelled) setResolvingAccount(false);
+        });
+    }, 250);
+
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [isPayoutModalOpen, payoutAccountNumber, selectedBankCode]);
+
+  const selectedBank = useMemo(
+    () => banks.find((b) => b.code === selectedBankCode) || null,
+    [banks, selectedBankCode]
+  );
+
+  const filteredBanks = useMemo(() => {
+    const q = bankSearch.trim().toLowerCase();
+    if (!q) return banks;
+    return banks.filter(
+      (b) => b.name.toLowerCase().includes(q) || b.code.toLowerCase().includes(q)
+    );
+  }, [banks, bankSearch]);
 
   // Build strict SUCCESSFUL-only ledger (prefers authoritative backend ledger, falls back to local completed-only orders)
   const ledgerRows = useMemo<OwnerProfitLedgerEntry[]>(() => {
@@ -430,47 +594,107 @@ export function ProfitBreakdownSection({
     URL.revokeObjectURL(url);
   };
 
-  const handleSubmitPayout = async (e: FormEvent) => {
+  const availableOwnerBalanceNgn = Math.floor(
+    Math.max(0, summary.availableProfitBalanceKobo) / 100
+  );
+  const parsedPayoutAmountNgn = Math.round(
+    Number(payoutAmountNgn.replace(/,/g, '').trim()) || 0
+  );
+  const estimatedTransferFeeNgn = computeTransferFeeNgn(parsedPayoutAmountNgn);
+  const amountExceedsBalance =
+    parsedPayoutAmountNgn > 0 && parsedPayoutAmountNgn > availableOwnerBalanceNgn;
+
+  const canProceedToConfirm =
+    Boolean(selectedBank) &&
+    payoutAccountNumber.length === 10 &&
+    Boolean(resolvedAccountName) &&
+    !resolvingAccount &&
+    parsedPayoutAmountNgn >= 100 &&
+    !amountExceedsBalance;
+
+  const handleProceedToConfirm = (e: FormEvent) => {
     e.preventDefault();
     setPayoutError(null);
     setPayoutSuccessMsg(null);
-    const amountNum = Number(payoutAmountNgn.replace(/,/g, '').trim());
-    if (!Number.isFinite(amountNum) || amountNum < 100) {
-      setPayoutError('Enter a valid amount of at least ₦100.');
+
+    if (!selectedBank) {
+      setPayoutError('Please select a destination Nigerian bank.');
       return;
     }
-    if (!payoutBankName.trim() || !payoutAccountNumber.trim() || !payoutAccountName.trim()) {
-      setPayoutError('Please fill in bank name, account number, and account name.');
+    if (payoutAccountNumber.length !== 10) {
+      setPayoutError('Enter a valid 10-digit Nigerian account number.');
+      return;
+    }
+    if (resolvingAccount) {
+      setPayoutError('Please wait for account name verification to complete.');
+      return;
+    }
+    if (!resolvedAccountName) {
+      setPayoutError(
+        resolveError || 'Account name could not be verified. Check the bank and account number.'
+      );
+      return;
+    }
+    if (!Number.isFinite(parsedPayoutAmountNgn) || parsedPayoutAmountNgn < 100) {
+      setPayoutError('Enter a valid withdrawal amount of at least ₦100.');
+      return;
+    }
+    if (parsedPayoutAmountNgn > availableOwnerBalanceNgn) {
+      setPayoutError(
+        `Amount exceeds your available owner balance (₦${availableOwnerBalanceNgn.toLocaleString()}).`
+      );
       return;
     }
 
+    setPayoutStep('confirm');
+  };
+
+  const handleAuthorizeTransfer = async () => {
+    if (!selectedBank || !resolvedAccountName || payoutSubmitting) return;
+    setPayoutError(null);
+    setPayoutSuccessMsg(null);
     setPayoutSubmitting(true);
+
     try {
-      const res = await adminApiFetch<{ ok?: boolean; payout?: OwnerPayoutRequestRecord }>(
-        '/api/admin/owner/payout-requests',
-        {
-          method: 'POST',
-          body: JSON.stringify({
-            amountNgn: Math.round(amountNum),
-            bankName: payoutBankName.trim(),
-            accountNumber: payoutAccountNumber.trim(),
-            accountName: payoutAccountName.trim(),
-            note: payoutNote.trim(),
-          }),
-        }
-      );
+      const res = await adminApiFetch<{
+        ok?: boolean;
+        payout?: OwnerPayoutRequestRecord;
+        transfer?: { reference?: string; status?: string; message?: string };
+      }>('/api/owner/payout', {
+        method: 'POST',
+        body: JSON.stringify({
+          amountNgn: parsedPayoutAmountNgn,
+          bankCode: selectedBank.code,
+          bankName: selectedBank.name,
+          accountNumber: payoutAccountNumber,
+          accountName: resolvedAccountName,
+          note: payoutNote.trim() || 'Twele SMS Owner Withdrawal',
+        }),
+      });
+
       if (res.payout) {
         setLocalPayouts((prev) => [res.payout!, ...prev]);
       }
+
+      const refText = res.payout?.reference || res.transfer?.reference || 'Initiated';
+      const statusLabel = (res.payout?.status || res.transfer?.status || 'pending').toUpperCase();
       setPayoutSuccessMsg(
-        `Payout of ₦${Math.round(amountNum).toLocaleString()} recorded (${res.payout?.reference || 'Saved'}).`
+        `Transfer of ₦${parsedPayoutAmountNgn.toLocaleString()} to ${resolvedAccountName} initiated (${statusLabel} · Ref: ${refText}).`
+      );
+      onCopyToast?.(
+        `Withdrawal of ₦${parsedPayoutAmountNgn.toLocaleString()} sent via Paystack`
       );
       setPayoutAmountNgn('');
       setPayoutNote('');
-      onCopyToast?.('Owner payout recorded');
+      setPayoutStep('form');
       void onRefresh();
     } catch (err) {
-      setPayoutError(sanitizeAdminError(err, 'Unable to record payout right now.'));
+      const cleanErr = sanitizeAdminError(
+        err,
+        'Unable to initiate Paystack transfer. Owner balance was not deducted.'
+      );
+      setPayoutError(cleanErr);
+      onCopyToast?.(cleanErr);
     } finally {
       setPayoutSubmitting(false);
     }
@@ -525,10 +749,10 @@ export function ProfitBreakdownSection({
                 </button>
               </div>
               <div className="text-3xl sm:text-4xl font-extrabold tracking-tight tabular-nums">
-                {formatMoney(summary.allTimeProfitKobo)}
+                {formatMoney(summary.availableProfitBalanceKobo)}
               </div>
               <p className="text-xs text-purple-200 font-medium">
-                Net profit from successful completed orders only
+                Available owner profit balance · All-time net: {formatMoney(summary.allTimeProfitKobo)}
               </p>
             </div>
 
@@ -544,12 +768,13 @@ export function ProfitBreakdownSection({
               onClick={() => {
                 setPayoutError(null);
                 setPayoutSuccessMsg(null);
+                setPayoutStep('form');
                 setIsPayoutModalOpen(true);
               }}
               className="flex items-center justify-center gap-2.5 px-4 py-3.5 rounded-2xl bg-white text-[#5B21B6] hover:bg-[#F5F3FF] font-extrabold text-sm shadow-sm transition-all cursor-pointer active:scale-[0.99]"
             >
               <ArrowUpRight className="w-4 h-4 shrink-0" />
-              <span>Send Money Out</span>
+              <span>Withdraw to Bank</span>
             </button>
 
             <button
@@ -770,169 +995,482 @@ export function ProfitBreakdownSection({
         )}
       </section>
 
-      {/* Send Money Out (Payout / Withdrawal) Modal */}
+      {/* Owner Withdrawal Ledger */}
+      {mergedPayoutRequests.length > 0 && (
+        <section className="bg-white border border-slate-200/90 rounded-3xl shadow-xs overflow-hidden">
+          <div className="p-4 sm:p-5 border-b border-slate-100 flex items-center justify-between gap-3">
+            <div>
+              <h2 className="text-base sm:text-lg font-extrabold text-slate-900">
+                Owner Withdrawal Ledger
+              </h2>
+              <p className="text-xs text-slate-500 mt-0.5">
+                Live Paystack bank transfers and settlement statuses updated automatically via webhook.
+              </p>
+            </div>
+            <div className="text-right shrink-0">
+              <div className="text-[11px] font-semibold text-slate-400 uppercase tracking-wide">
+                Total Withdrawn
+              </div>
+              <div className="text-sm sm:text-base font-extrabold text-slate-900 tabular-nums">
+                {formatMoney(summary.totalPayoutsKobo)}
+              </div>
+            </div>
+          </div>
+
+          <div className="divide-y divide-slate-100">
+            {mergedPayoutRequests.slice(0, 15).map((p) => {
+              const dt = formatDateTime(p.createdAt);
+              const badge = getPayoutStatusMeta(p.status);
+              return (
+                <div
+                  key={p.id}
+                  className="p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 hover:bg-slate-50/70 transition-colors"
+                >
+                  <div className="min-w-0 space-y-1">
+                    <div className="flex items-center flex-wrap gap-2">
+                      <span className="font-bold text-slate-900 text-sm truncate">
+                        {p.accountName}
+                      </span>
+                      <span
+                        className={`px-2 py-0.5 rounded-md border text-[10px] font-extrabold tracking-wide ${badge.badgeClass}`}
+                      >
+                        {badge.label}
+                      </span>
+                    </div>
+                    <div className="text-xs text-slate-600 flex items-center flex-wrap gap-x-2 gap-y-0.5">
+                      <span className="font-semibold">{p.bankName}</span>
+                      <span className="text-slate-300">•</span>
+                      <span className="font-mono">{p.accountNumber}</span>
+                      <span className="text-slate-300">•</span>
+                      <span className="text-slate-400">
+                        {dt.date} · {dt.time}
+                      </span>
+                    </div>
+                    <div className="flex items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => handleCopyRef(p.reference)}
+                        className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-slate-100 hover:bg-[#F5F3FF] text-slate-600 hover:text-[#6D28D9] font-mono text-[11px] font-semibold cursor-pointer transition-colors"
+                      >
+                        <span>{p.reference}</span>
+                        {copiedRef === p.reference ? (
+                          <Check className="w-3 h-3 text-emerald-600" />
+                        ) : (
+                          <Copy className="w-3 h-3 opacity-60" />
+                        )}
+                      </button>
+                      {p.feeKobo ? (
+                        <span className="text-[11px] text-slate-400">
+                          Fee: {formatNairaProfit(p.feeKobo)}
+                        </span>
+                      ) : null}
+                    </div>
+                    {p.failureReason && (
+                      <div className="text-[11px] font-medium text-rose-600">
+                        {p.failureReason}
+                      </div>
+                    )}
+                  </div>
+
+                  <div className="text-left sm:text-right shrink-0">
+                    <div className="text-base font-extrabold text-slate-900 tabular-nums">
+                      {formatMoney(p.amountKobo)}
+                    </div>
+                    <div className="text-[11px] text-slate-400">
+                      {p.provider === 'paystack' ? 'Paystack Transfer' : 'Manual Payout'}
+                    </div>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        </section>
+      )}
+
+      {/* Owner-Only Paystack Bank Withdrawal Modal */}
       {isPayoutModalOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/50 backdrop-blur-xs">
-          <div className="bg-white rounded-3xl shadow-2xl border border-slate-200 w-full max-w-lg max-h-[90dvh] overflow-y-auto">
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/55 backdrop-blur-xs">
+          <div className="bg-white rounded-3xl shadow-2xl border border-slate-200 w-full max-w-lg max-h-[92dvh] overflow-y-auto">
             <div className="px-5 py-4 border-b border-slate-100 flex items-center justify-between">
               <div className="flex items-center gap-2.5">
                 <span className="w-9 h-9 rounded-xl bg-[#F5F3FF] text-[#6D28D9] flex items-center justify-center">
-                  <ArrowUpRight className="w-5 h-5" />
+                  <Building2 className="w-5 h-5" />
                 </span>
                 <div>
-                  <h3 className="text-base font-extrabold text-slate-900">Send Money Out</h3>
-                  <p className="text-xs text-slate-500">Owner Profit Payout &amp; Settlement Log</p>
+                  <h3 className="text-base font-extrabold text-slate-900">
+                    {payoutStep === 'confirm' ? 'Confirm Bank Transfer' : 'Withdraw to Bank'}
+                  </h3>
+                  <p className="text-xs text-slate-500">
+                    Owner-only instant NUBAN payout via Paystack Transfers
+                  </p>
                 </div>
               </div>
               <button
                 type="button"
-                onClick={() => setIsPayoutModalOpen(false)}
-                aria-label="Close modal"
-                className="w-9 h-9 rounded-xl hover:bg-slate-100 text-slate-500 flex items-center justify-center cursor-pointer"
+                disabled={payoutSubmitting}
+                onClick={() => {
+                  setIsPayoutModalOpen(false);
+                  setPayoutStep('form');
+                }}
+                aria-label="Close withdrawal modal"
+                className="w-9 h-9 rounded-xl hover:bg-slate-100 text-slate-500 flex items-center justify-center cursor-pointer disabled:opacity-50"
               >
                 <X className="w-5 h-5" />
               </button>
             </div>
 
-            <div className="p-5 space-y-5">
+            <div className="p-5 space-y-4">
+              {/* Available Owner Balance Banner */}
               <div className="rounded-2xl bg-[#F5F3FF] border border-[#DDD6FE] p-4 flex items-center justify-between gap-3">
                 <div>
-                  <div className="text-xs font-semibold text-[#5B21B6]">Available Net Profit</div>
+                  <div className="text-xs font-semibold text-[#5B21B6]">
+                    Available Owner Balance
+                  </div>
                   <div className="text-xl font-extrabold text-[#4C1D95] tabular-nums mt-0.5">
                     {formatMoney(summary.availableProfitBalanceKobo)}
                   </div>
                 </div>
                 <div className="text-right">
-                  <div className="text-[11px] font-medium text-slate-500">Total Logged Payouts</div>
+                  <div className="text-[11px] font-medium text-slate-500">Total Withdrawn</div>
                   <div className="text-sm font-bold text-slate-800 tabular-nums">
                     {formatMoney(summary.totalPayoutsKobo)}
                   </div>
                 </div>
               </div>
 
-              <form onSubmit={(e) => void handleSubmitPayout(e)} className="space-y-3.5">
-                <div>
-                  <label className="block text-xs font-bold text-slate-700 mb-1">
-                    Amount (NGN)
-                  </label>
-                  <input
-                    type="number"
-                    min={100}
-                    step={100}
-                    required
-                    value={payoutAmountNgn}
-                    onChange={(e) => setPayoutAmountNgn(e.target.value)}
-                    placeholder="e.g. 50000"
-                    className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 text-sm font-semibold focus:outline-none focus:ring-2 focus:ring-[#7C3AED]/30 focus:border-[#7C3AED]"
-                  />
+              {payoutSuccessMsg && (
+                <div className="p-3.5 rounded-2xl bg-emerald-50 border border-emerald-200 text-xs font-semibold text-emerald-800 flex items-start gap-2.5">
+                  <CheckCircle2 className="w-4 h-4 shrink-0 text-emerald-600 mt-0.5" />
+                  <span>{payoutSuccessMsg}</span>
                 </div>
+              )}
 
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                  <div>
-                    <label className="block text-xs font-bold text-slate-700 mb-1">
-                      Destination Bank
-                    </label>
-                    <input
-                      type="text"
+              {payoutError && (
+                <div className="p-3.5 rounded-2xl bg-rose-50 border border-rose-200 text-xs font-semibold text-rose-700 flex items-start gap-2.5">
+                  <AlertCircle className="w-4 h-4 shrink-0 text-rose-600 mt-0.5" />
+                  <span>{payoutError}</span>
+                </div>
+              )}
+
+              {payoutStep === 'form' ? (
+                <form onSubmit={handleProceedToConfirm} className="space-y-4">
+                  {/* Bank Selector with Quick Filter */}
+                  <div className="space-y-1.5">
+                    <div className="flex items-center justify-between">
+                      <label className="block text-xs font-bold text-slate-700">
+                        Destination Bank
+                      </label>
+                      {banksLoading && (
+                        <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-[#6D28D9]">
+                          <Loader2 className="w-3 h-3 animate-spin" />
+                          Loading banks...
+                        </span>
+                      )}
+                    </div>
+
+                    <div className="relative">
+                      <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                      <input
+                        type="text"
+                        value={bankSearch}
+                        onChange={(e) => setBankSearch(e.target.value)}
+                        placeholder="Filter banks (e.g. OPay, Moniepoint, GTBank, Kuda)..."
+                        className="w-full pl-8 pr-3 py-2 rounded-xl border border-slate-200 bg-slate-50 text-xs focus:outline-none focus:ring-2 focus:ring-[#7C3AED]/30 focus:border-[#7C3AED]"
+                      />
+                    </div>
+
+                    <select
                       required
-                      value={payoutBankName}
-                      onChange={(e) => setPayoutBankName(e.target.value)}
-                      placeholder="e.g. Moniepoint, GTBank"
-                      className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 text-sm focus:outline-none focus:ring-2 focus:ring-[#7C3AED]/30 focus:border-[#7C3AED]"
-                    />
+                      value={selectedBankCode}
+                      onChange={(e) => {
+                        setSelectedBankCode(e.target.value);
+                        setPayoutError(null);
+                      }}
+                      className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 bg-white text-sm font-semibold text-slate-900 focus:outline-none focus:ring-2 focus:ring-[#7C3AED]/30 focus:border-[#7C3AED]"
+                    >
+                      <option value="">
+                        {banksLoading
+                          ? 'Loading Nigerian banks...'
+                          : `Select a Nigerian bank (${filteredBanks.length})`}
+                      </option>
+                      {filteredBanks.map((bank) => (
+                        <option key={bank.code} value={bank.code}>
+                          {bank.name}
+                        </option>
+                      ))}
+                    </select>
+                    {banksError && (
+                      <p className="text-[11px] font-medium text-rose-600">{banksError}</p>
+                    )}
                   </div>
-                  <div>
-                    <label className="block text-xs font-bold text-slate-700 mb-1">
-                      Account Number
-                    </label>
+
+                  {/* 10-Digit NUBAN Account Number */}
+                  <div className="space-y-1.5">
+                    <div className="flex items-center justify-between">
+                      <label className="block text-xs font-bold text-slate-700">
+                        Account Number (10 digits)
+                      </label>
+                      <span
+                        className={`text-[11px] font-mono font-bold ${
+                          payoutAccountNumber.length === 10
+                            ? 'text-emerald-600'
+                            : 'text-slate-400'
+                        }`}
+                      >
+                        {payoutAccountNumber.length}/10
+                      </span>
+                    </div>
                     <input
                       type="text"
                       inputMode="numeric"
+                      maxLength={10}
                       required
                       value={payoutAccountNumber}
-                      onChange={(e) => setPayoutAccountNumber(e.target.value)}
-                      placeholder="10-digit account number"
-                      className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 text-sm font-mono focus:outline-none focus:ring-2 focus:ring-[#7C3AED]/30 focus:border-[#7C3AED]"
+                      onChange={(e) => {
+                        const digitsOnly = e.target.value.replace(/\D/g, '').slice(0, 10);
+                        setPayoutAccountNumber(digitsOnly);
+                        setPayoutError(null);
+                      }}
+                      placeholder="Enter 10-digit account number"
+                      className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 text-sm font-mono font-semibold tracking-wider focus:outline-none focus:ring-2 focus:ring-[#7C3AED]/30 focus:border-[#7C3AED]"
                     />
-                  </div>
-                </div>
 
-                <div>
-                  <label className="block text-xs font-bold text-slate-700 mb-1">
-                    Account Name
-                  </label>
-                  <input
-                    type="text"
-                    required
-                    value={payoutAccountName}
-                    onChange={(e) => setPayoutAccountName(e.target.value)}
-                    placeholder="Account holder full name"
-                    className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 text-sm focus:outline-none focus:ring-2 focus:ring-[#7C3AED]/30 focus:border-[#7C3AED]"
-                  />
-                </div>
+                    {/* Automatic Paystack Account Name Verification State */}
+                    {resolvingAccount && (
+                      <div className="flex items-center gap-2 px-3 py-2.5 rounded-xl bg-slate-50 border border-slate-200 text-xs font-semibold text-slate-600">
+                        <Loader2 className="w-3.5 h-3.5 animate-spin text-[#7C3AED] shrink-0" />
+                        <span>Verifying account name with Paystack...</span>
+                      </div>
+                    )}
 
-                <div>
-                  <label className="block text-xs font-bold text-slate-700 mb-1">
-                    Note (Optional)
-                  </label>
-                  <input
-                    type="text"
-                    value={payoutNote}
-                    onChange={(e) => setPayoutNote(e.target.value)}
-                    placeholder="e.g. Weekly profit withdrawal"
-                    className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 text-sm focus:outline-none focus:ring-2 focus:ring-[#7C3AED]/30 focus:border-[#7C3AED]"
-                  />
-                </div>
-
-                {payoutError && (
-                  <div className="p-3 rounded-xl bg-rose-50 border border-rose-200 text-xs font-semibold text-rose-700">
-                    {payoutError}
-                  </div>
-                )}
-
-                {payoutSuccessMsg && (
-                  <div className="p-3 rounded-xl bg-emerald-50 border border-emerald-200 text-xs font-semibold text-emerald-700 flex items-center gap-2">
-                    <CheckCircle2 className="w-4 h-4 shrink-0" />
-                    <span>{payoutSuccessMsg}</span>
-                  </div>
-                )}
-
-                <button
-                  type="submit"
-                  disabled={payoutSubmitting}
-                  className="w-full py-3 rounded-2xl bg-[#7C3AED] hover:bg-[#6D28D9] text-white font-extrabold text-sm shadow-sm transition-colors cursor-pointer disabled:opacity-60"
-                >
-                  {payoutSubmitting ? 'Recording Payout...' : 'Confirm Payout Withdrawal'}
-                </button>
-              </form>
-
-              {mergedPayoutRequests.length > 0 && (
-                <div className="pt-3 border-t border-slate-100 space-y-2">
-                  <div className="text-xs font-bold text-slate-700">Recent Payouts</div>
-                  <div className="space-y-2 max-h-44 overflow-y-auto">
-                    {mergedPayoutRequests.slice(0, 8).map((p) => (
-                      <div
-                        key={p.id}
-                        className="flex items-center justify-between gap-2 p-3 rounded-xl bg-slate-50 border border-slate-100 text-xs"
-                      >
+                    {!resolvingAccount && resolvedAccountName && (
+                      <div className="flex items-center gap-2 px-3.5 py-2.5 rounded-xl bg-emerald-50 border border-emerald-200 text-xs font-bold text-emerald-800">
+                        <ShieldCheck className="w-4 h-4 text-emerald-600 shrink-0" />
                         <div className="min-w-0">
-                          <div className="font-bold text-slate-900 truncate">
-                            {p.bankName} · {p.accountNumber}
+                          <div className="text-[10px] uppercase tracking-wider text-emerald-600 font-semibold">
+                            Verified Account Name
                           </div>
-                          <div className="text-[11px] text-slate-500 truncate">
-                            {p.accountName} · {p.reference}
-                          </div>
-                        </div>
-                        <div className="text-right shrink-0">
-                          <div className="font-extrabold text-slate-900 tabular-nums">
-                            {formatMoney(p.amountKobo)}
-                          </div>
-                          <div className="text-[10px] font-semibold text-emerald-700 uppercase">
-                            {p.status}
+                          <div className="truncate text-sm font-extrabold text-emerald-900">
+                            {resolvedAccountName}
                           </div>
                         </div>
                       </div>
-                    ))}
+                    )}
+
+                    {!resolvingAccount && resolveError && payoutAccountNumber.length === 10 && (
+                      <div className="flex items-start gap-2 px-3 py-2.5 rounded-xl bg-rose-50 border border-rose-200 text-xs font-semibold text-rose-700">
+                        <AlertCircle className="w-4 h-4 shrink-0 mt-0.5 text-rose-600" />
+                        <span>{resolveError}</span>
+                      </div>
+                    )}
+                  </div>
+
+                  {/* Withdrawal Amount (NGN) */}
+                  <div className="space-y-1.5">
+                    <div className="flex items-center justify-between gap-2">
+                      <label className="block text-xs font-bold text-slate-700">
+                        Amount to Withdraw (NGN)
+                      </label>
+                      {availableOwnerBalanceNgn >= 100 && (
+                        <div className="flex items-center gap-1">
+                          {[25, 50, 100].map((pct) => (
+                            <button
+                              key={pct}
+                              type="button"
+                              onClick={() => {
+                                const val = Math.floor((availableOwnerBalanceNgn * pct) / 100);
+                                setPayoutAmountNgn(val >= 100 ? String(val) : '');
+                                setPayoutError(null);
+                              }}
+                              className="px-2 py-0.5 rounded-lg bg-[#F5F3FF] hover:bg-[#EDE9FE] text-[#6D28D9] text-[10px] font-extrabold cursor-pointer transition-colors"
+                            >
+                              {pct === 100 ? 'MAX' : `${pct}%`}
+                            </button>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+
+                    <div className="relative">
+                      <span className="absolute left-3.5 top-1/2 -translate-y-1/2 text-sm font-extrabold text-slate-400">
+                        ₦
+                      </span>
+                      <input
+                        type="number"
+                        min={100}
+                        max={availableOwnerBalanceNgn > 0 ? availableOwnerBalanceNgn : undefined}
+                        step={1}
+                        required
+                        value={payoutAmountNgn}
+                        onChange={(e) => {
+                          setPayoutAmountNgn(e.target.value);
+                          setPayoutError(null);
+                        }}
+                        placeholder="e.g. 25000"
+                        className={`w-full pl-8 pr-3.5 py-2.5 rounded-xl border text-sm font-extrabold tabular-nums focus:outline-none focus:ring-2 ${
+                          amountExceedsBalance
+                            ? 'border-rose-300 text-rose-700 focus:ring-rose-200 focus:border-rose-500'
+                            : 'border-slate-200 text-slate-900 focus:ring-[#7C3AED]/30 focus:border-[#7C3AED]'
+                        }`}
+                      />
+                    </div>
+
+                    {amountExceedsBalance ? (
+                      <p className="text-[11px] font-semibold text-rose-600">
+                        Amount exceeds your available owner balance of ₦
+                        {availableOwnerBalanceNgn.toLocaleString()}.
+                      </p>
+                    ) : parsedPayoutAmountNgn >= 100 ? (
+                      <div className="flex items-center justify-between text-[11px] text-slate-500 px-1">
+                        <span>Estimated Paystack transfer fee</span>
+                        <span className="font-bold text-slate-700 tabular-nums">
+                          ₦{estimatedTransferFeeNgn.toLocaleString()}
+                        </span>
+                      </div>
+                    ) : null}
+                  </div>
+
+                  {/* Optional Narration */}
+                  <div className="space-y-1">
+                    <label className="block text-xs font-bold text-slate-700">
+                      Transfer Narration (Optional)
+                    </label>
+                    <input
+                      type="text"
+                      maxLength={100}
+                      value={payoutNote}
+                      onChange={(e) => setPayoutNote(e.target.value)}
+                      placeholder="Twele SMS Owner Withdrawal"
+                      className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 text-sm focus:outline-none focus:ring-2 focus:ring-[#7C3AED]/30 focus:border-[#7C3AED]"
+                    />
+                  </div>
+
+                  <button
+                    type="submit"
+                    disabled={!canProceedToConfirm}
+                    className="w-full py-3 rounded-2xl bg-[#7C3AED] hover:bg-[#6D28D9] text-white font-extrabold text-sm shadow-sm transition-colors cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed"
+                  >
+                    Review Transfer Summary
+                  </button>
+                </form>
+              ) : (
+                /* Step 2: Transfer Summary & Final Authorization */
+                <div className="space-y-4">
+                  <div className="rounded-2xl border border-slate-200 bg-slate-50/80 divide-y divide-slate-200/70 text-xs">
+                    <div className="p-3.5 flex items-center justify-between gap-3">
+                      <span className="text-slate-500 font-semibold">Account Name</span>
+                      <span className="font-extrabold text-slate-900 text-right">
+                        {resolvedAccountName}
+                      </span>
+                    </div>
+                    <div className="p-3.5 flex items-center justify-between gap-3">
+                      <span className="text-slate-500 font-semibold">Destination Bank</span>
+                      <span className="font-bold text-slate-900 text-right">
+                        {selectedBank?.name}
+                      </span>
+                    </div>
+                    <div className="p-3.5 flex items-center justify-between gap-3">
+                      <span className="text-slate-500 font-semibold">Account Number</span>
+                      <span className="font-mono font-bold text-slate-900">
+                        {payoutAccountNumber}
+                      </span>
+                    </div>
+                    <div className="p-3.5 flex items-center justify-between gap-3">
+                      <span className="text-slate-500 font-semibold">Withdrawal Amount</span>
+                      <span className="text-base font-extrabold text-[#6D28D9] tabular-nums">
+                        ₦{parsedPayoutAmountNgn.toLocaleString()}
+                      </span>
+                    </div>
+                    <div className="p-3.5 flex items-center justify-between gap-3">
+                      <span className="text-slate-500 font-semibold">Paystack Transfer Fee</span>
+                      <span className="font-bold text-slate-800 tabular-nums">
+                        ₦{estimatedTransferFeeNgn.toLocaleString()}
+                      </span>
+                    </div>
+                    <div className="p-3.5 flex items-center justify-between gap-3">
+                      <span className="text-slate-500 font-semibold">Narration</span>
+                      <span className="font-semibold text-slate-700 text-right truncate max-w-[220px]">
+                        {payoutNote.trim() || 'Twele SMS Owner Withdrawal'}
+                      </span>
+                    </div>
+                    <div className="p-3.5 flex items-center justify-between gap-3 bg-white rounded-b-2xl">
+                      <span className="text-slate-600 font-bold">Remaining Owner Balance</span>
+                      <span className="font-extrabold text-emerald-700 tabular-nums">
+                        ₦{Math.max(0, availableOwnerBalanceNgn - parsedPayoutAmountNgn).toLocaleString()}
+                      </span>
+                    </div>
+                  </div>
+
+                  <p className="text-[11px] text-slate-500 leading-relaxed px-1">
+                    Funds will be sent from your Paystack balance to the verified NUBAN account
+                    above. Your owner profit ledger is only deducted once Paystack confirms
+                    transfer initiation.
+                  </p>
+
+                  <div className="grid grid-cols-2 gap-2.5">
+                    <button
+                      type="button"
+                      disabled={payoutSubmitting}
+                      onClick={() => {
+                        setPayoutStep('form');
+                        setPayoutError(null);
+                      }}
+                      className="py-3 rounded-2xl border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 font-bold text-sm transition-colors cursor-pointer disabled:opacity-50"
+                    >
+                      Back
+                    </button>
+                    <button
+                      type="button"
+                      disabled={payoutSubmitting}
+                      onClick={() => void handleAuthorizeTransfer()}
+                      className="py-3 rounded-2xl bg-[#7C3AED] hover:bg-[#6D28D9] text-white font-extrabold text-sm shadow-sm inline-flex items-center justify-center gap-2 transition-colors cursor-pointer disabled:opacity-60"
+                    >
+                      {payoutSubmitting ? (
+                        <>
+                          <Loader2 className="w-4 h-4 animate-spin" />
+                          <span>Sending...</span>
+                        </>
+                      ) : (
+                        <span>Authorize Transfer</span>
+                      )}
+                    </button>
+                  </div>
+                </div>
+              )}
+
+              {/* Recent Withdrawals inside Modal */}
+              {mergedPayoutRequests.length > 0 && payoutStep === 'form' && (
+                <div className="pt-3 border-t border-slate-100 space-y-2">
+                  <div className="text-xs font-bold text-slate-700">Recent Withdrawals</div>
+                  <div className="space-y-2 max-h-44 overflow-y-auto">
+                    {mergedPayoutRequests.slice(0, 6).map((p) => {
+                      const badge = getPayoutStatusMeta(p.status);
+                      return (
+                        <div
+                          key={p.id}
+                          className="flex items-center justify-between gap-2 p-3 rounded-xl bg-slate-50 border border-slate-100 text-xs"
+                        >
+                          <div className="min-w-0">
+                            <div className="font-bold text-slate-900 truncate">
+                              {p.bankName} · {p.accountNumber}
+                            </div>
+                            <div className="text-[11px] text-slate-500 truncate">
+                              {p.accountName} · {p.reference}
+                            </div>
+                          </div>
+                          <div className="text-right shrink-0 space-y-1">
+                            <div className="font-extrabold text-slate-900 tabular-nums">
+                              {formatMoney(p.amountKobo)}
+                            </div>
+                            <span
+                              className={`inline-block px-1.5 py-0.5 rounded border text-[9px] font-extrabold ${badge.badgeClass}`}
+                            >
+                              {badge.label}
+                            </span>
+                          </div>
+                        </div>
+                      );
+                    })}
                   </div>
                 </div>
               )}

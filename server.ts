@@ -44,6 +44,7 @@ import {
   markUserEmailVerifiedAdmin,
   provisionVirtualChannelAdmin,
   recordAdminActionLog,
+  recordOwnerPaystackPayoutAdmin,
   recordVerificationMessageAdmin,
   refundFailedServiceOrder,
   refundOrderAndChannelAdmin,
@@ -56,6 +57,7 @@ import {
   settleCryptoTransactionAtomically,
   settleMonnifyDepositAtomically,
   settlePaystackTransactionAtomically,
+  updateOwnerPayoutStatusByReferenceAdmin,
   updateSupportTicketAdmin,
   updateUserProfileAdmin,
   updateVoiceRoutingAdmin,
@@ -146,17 +148,25 @@ import {
   verifyMonnifyWebhookSignature,
 } from './server/monnify.ts';
 import {
+  OWNER_PAYOUT_MAX_NGN,
+  OWNER_PAYOUT_MIN_NGN,
   PAYSTACK_GH_MAX_GHS,
   PAYSTACK_GH_MIN_GHS,
   PAYSTACK_MAX_DEPOSIT_NAIRA,
   PAYSTACK_MIN_DEPOSIT_NAIRA,
+  buildOwnerPayoutReference,
   buildPaystackMomoReference,
   buildPaystackReference,
+  computePaystackTransferFeeKobo,
+  createPaystackTransferRecipient,
   getGhsToNgnRate,
   getPaystackConfigStatus,
   initializePaystackGhanaMomo,
   initializePaystackTransaction,
+  initiatePaystackTransfer,
   isValidPaystackReference,
+  listPaystackNigerianBanks,
+  resolvePaystackBankAccount,
   verifyPaystackSignature,
   verifyPaystackTransaction,
 } from './server/paystack.ts';
@@ -797,8 +807,11 @@ async function startServer() {
         event?: string;
         data?: {
           reference?: string;
+          transfer_code?: string;
           status?: string;
           amount?: number;
+          reason?: string;
+          failures?: unknown;
         };
       };
 
@@ -811,8 +824,52 @@ async function startServer() {
       }
 
       const eventType = String(payload.event || '').trim();
+
+      // Handle Paystack Transfer Webhooks (Owner Bank Withdrawals)
+      if (
+        eventType === 'transfer.success' ||
+        eventType === 'transfer.failed' ||
+        eventType === 'transfer.reversed'
+      ) {
+        const transferRef = String(payload.data?.reference || '').trim();
+        const transferCode = String(payload.data?.transfer_code || '').trim();
+        const mappedStatus: 'successful' | 'failed' | 'reversed' =
+          eventType === 'transfer.success'
+            ? 'successful'
+            : eventType === 'transfer.reversed'
+              ? 'reversed'
+              : 'failed';
+        const failureReason =
+          typeof payload.data?.reason === 'string' && payload.data.reason.trim()
+            ? payload.data.reason.trim()
+            : undefined;
+
+        try {
+          const result = await updateOwnerPayoutStatusByReferenceAdmin({
+            reference: transferRef,
+            transferCode,
+            status: mappedStatus,
+            failureReason,
+          });
+          console.log(
+            `[Paystack Webhook] Processed ${eventType} for ref="${transferRef || transferCode}" (updated=${result.updated}, status=${result.status}).`
+          );
+          res.status(200).json({
+            ok: true,
+            event: eventType,
+            updated: result.updated,
+            status: result.status,
+          });
+        } catch (err) {
+          const message = err instanceof Error ? err.message : String(err);
+          console.error(`[Paystack Webhook] Transfer event error (${eventType}):`, message);
+          res.status(500).json({ error: 'Unable to update transfer status.' });
+        }
+        return;
+      }
+
       if (eventType !== 'charge.success') {
-        console.log(`[Paystack Webhook] Ignored non-charge.success event: ${eventType || 'unknown'}`);
+        console.log(`[Paystack Webhook] Ignored event: ${eventType || 'unknown'}`);
         res.status(200).json({ ok: true, ignored: true });
         return;
       }
@@ -2406,6 +2463,169 @@ async function startServer() {
       res.status(201).json({ ok: true, payout });
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Unable to record payout request.';
+      res.status(400).json({ error: msg });
+    }
+  });
+
+  // Strict Owner-Only Paystack Bank Transfers (403 Forbidden for Staff & Customers)
+  app.get('/api/owner/banks', verifyOwner, async (req, res) => {
+    try {
+      const forceRefresh = String(req.query.refresh || '') === '1';
+      const result = await listPaystackNigerianBanks(forceRefresh);
+      res.json({
+        ok: true,
+        banks: result.banks,
+        source: result.source,
+      });
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Unable to load Nigerian bank list.';
+      res.status(502).json({ error: msg });
+    }
+  });
+
+  app.get('/api/owner/banks/resolve', verifyOwner, async (req, res) => {
+    const accountNumber = String(req.query.account_number || '').replace(/\D/g, '');
+    const bankCode = String(req.query.bank_code || '').trim();
+
+    if (!/^\d{10}$/.test(accountNumber)) {
+      res.status(400).json({ error: 'Enter a valid 10-digit Nigerian account number.' });
+      return;
+    }
+    if (!/^[a-zA-Z0-9_-]{2,16}$/.test(bankCode)) {
+      res.status(400).json({ error: 'Select a valid bank before verifying account details.' });
+      return;
+    }
+
+    try {
+      const resolved = await resolvePaystackBankAccount({ accountNumber, bankCode });
+      res.json({
+        ok: true,
+        accountNumber: resolved.accountNumber,
+        accountName: resolved.accountName,
+        bankCode: resolved.bankCode,
+      });
+    } catch (err) {
+      const msg =
+        err instanceof Error
+          ? err.message
+          : 'Unable to resolve this account name. Please double-check the account number and bank.';
+      res.status(400).json({ error: msg });
+    }
+  });
+
+  app.post('/api/owner/payout', verifyOwner, async (req, res) => {
+    if (!isAdminFirestoreConfigured()) {
+      res.status(503).json({
+        code: 'ADMIN_SDK_NOT_CONFIGURED',
+        error: 'The admin database connection is not configured on this server yet.',
+      });
+      return;
+    }
+
+    const ownerUser = res.locals.ownerUser as VerifiedAdminToken;
+    const body = (req.body || {}) as Record<string, unknown>;
+    const rawAmountNgn = Number(body.amountNgn);
+    const amountNgn = Math.round(rawAmountNgn);
+    const bankCode = typeof body.bankCode === 'string' ? body.bankCode.trim() : '';
+    const bankNameInput = typeof body.bankName === 'string' ? body.bankName.trim() : '';
+    const accountNumber =
+      typeof body.accountNumber === 'string' ? body.accountNumber.replace(/\D/g, '') : '';
+    const accountNameInput = typeof body.accountName === 'string' ? body.accountName.trim() : '';
+    const note = typeof body.note === 'string' ? body.note.trim().slice(0, 120) : '';
+
+    if (
+      !Number.isFinite(rawAmountNgn) ||
+      amountNgn < OWNER_PAYOUT_MIN_NGN ||
+      amountNgn > OWNER_PAYOUT_MAX_NGN
+    ) {
+      res.status(400).json({
+        error: `Enter a valid withdrawal amount between ₦${OWNER_PAYOUT_MIN_NGN.toLocaleString()} and ₦${OWNER_PAYOUT_MAX_NGN.toLocaleString()}.`,
+      });
+      return;
+    }
+    if (!/^\d{10}$/.test(accountNumber)) {
+      res.status(400).json({ error: 'Account number must be exactly 10 digits.' });
+      return;
+    }
+    if (!/^[a-zA-Z0-9_-]{2,16}$/.test(bankCode)) {
+      res.status(400).json({ error: 'Please select a valid destination bank.' });
+      return;
+    }
+    if (accountNameInput.length < 2) {
+      res.status(400).json({ error: 'Please verify the destination account name before transferring.' });
+      return;
+    }
+
+    const amountKobo = amountNgn * 100;
+    const feeKobo = computePaystackTransferFeeKobo(amountNgn);
+
+    try {
+      // 1. Authoritative server-side check against Owner available balance
+      const profitDashboard = await getOwnerProfitDashboardAdmin();
+      const availableKobo = Math.max(0, profitDashboard.summary.availableProfitBalanceKobo);
+      if (amountKobo > availableKobo) {
+        res.status(400).json({
+          error: `Insufficient owner balance. Available balance is ₦${Math.floor(
+            availableKobo / 100
+          ).toLocaleString()}.`,
+        });
+        return;
+      }
+
+      // 2. Create Paystack Transfer Recipient (type: nuban, currency: NGN)
+      const recipient = await createPaystackTransferRecipient({
+        name: accountNameInput,
+        accountNumber,
+        bankCode,
+      });
+
+      // 3. Initiate Paystack Transfer (source: balance, amount in kobo)
+      const reference = buildOwnerPayoutReference();
+      const transfer = await initiatePaystackTransfer({
+        amountKobo,
+        recipientCode: recipient.recipientCode,
+        reference,
+        reason: note || 'Twele SMS Owner Withdrawal',
+      });
+
+      // 4. Only after Paystack succeeds in initiating the transfer, record & deduct from Owner ledger
+      const ledgerStatus: 'pending' | 'successful' =
+        transfer.status === 'success' ? 'successful' : 'pending';
+
+      const payout = await recordOwnerPaystackPayoutAdmin({
+        reference: transfer.reference,
+        amountKobo: transfer.amountKobo,
+        feeKobo,
+        bankName: recipient.bankName || bankNameInput || `Bank (${bankCode})`,
+        bankCode: recipient.bankCode || bankCode,
+        accountNumber: recipient.accountNumber || accountNumber,
+        accountName: recipient.name || accountNameInput,
+        transferCode: transfer.transferCode,
+        recipientCode: recipient.recipientCode,
+        status: ledgerStatus,
+        note: note || 'Twele SMS Owner Withdrawal',
+        requestedByUid: ownerUser.uid,
+        requestedByEmail: ownerUser.email,
+      });
+
+      res.status(201).json({
+        ok: true,
+        payout,
+        transfer: {
+          reference: transfer.reference,
+          transferCode: transfer.transferCode,
+          status: ledgerStatus,
+          feeKobo,
+          message: transfer.message,
+        },
+      });
+    } catch (err) {
+      // Paystack failure / insufficient Paystack balance: DO NOT deduct or record in Owner ledger
+      const msg =
+        err instanceof Error
+          ? err.message
+          : 'Unable to initiate Paystack bank transfer right now.';
+      console.error('[OwnerPayoutAPI] POST /api/owner/payout failed (ledger NOT deducted):', msg);
       res.status(400).json({ error: msg });
     }
   });
