@@ -74,6 +74,21 @@ export interface OrderRecord {
   createdAt: string;
 }
 
+export interface WalletTransactionRecord {
+  id: string;
+  reference: string;
+  kind: 'deposit' | 'bill';
+  direction: 'credit' | 'debit';
+  title: string;
+  subtitle: string;
+  provider: string;
+  amountKobo: number;
+  status: string;
+  fulfillmentLabel?: string | null;
+  fulfillmentCode?: string | null;
+  createdAt: string;
+}
+
 export type SupportTicketType = 'complaint' | 'wholesale';
 
 export interface SupportTicket {

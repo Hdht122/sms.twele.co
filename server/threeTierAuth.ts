@@ -250,7 +250,7 @@ function buildUserVerificationEmail(params: {
     'Thank you,',
     'TweleSMS Security Team',
     '',
-    'Rent or buy virtual numbers for instant OTP verification, buy airtime and mobile data, subscribe to cable TV, recharge prepaid electricity meters, and purchase gift cards with TweleSMS.',
+    'Rent or buy virtual numbers for instant OTP verification, buy airtime and mobile data, subscribe to cable TV, and recharge prepaid electricity meters with TweleSMS.',
   ].join('\n');
 
   const html = buildTweleEmailShell({
@@ -272,7 +272,7 @@ function buildUserVerificationEmail(params: {
       </p>
       <hr style="border: none; border-top: 1px solid #f1f5f9; margin: 18px 0;" />
       <p style="font-size: 12px; color: #64748b; line-height: 1.6; margin: 0;">
-        Rent or buy virtual numbers for instant OTP verification, buy airtime and mobile data, subscribe to cable TV, recharge prepaid electricity meters, and purchase gift cards with TweleSMS.
+        Rent or buy virtual numbers for instant OTP verification, buy airtime and mobile data, subscribe to cable TV, and recharge prepaid electricity meters with TweleSMS.
       </p>
     `.trim(),
   });

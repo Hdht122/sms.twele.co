@@ -1,22 +1,41 @@
-import { useState } from 'react';
-import { ArrowLeft, Check, Copy, History, Receipt } from 'lucide-react';
+import { useMemo, useState } from 'react';
+import {
+  ArrowDownLeft,
+  ArrowLeft,
+  ArrowUpRight,
+  Check,
+  Copy,
+  History,
+  Receipt,
+  Smartphone,
+  Wallet,
+  Zap,
+} from 'lucide-react';
 import { COUNTRY_OPTIONS, formatNaira } from '../lib/catalog';
 import { formatRelativeTime } from '../lib/codeExtractor';
 import { OrderReceiptModal, ServiceBrandLogo } from './OrderReceiptModal';
-import type { OrderRecord, VerificationMessage } from '../types';
+import type { OrderRecord, VerificationMessage, WalletTransactionRecord } from '../types';
+
+type HistoryFilter = 'all' | 'sms' | 'deposits' | 'bills';
 
 interface OrderHistoryViewProps {
   orders: OrderRecord[];
   messages: VerificationMessage[];
+  walletTransactions?: WalletTransactionRecord[];
   onOpenChannel: (channelId: string) => void;
   onCopyToast: (msg: string) => void;
   onGoBuyNumber: () => void;
   onBackHome?: () => void;
 }
 
+type UnifiedHistoryItem =
+  | { kind: 'sms'; createdAt: string; order: OrderRecord }
+  | { kind: 'wallet'; createdAt: string; tx: WalletTransactionRecord };
+
 export function OrderHistoryView({
   orders,
   messages,
+  walletTransactions = [],
   onOpenChannel,
   onCopyToast,
   onGoBuyNumber,
@@ -24,6 +43,7 @@ export function OrderHistoryView({
 }: OrderHistoryViewProps) {
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [receiptOrder, setReceiptOrder] = useState<OrderRecord | null>(null);
+  const [filter, setFilter] = useState<HistoryFilter>('all');
 
   const handleCopy = (e: React.MouseEvent, id: string, text: string, label: string) => {
     e.stopPropagation();
@@ -38,6 +58,47 @@ export function OrderHistoryView({
         (m) => m.channelId === receiptOrder.channelId && Boolean(m.extractedCode)
       ) || null
     : null;
+
+  const depositsCount = useMemo(
+    () => walletTransactions.filter((t) => t.kind === 'deposit').length,
+    [walletTransactions]
+  );
+  const billsCount = useMemo(
+    () => walletTransactions.filter((t) => t.kind === 'bill').length,
+    [walletTransactions]
+  );
+
+  const visibleItems = useMemo<UnifiedHistoryItem[]>(() => {
+    const items: UnifiedHistoryItem[] = [];
+    if (filter === 'all' || filter === 'sms') {
+      for (const order of orders) {
+        items.push({ kind: 'sms', createdAt: order.createdAt, order });
+      }
+    }
+    if (filter === 'all' || filter === 'deposits') {
+      for (const tx of walletTransactions) {
+        if (tx.kind === 'deposit') {
+          items.push({ kind: 'wallet', createdAt: tx.createdAt, tx });
+        }
+      }
+    }
+    if (filter === 'all' || filter === 'bills') {
+      for (const tx of walletTransactions) {
+        if (tx.kind === 'bill') {
+          items.push({ kind: 'wallet', createdAt: tx.createdAt, tx });
+        }
+      }
+    }
+    items.sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
+    return items;
+  }, [orders, walletTransactions, filter]);
+
+  const filterTabs: Array<{ id: HistoryFilter; label: string; count: number }> = [
+    { id: 'all', label: 'All Activity', count: orders.length + walletTransactions.length },
+    { id: 'sms', label: 'SMS Numbers', count: orders.length },
+    { id: 'deposits', label: 'Deposits', count: depositsCount },
+    { id: 'bills', label: 'Bills & Airtime', count: billsCount },
+  ];
 
   return (
     <div className="max-w-3xl mx-auto px-4 py-5 space-y-4 pb-24">
@@ -54,9 +115,11 @@ export function OrderHistoryView({
 
       <div className="flex items-center justify-between gap-3">
         <div>
-          <h1 className="text-xl font-bold text-slate-900 font-display">Order History</h1>
+          <h1 className="text-xl font-bold text-slate-900 font-display">
+            Transactions &amp; Orders
+          </h1>
           <p className="text-xs text-slate-500">
-            Tap any order to view its official TweleSMS receipt, OTP code, or refund status.
+            Wallet deposits, utility bill receipts, and SMS verification history.
           </p>
         </div>
 
@@ -69,17 +132,193 @@ export function OrderHistoryView({
         </button>
       </div>
 
-      {orders.length === 0 ? (
+      {/* Ledger Category Tabs */}
+      <div className="flex items-center gap-1.5 overflow-x-auto pb-1">
+        {filterTabs.map((tab) => {
+          const active = filter === tab.id;
+          return (
+            <button
+              key={tab.id}
+              type="button"
+              onClick={() => setFilter(tab.id)}
+              className={`inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold rounded-xl border whitespace-nowrap cursor-pointer transition-colors ${
+                active
+                  ? 'bg-[#7C3AED] text-white border-[#7C3AED] shadow-xs'
+                  : 'bg-white text-slate-700 border-slate-200 hover:border-[#C4B5FD]'
+              }`}
+            >
+              <span>{tab.label}</span>
+              <span
+                className={`text-[10px] font-mono px-1.5 py-0.5 rounded-md ${
+                  active ? 'bg-white/20 text-white' : 'bg-slate-100 text-slate-600'
+                }`}
+              >
+                {tab.count}
+              </span>
+            </button>
+          );
+        })}
+      </div>
+
+      {visibleItems.length === 0 ? (
         <div className="bg-white border border-slate-200 shadow-xs rounded-2xl p-8 text-center space-y-3">
           <History className="w-8 h-8 text-[#7C3AED] mx-auto" />
-          <div className="text-sm font-semibold text-slate-900">No orders yet</div>
+          <div className="text-sm font-semibold text-slate-900">
+            {filter === 'deposits'
+              ? 'No wallet deposits yet'
+              : filter === 'bills'
+                ? 'No airtime or bill transactions yet'
+                : 'No transactions yet'}
+          </div>
           <p className="text-xs text-slate-500">
-            Rent your first virtual number from Home to see order receipts here.
+            {filter === 'deposits'
+              ? 'Tap Add Money on Home to fund your wallet via Paystack, Moniepoint, or Crypto.'
+              : filter === 'bills'
+                ? 'Airtime, mobile data, cable TV, and electricity purchases will appear here.'
+                : 'Fund your wallet or buy a virtual number from Home to see transaction receipts here.'}
           </p>
         </div>
       ) : (
         <div className="space-y-3">
-          {orders.map((order) => {
+          {visibleItems.map((item) => {
+            if (item.kind === 'wallet') {
+              const { tx } = item;
+              const isCredit = tx.direction === 'credit';
+              const normStatus = tx.status.toLowerCase();
+              const isSuccess =
+                normStatus === 'success' ||
+                normStatus === 'completed' ||
+                normStatus === 'credited';
+              const isRefunded = normStatus === 'refunded' || normStatus === 'failed';
+              const statusLabel = isSuccess
+                ? isCredit
+                  ? 'Credited'
+                  : 'Successful'
+                : normStatus === 'refunded'
+                  ? 'Refunded'
+                  : normStatus === 'failed'
+                    ? 'Failed'
+                    : 'Pending';
+              const statusClass = isSuccess
+                ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                : isRefunded
+                  ? 'bg-[#F5F3FF] text-[#6D28D9] border-[#DDD6FE]'
+                  : 'bg-amber-50 text-amber-800 border-amber-200';
+
+              return (
+                <div
+                  key={tx.id}
+                  className="bg-white border border-slate-200 shadow-xs rounded-2xl p-4 space-y-3"
+                >
+                  <div className="flex items-start justify-between gap-3">
+                    <div className="flex items-start gap-3 min-w-0">
+                      <div
+                        className={`w-10 h-10 rounded-xl flex items-center justify-center shrink-0 ${
+                          isCredit
+                            ? 'bg-emerald-50 text-emerald-600'
+                            : 'bg-[#F5F3FF] text-[#7C3AED]'
+                        }`}
+                      >
+                        {isCredit ? (
+                          <ArrowDownLeft className="w-5 h-5" />
+                        ) : tx.title.toLowerCase().includes('electr') ? (
+                          <Zap className="w-5 h-5" />
+                        ) : tx.kind === 'bill' ? (
+                          <Smartphone className="w-5 h-5" />
+                        ) : (
+                          <Wallet className="w-5 h-5" />
+                        )}
+                      </div>
+                      <div className="min-w-0">
+                        <div className="text-sm font-bold text-slate-900 truncate">{tx.title}</div>
+                        <div className="text-xs text-slate-500 truncate">{tx.subtitle}</div>
+                        <div className="mt-1 flex items-center gap-1.5 text-[11px] font-mono text-slate-400">
+                          <span className="truncate max-w-[180px] sm:max-w-[260px]">
+                            Ref: {tx.reference}
+                          </span>
+                          <button
+                            type="button"
+                            onClick={(e) =>
+                              handleCopy(e, `ref-${tx.id}`, tx.reference, 'Reference copied')
+                            }
+                            aria-label="Copy transaction reference"
+                            className="p-0.5 text-slate-400 hover:text-[#7C3AED] cursor-pointer"
+                          >
+                            {copiedId === `ref-${tx.id}` ? (
+                              <Check className="w-3 h-3 text-emerald-600" />
+                            ) : (
+                              <Copy className="w-3 h-3" />
+                            )}
+                          </button>
+                        </div>
+                      </div>
+                    </div>
+
+                    <div className="text-right shrink-0 space-y-1">
+                      <span
+                        className={`inline-block px-2.5 py-0.5 text-[11px] font-semibold rounded-full border ${statusClass}`}
+                      >
+                        {statusLabel}
+                      </span>
+                      <div
+                        className={`text-sm font-mono font-bold tabular-nums flex items-center justify-end gap-0.5 ${
+                          isCredit ? 'text-emerald-700' : 'text-slate-900'
+                        }`}
+                      >
+                        {isCredit ? '+' : '-'}
+                        {formatNaira(tx.amountKobo)}
+                      </div>
+                    </div>
+                  </div>
+
+                  {tx.fulfillmentCode && (
+                    <div className="bg-[#F5F3FF] border border-[#DDD6FE] rounded-xl px-3 py-2 flex items-center justify-between gap-2 text-xs">
+                      <div className="min-w-0">
+                        <span className="text-[11px] font-semibold text-[#6D28D9]">
+                          {tx.fulfillmentLabel || 'Token / PIN'}:{' '}
+                        </span>
+                        <span className="font-mono font-bold text-slate-900 break-all">
+                          {tx.fulfillmentCode}
+                        </span>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={(e) =>
+                          handleCopy(
+                            e,
+                            `code-${tx.id}`,
+                            tx.fulfillmentCode || '',
+                            'Token copied'
+                          )
+                        }
+                        className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-bold text-white bg-[#7C3AED] hover:bg-[#6D28D9] rounded-lg cursor-pointer shrink-0"
+                      >
+                        {copiedId === `code-${tx.id}` ? (
+                          <Check className="w-3 h-3" />
+                        ) : (
+                          <Copy className="w-3 h-3" />
+                        )}
+                        <span>{copiedId === `code-${tx.id}` ? 'Copied' : 'Copy'}</span>
+                      </button>
+                    </div>
+                  )}
+
+                  <div className="pt-2 border-t border-slate-100 flex items-center justify-between text-xs text-slate-500">
+                    <span className="font-mono">{formatRelativeTime(tx.createdAt)}</span>
+                    <span className="inline-flex items-center gap-1 text-[11px] font-medium text-slate-500">
+                      {isCredit ? (
+                        <ArrowDownLeft className="w-3 h-3 text-emerald-600" />
+                      ) : (
+                        <ArrowUpRight className="w-3 h-3 text-[#7C3AED]" />
+                      )}
+                      <span>{isCredit ? 'Wallet Credit' : 'Wallet Debit'}</span>
+                    </span>
+                  </div>
+                </div>
+              );
+            }
+
+            const { order } = item;
             const otpMsg = messages.find(
               (m) => m.channelId === order.channelId && Boolean(m.extractedCode)
             );

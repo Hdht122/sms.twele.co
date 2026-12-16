@@ -46,6 +46,7 @@ import type {
   UserProfile,
   VerificationMessage,
   VoiceRouting,
+  WalletTransactionRecord,
 } from '../types';
 
 function makeId(prefix: string): string {
@@ -127,6 +128,7 @@ export interface ServerWorkspaceSnapshot {
   messages: VerificationMessage[];
   orders: OrderRecord[];
   tickets: SupportTicket[];
+  walletTransactions: WalletTransactionRecord[];
   platformSettings: PlatformSettings;
 }
 
@@ -142,6 +144,7 @@ export async function fetchUserWorkspaceFromServer(): Promise<ServerWorkspaceSna
         messages: Array.isArray(data.messages) ? data.messages : [],
         orders: Array.isArray(data.orders) ? data.orders : [],
         tickets: Array.isArray(data.tickets) ? data.tickets : [],
+        walletTransactions: Array.isArray(data.walletTransactions) ? data.walletTransactions : [],
         platformSettings: data.platformSettings,
       };
     }

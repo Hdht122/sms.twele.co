@@ -29,6 +29,7 @@ import {
   getAdminPaymentsData,
   getAdminTicketsData,
   getAdminUsersData,
+  getCryptoTransactionByOrderId,
   getOwnerProfitDashboardAdmin,
   getPlatformPricingAdmin,
   getStoredMoniepointAccount,
@@ -127,8 +128,9 @@ import {
   CRYPTO_MAX_DEPOSIT_USD,
   CRYPTO_MIN_DEPOSIT_USD,
   buildCryptoOrderId,
-  createNowPaymentsInvoice,
+  createNowPaymentsDirectPayment,
   getCryptoConfigStatus,
+  getNowPaymentsPaymentStatus,
   getUsdToNgnRate,
   isValidCryptoOrderId,
   normalizeAllowedCryptoPayCurrency,
@@ -4267,15 +4269,43 @@ async function startServer() {
       return;
     }
 
+    const pricing = isAdminFirestoreConfigured()
+      ? await getPlatformPricingAdmin().catch(() => null)
+      : null;
+    const usdRate =
+      pricing && Number.isFinite(pricing.exchangeRateNgn) && pricing.exchangeRateNgn >= 500
+        ? pricing.exchangeRateNgn
+        : getUsdToNgnRate();
+
+    const rawNaira = req.body?.amountNaira;
     const rawUsd = req.body?.amountUsd ?? req.body?.amount;
-    const amountUsd = Math.round(Number(rawUsd) * 100) / 100;
+
+    let amountUsd = 0;
+    let creditAmountNaira = 0;
+
+    if (rawNaira !== undefined && rawNaira !== null && String(rawNaira).trim() !== '') {
+      const parsedNaira = Math.round(Number(rawNaira));
+      if (!Number.isFinite(parsedNaira) || parsedNaira <= 0) {
+        res.status(400).json({ error: 'Enter a valid Naira deposit amount.' });
+        return;
+      }
+      creditAmountNaira = parsedNaira;
+      amountUsd = Math.round((parsedNaira / usdRate) * 100) / 100;
+    } else {
+      amountUsd = Math.round(Number(rawUsd) * 100) / 100;
+      creditAmountNaira = Math.round(amountUsd * usdRate);
+    }
+
+    const minNaira = Math.ceil(CRYPTO_MIN_DEPOSIT_USD * usdRate);
+    const maxNaira = Math.floor(CRYPTO_MAX_DEPOSIT_USD * usdRate);
+
     if (
       !Number.isFinite(amountUsd) ||
       amountUsd < CRYPTO_MIN_DEPOSIT_USD ||
       amountUsd > CRYPTO_MAX_DEPOSIT_USD
     ) {
       res.status(400).json({
-        error: `Crypto deposit must be between $${CRYPTO_MIN_DEPOSIT_USD} and $${CRYPTO_MAX_DEPOSIT_USD}.`,
+        error: `Crypto deposit must be between ₦${minNaira.toLocaleString('en-NG')} ($${CRYPTO_MIN_DEPOSIT_USD}) and ₦${maxNaira.toLocaleString('en-NG')} ($${CRYPTO_MAX_DEPOSIT_USD}).`,
       });
       return;
     }
@@ -4283,7 +4313,8 @@ async function startServer() {
     const payCurrency = normalizeAllowedCryptoPayCurrency(req.body?.payCurrency);
     if (!payCurrency) {
       res.status(400).json({
-        error: 'Unsupported cryptocurrency selected. Please choose USDT, LTC, or BTC.',
+        error:
+          'Unsupported cryptocurrency selected. Please choose USDC (BEP20/Solana), USDT (BEP20/TRC20), or LTC.',
       });
       return;
     }
@@ -4294,8 +4325,6 @@ async function startServer() {
       return;
     }
 
-    const usdRate = getUsdToNgnRate();
-    const creditAmountNaira = Math.round(amountUsd * usdRate);
     const email = authUser.email || `${authUser.uid}@sms.twele.co`;
     const orderId = buildCryptoOrderId();
 
@@ -4320,25 +4349,28 @@ async function startServer() {
 
     try {
       const baseUrl = resolvePublicAppBaseUrl(req);
-      const invoice = await createNowPaymentsInvoice({
+      const payment = await createNowPaymentsDirectPayment({
         orderId,
         amountUsd,
         payCurrency,
-        description: `Twele SMS Wallet Top-Up ($${amountUsd})`,
+        description: `Twele SMS Wallet Top-Up (₦${creditAmountNaira.toLocaleString('en-NG')})`,
         ipnCallbackUrl: `${baseUrl}/api/webhook/nowpayments`,
-        successUrl: `${baseUrl}/?crypto_callback=1&order=${encodeURIComponent(orderId)}`,
-        cancelUrl: `${baseUrl}/?crypto_callback=cancelled`,
       });
 
       console.log(
-        `[Crypto Initialize] Created pending $${amountUsd} (${payCurrency.toUpperCase()} / ₦${creditAmountNaira}) invoice for user ${authUser.uid} (order: ${orderId}).`
+        `[Crypto Initialize] Generated direct deposit address for ₦${creditAmountNaira} ($${amountUsd} / ${payCurrency.toUpperCase()}) for user ${authUser.uid} (order: ${orderId}, paymentId: ${payment.paymentId}).`
       );
       res.status(201).json({
-        invoice_url: invoice.invoice_url,
-        orderId: invoice.orderId,
-        amountUsd: invoice.amountUsd,
+        paymentId: payment.paymentId,
+        orderId: payment.orderId,
+        payAddress: payment.payAddress,
+        payAmount: payment.payAmount,
+        payCurrency: payment.payCurrency,
+        network: payment.network,
+        paymentStatus: payment.paymentStatus,
+        amountUsd: payment.amountUsd,
         creditAmountNaira,
-        payCurrency,
+        expiresAt: payment.expiresAt,
       });
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);
@@ -4348,8 +4380,56 @@ async function startServer() {
       );
       await markCryptoTransactionFailed(orderId, message);
       res.status(502).json({
-        error: message || 'Unable to start crypto transfer checkout right now.',
+        error: message || 'Unable to generate crypto deposit address right now.',
       });
+    }
+  });
+
+  app.get('/api/crypto/payment/:paymentId', async (req, res) => {
+    const authUser = await verifyFirebaseBearerToken(req);
+    if (!authUser) {
+      res.status(401).json({ error: 'Please sign in to check payment status.' });
+      return;
+    }
+
+    const paymentId = String(req.params.paymentId || '').trim();
+    if (!/^\d{1,30}$/.test(paymentId)) {
+      res.status(400).json({ error: 'Invalid payment ID.' });
+      return;
+    }
+
+    try {
+      const live = await getNowPaymentsPaymentStatus(paymentId);
+      const txRecord = await getCryptoTransactionByOrderId(live.orderId);
+      if (!txRecord || txRecord.userId !== authUser.uid) {
+        res.status(403).json({ error: 'Forbidden.' });
+        return;
+      }
+
+      let credited = txRecord.status === 'success';
+      if (live.paymentStatus === 'finished' && !credited) {
+        const verified = await verifyNowPaymentsPayment(paymentId);
+        const settlement = await settleCryptoTransactionAtomically({
+          orderId: verified.orderId,
+          paymentId: verified.paymentId,
+          priceAmountUsd: verified.priceAmountUsd,
+          payCurrency: verified.payCurrency,
+          actuallyPaid: verified.actuallyPaid,
+        });
+        credited =
+          settlement.status === 'credited' || settlement.status === 'already_credited';
+      }
+
+      res.json({
+        paymentId: live.paymentId,
+        orderId: live.orderId,
+        paymentStatus: live.paymentStatus,
+        credited,
+        creditAmountNaira: txRecord.creditAmountNaira,
+      });
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
+      res.status(502).json({ error: message || 'Unable to check payment status right now.' });
     }
   });
 
@@ -4379,7 +4459,10 @@ async function startServer() {
 
     const config = getSmsProviderConfig();
     if (!config.configured || config.provider === 'simulation') {
-      res.json({ mode: 'simulation', provider: 'simulation' });
+      res.status(503).json({
+        error:
+          'Live SMS number provider (SMSPool) is not connected yet. Your wallet was not charged.',
+      });
       return;
     }
 
@@ -4941,180 +5024,10 @@ async function startServer() {
       return;
     }
 
-    const reloadlyStatus = getReloadlyConfigStatus();
-    if (!reloadlyStatus.configured) {
-      res.status(503).json({
-        error:
-          'Game Top Up & Gift Card API is not connected yet. Add RELOADLY_CLIENT_ID and RELOADLY_CLIENT_SECRET in Render Environment to go live.',
-      });
-      return;
-    }
-
-    if (!isAdminFirestoreConfigured()) {
-      res.status(503).json({
-        error: 'Server wallet database credentials are not configured yet.',
-      });
-      return;
-    }
-
-    const kind = req.body?.kind === 'game-topup' || req.body?.kind === 'gift-card'
-      ? (req.body.kind as 'game-topup' | 'gift-card')
-      : null;
-    if (!kind) {
-      res.status(400).json({ error: 'Invalid digital order type.' });
-      return;
-    }
-
-    const pricing = await getPlatformPricingAdmin();
-    let brandId = '';
-    let brandName = '';
-    let region: string | undefined;
-    let unitPriceUsd = 0;
-    let costKobo = 0;
-    let title = '';
-    let targetLabel = '';
-    let playerId: string | undefined;
-
-    if (kind === 'game-topup') {
-      const gameId = typeof req.body?.gameId === 'string' ? req.body.gameId.trim().toLowerCase() : '';
-      const game = RELOADLY_GAME_CATALOG[gameId];
-      if (!game) {
-        res.status(400).json({ error: 'Select a supported game title.' });
-        return;
-      }
-      const pkgIdx = Number(req.body?.packageIndex);
-      if (!Number.isInteger(pkgIdx) || pkgIdx < 0 || pkgIdx >= game.packages.length) {
-        res.status(400).json({ error: 'Select a valid top-up package.' });
-        return;
-      }
-      const rawPlayerId = typeof req.body?.playerId === 'string' ? req.body.playerId.trim() : '';
-      if (rawPlayerId.length < 3 || rawPlayerId.length > 64) {
-        res.status(400).json({ error: `Enter a valid ${game.idLabel}.` });
-        return;
-      }
-      const pkg = game.packages[pkgIdx];
-      brandId = gameId;
-      brandName = game.name;
-      region = 'GLOBAL';
-      unitPriceUsd = pkg.usd;
-      playerId = rawPlayerId;
-      costKobo = Math.round(pkg.usd * pricing.exchangeRateNgn + pricing.markupNgn) * 100;
-      title = `${game.name} · ${pkg.label}`;
-      targetLabel = `${game.idLabel}: ${rawPlayerId}`;
-    } else {
-      const rawBrandId =
-        typeof req.body?.brandId === 'string' ? req.body.brandId.trim().toLowerCase() : '';
-      const resolvedBrandName = RELOADLY_GIFT_BRANDS[rawBrandId];
-      if (!resolvedBrandName) {
-        res.status(400).json({ error: 'Select a supported gift card brand.' });
-        return;
-      }
-      const rawRegion =
-        typeof req.body?.region === 'string' ? req.body.region.trim().toUpperCase() : 'US';
-      const regionMeta = RELOADLY_GIFT_REGIONS[rawRegion];
-      if (!regionMeta) {
-        res.status(400).json({ error: 'Select a valid gift card region.' });
-        return;
-      }
-      const amountValue = Number(req.body?.amountValue);
-      if (!RELOADLY_GIFT_VALUES.has(amountValue)) {
-        res.status(400).json({ error: 'Select a valid gift card denomination.' });
-        return;
-      }
-      const rate =
-        rawRegion === 'UK'
-          ? Math.round(pricing.exchangeRateNgn * 1.24)
-          : pricing.exchangeRateNgn;
-      brandId = rawBrandId;
-      brandName = resolvedBrandName;
-      region = rawRegion;
-      unitPriceUsd = amountValue;
-      costKobo = Math.round(amountValue * rate + pricing.markupNgn) * 100;
-      title = `${resolvedBrandName} ${regionMeta.symbol}${amountValue} Gift Card`;
-      targetLabel = `${resolvedBrandName} · ${regionMeta.label}`;
-    }
-
-    const orderId = `rld_${Date.now().toString(36)}_${crypto.randomBytes(4).toString('hex')}`;
-    const recipientEmail = authUser.email || `${authUser.uid}@sms.twele.co`;
-
-    let holdResult: { previousBalanceKobo: number; newBalanceKobo: number };
-    try {
-      holdResult = await holdWalletForServiceOrder({
-        orderId,
-        userId: authUser.uid,
-        provider: 'reloadly',
-        serviceKind: kind,
-        title,
-        targetLabel,
-        costKobo,
-      });
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : 'Unable to debit wallet.';
-      res.status(400).json({ error: msg });
-      return;
-    }
-
-    try {
-      const result = await executeReloadlyOrder({
-        orderId,
-        kind,
-        brandId,
-        brandName,
-        region,
-        unitPriceUsd,
-        recipientEmail,
-        playerId,
-      });
-
-      try {
-        await completeServiceOrder({
-          orderId,
-          providerRef: result.providerRef,
-          fulfillmentLabel: result.fulfillmentLabel,
-          fulfillmentCode: result.fulfillmentCode,
-        });
-      } catch (completeErr) {
-        console.error(`[Reloadly] Order ${orderId} delivered but Firestore update failed:`, completeErr);
-      }
-
-      console.log(
-        `[Reloadly] Delivered ${kind} order ${orderId} (${title}) for user ${authUser.uid}.`
-      );
-      res.status(201).json({
-        orderId,
-        provider: 'reloadly',
-        providerRef: result.providerRef,
-        productName: result.productName,
-        title,
-        subtitle: result.subtitle,
-        targetLabel,
-        costKobo,
-        fulfillmentLabel: result.fulfillmentLabel,
-        fulfillmentCode: result.fulfillmentCode,
-        pinCode: result.pinCode,
-        newBalanceKobo: holdResult.newBalanceKobo,
-      });
-    } catch (err) {
-      const reason = err instanceof Error ? err.message : 'Reloadly fulfillment failed.';
-      console.error(`[Reloadly] Order ${orderId} failed for user ${authUser.uid}:`, reason);
-      let refunded = false;
-      try {
-        const refRes = await refundFailedServiceOrder({
-          orderId,
-          userId: authUser.uid,
-          reason,
-        });
-        refunded = refRes.refunded;
-      } catch (refundErr) {
-        console.error(`[Reloadly] CRITICAL: Auto-refund failed for ${orderId}:`, refundErr);
-      }
-      res.status(502).json({
-        error: refunded
-          ? `${reason} Your wallet has been automatically refunded.`
-          : reason,
-        refunded,
-      });
-    }
+    // Unverified services (Gift Cards & Game Top-Up) are strictly disabled ("Coming Soon")
+    res.status(503).json({
+      error: 'Gift Cards and Game Top-Up are coming soon and not available for purchase yet.',
+    });
   });
 
   // Initial state

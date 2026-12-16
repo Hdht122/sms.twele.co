@@ -45,7 +45,7 @@ import { TutorialView } from './components/TutorialView';
 import { usePWAInstall } from './hooks/usePWAInstall';
 import { auth, db } from './firebase';
 import { authedFetchJson } from './lib/authedFetch';
-import { SERVICE_OPTIONS, formatNaira, normalizeAddress } from './lib/catalog';
+import { formatNaira, normalizeAddress } from './lib/catalog';
 import {
   cancelLiveProviderOrder,
   finishLiveProviderOrder,
@@ -92,6 +92,7 @@ import type {
   UserProfile,
   VerificationMessage,
   VoiceRouting,
+  WalletTransactionRecord,
 } from './types';
 
 type BottomTab = 'home' | 'buy-numbers' | 'history' | 'support' | 'tutorial' | 'profile' | 'admin';
@@ -135,6 +136,7 @@ export default function App() {
   const [messages, setMessages] = useState<VerificationMessage[]>([]);
   const [orders, setOrders] = useState<OrderRecord[]>([]);
   const [tickets, setTickets] = useState<SupportTicket[]>([]);
+  const [walletTransactions, setWalletTransactions] = useState<WalletTransactionRecord[]>([]);
 
   const [activeTab, setActiveTab] = useState<BottomTab>('home');
   const [homeSection, setHomeSection] = useState<HomeSection>('dashboard');
@@ -565,6 +567,7 @@ export default function App() {
     setMessages(snap.messages);
     setOrders(snap.orders);
     setTickets(snap.tickets);
+    setWalletTransactions(snap.walletTransactions);
     setPlatformSettings(snap.platformSettings);
   }, []);
 
@@ -787,6 +790,8 @@ export default function App() {
     platformName: string;
     rentalMode: RentalMode;
     costCents: number;
+    wholesaleKobo?: number;
+    markupKobo?: number;
     rentalTier?: RentalTier;
     serviceScope?: ServiceScope;
     voiceRouting?: VoiceRouting;
@@ -795,7 +800,7 @@ export default function App() {
     if (!user || !userProfile) return;
 
     let addressOverride: string | undefined;
-    let provider: '5sim' | 'sms-activate' | 'daisysms' | 'smspool' | 'simulation' = 'simulation';
+    let provider: '5sim' | 'sms-activate' | 'daisysms' | 'smspool' | 'simulation' = 'smspool';
     let providerOrderId: string | undefined;
     let expiresAtMsOverride: number | null | undefined;
 
@@ -805,19 +810,33 @@ export default function App() {
         platformName: input.platformName,
         rentalMode: input.rentalMode,
       });
-      provider = liveOrder.provider;
-      if (liveOrder.mode === 'live' && liveOrder.phoneNumber && liveOrder.providerOrderId) {
-        addressOverride = liveOrder.phoneNumber;
-        providerOrderId = liveOrder.providerOrderId;
-        expiresAtMsOverride = liveOrder.expiresAtMs ?? null;
+      if (liveOrder.mode !== 'live' || !liveOrder.phoneNumber || !liveOrder.providerOrderId) {
+        throw new Error(
+          'Live SMS number provider (SMSPool) is not connected yet. Your wallet was not charged.'
+        );
       }
+      provider = liveOrder.provider;
+      addressOverride = liveOrder.phoneNumber;
+      providerOrderId = liveOrder.providerOrderId;
+      expiresAtMsOverride = liveOrder.expiresAtMs ?? null;
     }
 
-    const markupKobo =
-      input.costCents > 0
+    const hasExplicitBreakdown =
+      typeof input.wholesaleKobo === 'number' &&
+      Number.isFinite(input.wholesaleKobo) &&
+      input.wholesaleKobo >= 0 &&
+      typeof input.markupKobo === 'number' &&
+      Number.isFinite(input.markupKobo) &&
+      input.markupKobo >= 0;
+
+    const markupKobo = hasExplicitBreakdown
+      ? Math.min(input.costCents, Math.max(0, Math.round(input.markupKobo!)))
+      : input.costCents > 0
         ? Math.min(input.costCents, Math.max(0, Math.round((platformSettings.markupNgn || 0) * 100)))
         : 0;
-    const wholesaleKobo = Math.max(0, input.costCents - markupKobo);
+    const wholesaleKobo = hasExplicitBreakdown
+      ? Math.min(input.costCents, Math.max(0, Math.round(input.wholesaleKobo!)))
+      : Math.max(0, input.costCents - markupKobo);
 
     const result = await provisionVirtualChannel(user.uid, userProfile.balanceCents, {
       ...input,
@@ -921,13 +940,26 @@ export default function App() {
     return () => window.clearInterval(timer);
   }, [user, channels, handleCheckLiveOtp]);
 
-  const handleRenewChannel = async (channel: Channel, renewCostCents: number) => {
+  const handleRenewChannel = async (
+    channel: Channel,
+    renewCostCents: number,
+    breakdown?: { wholesaleKobo: number; markupKobo: number }
+  ) => {
     if (!user || !userProfile) return;
-    const markupKobo =
-      renewCostCents > 0
+    const hasBreakdown =
+      breakdown &&
+      Number.isFinite(breakdown.wholesaleKobo) &&
+      breakdown.wholesaleKobo >= 0 &&
+      Number.isFinite(breakdown.markupKobo) &&
+      breakdown.markupKobo >= 0;
+    const markupKobo = hasBreakdown
+      ? Math.min(renewCostCents, Math.max(0, Math.round(breakdown.markupKobo)))
+      : renewCostCents > 0
         ? Math.min(renewCostCents, Math.max(0, Math.round((platformSettings.markupNgn || 0) * 100)))
         : 0;
-    const wholesaleKobo = Math.max(0, renewCostCents - markupKobo);
+    const wholesaleKobo = hasBreakdown
+      ? Math.min(renewCostCents, Math.max(0, Math.round(breakdown.wholesaleKobo)))
+      : Math.max(0, renewCostCents - markupKobo);
     await renewRentedChannel(user.uid, channel, userProfile.balanceCents, renewCostCents, {
       markupKobo,
       wholesaleKobo,
@@ -1022,103 +1054,6 @@ export default function App() {
     void refreshCustomerWorkspace();
     showToast('Ticket removed');
   };
-
-  const handleSimulateOtp = useCallback(
-    async (
-      channel: Channel,
-      order: OrderRecord | undefined,
-      kind: 'sms' | 'call' = 'sms'
-    ) => {
-      if (!user) return;
-      if (kind === 'call') {
-        const caller = '+1 (650) 555-0194';
-        const callBody =
-          channel.voiceRouting === 'forwarding' && channel.forwardingNumber
-            ? `Incoming voice call from ${caller} forwarded to ${channel.forwardingNumber} (01m 14s).`
-            : `Incoming WebPhone voice call answered from ${caller} (00m 52s).`;
-
-        await recordVerificationMessage(user.uid, {
-          channelId: channel.id,
-          channelType: 'voice',
-          to: channel.address,
-          from: `Voice Call · ${caller}`,
-          subject: null,
-          body: callBody,
-          extractedCode: null,
-          extractedLink: null,
-          codePattern: 'Voice Call Log',
-          rawPayload: JSON.stringify(
-            {
-              to: channel.address,
-              from: caller,
-              routing: channel.voiceRouting || 'webphone',
-              body: callBody,
-            },
-            null,
-            2
-          ),
-        });
-        showToast('Incoming voice call logged');
-        return;
-      }
-
-      const otp = String(100000 + Math.floor(Math.random() * 900000));
-      const matchedService =
-        SERVICE_OPTIONS.find(
-          (s) => s.name.toLowerCase() === channel.platformName.toLowerCase()
-        ) || SERVICE_OPTIONS[SERVICE_OPTIONS.length - 1];
-
-      const isWorldwide =
-        channel.rentalTier === 'premium_sms' || channel.rentalTier === 'premium_voice';
-
-      const sender = isWorldwide
-        ? 'Alex (Worldwide SMS)'
-        : matchedService.id === 'custom' && channel.platformName !== 'Any Other App / Website'
-          ? channel.platformName
-          : matchedService.sampleSender;
-
-      const body = isWorldwide
-        ? `Hey, confirming your ${channel.address} number works worldwide. Reply code: ${otp}`
-        : matchedService.sampleTemplate(otp);
-
-      const res = await fetch('/api/receive', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          to: channel.address,
-          from: sender,
-          body,
-        }),
-      });
-      const parsed = await res.json();
-      if (!res.ok) {
-        throw new Error(parsed.error || 'Could not receive verification code.');
-      }
-      if (parsed.id) {
-        recentClientDispatchesRef.current.add(String(parsed.id));
-      }
-
-      await recordVerificationMessage(user.uid, {
-        channelId: channel.id,
-        channelType: channel.type,
-        to: channel.address,
-        from: sender,
-        subject: null,
-        body,
-        extractedCode: parsed.extractedCode || otp,
-        extractedLink: parsed.extractedLink || null,
-        codePattern: parsed.codePattern || '6-digit OTP',
-        rawPayload: JSON.stringify({ to: channel.address, from: sender, body }, null, 2),
-      });
-
-      if (order && order.status === 'active' && channel.rentalMode === 'one_time') {
-        await completeOrder(user.uid, order.id, channel.id);
-      }
-      void refreshCustomerWorkspace();
-      showToast(`OTP ${otp} received!`);
-    },
-    [user, showToast, refreshCustomerWorkspace]
-  );
 
   const handleCancelAndRefund = useCallback(
     async (order: OrderRecord, channel: Channel) => {
@@ -1818,7 +1753,6 @@ export default function App() {
               setOpenedFromHistory(false);
               setSelectedChannelId(id);
             }}
-            onSimulateOtp={handleSimulateOtp}
             onCheckLiveOtp={handleCheckLiveOtp}
             onCancelAndRefund={handleCancelAndRefund}
             onRent30DayNumber={handleGetNumber}
@@ -1834,6 +1768,7 @@ export default function App() {
           <OrderHistoryView
             orders={orders}
             messages={messages}
+            walletTransactions={walletTransactions}
             onOpenChannel={(channelId) => {
               setOpenedFromHistory(true);
               setSelectedChannelId(channelId);

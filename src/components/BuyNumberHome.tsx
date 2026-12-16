@@ -39,6 +39,8 @@ interface BuyNumberHomeProps {
     platformName: string;
     rentalMode: RentalMode;
     costCents: number;
+    wholesaleKobo?: number;
+    markupKobo?: number;
   }) => Promise<void>;
   onBackHome?: () => void;
   onOpenRent30Day?: () => void;
@@ -187,6 +189,8 @@ export function BuyNumberHome({
         platformName: platformLabel,
         rentalMode: 'one_time',
         costCents: pricing.totalKobo,
+        wholesaleKobo: pricing.wholesaleNaira * 100,
+        markupKobo: pricing.markupNaira * 100,
       });
     } catch (err) {
       setError(toUserFriendlyError(err, 'Unable to buy number right now. Please try again.'));

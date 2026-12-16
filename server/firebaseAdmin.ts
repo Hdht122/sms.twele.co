@@ -1985,6 +1985,23 @@ export async function markCryptoTransactionFailed(orderId: string, reason: strin
   }
 }
 
+export async function getCryptoTransactionByOrderId(orderId: string): Promise<{
+  userId: string;
+  status: string;
+  creditAmountNaira: number;
+} | null> {
+  if (!isAdminFirestoreConfigured()) return null;
+  const db = getAdminDb();
+  const snap = await db.collection('cryptoTransactions').doc(orderId).get().catch(() => null);
+  if (!snap?.exists) return null;
+  const d = snap.data() || {};
+  return {
+    userId: String(d.userId || '').trim(),
+    status: String(d.status || 'pending').trim(),
+    creditAmountNaira: Number(d.creditAmountNaira ?? 0),
+  };
+}
+
 export interface SettleCryptoInput {
   orderId: string;
   paymentId: string;
@@ -2609,6 +2626,20 @@ export async function getUserWorkspaceAdmin(uid: string): Promise<{
   messages: Array<Record<string, unknown>>;
   orders: Array<Record<string, unknown>>;
   tickets: Array<Record<string, unknown>>;
+  walletTransactions: Array<{
+    id: string;
+    reference: string;
+    kind: 'deposit' | 'bill';
+    direction: 'credit' | 'debit';
+    title: string;
+    subtitle: string;
+    provider: string;
+    amountKobo: number;
+    status: string;
+    fulfillmentLabel?: string | null;
+    fulfillmentCode?: string | null;
+    createdAt: string;
+  }>;
   platformSettings: {
     exchangeRateNgn: number;
     markupNgn: number;
@@ -2626,15 +2657,29 @@ export async function getUserWorkspaceAdmin(uid: string): Promise<{
   const db = getAdminDb();
   const userDocRef = db.collection('users').doc(uid);
 
-  const [userSnap, channelsSnap, messagesSnap, ordersSnap, ticketsSnap, settingsSnap] =
-    await Promise.all([
-      userDocRef.get(),
-      userDocRef.collection('channels').limit(60).get(),
-      userDocRef.collection('messages').limit(60).get(),
-      userDocRef.collection('orders').limit(60).get(),
-      userDocRef.collection('tickets').limit(40).get(),
-      db.collection('settings').doc('pricing').get(),
-    ]);
+  const [
+    userSnap,
+    channelsSnap,
+    messagesSnap,
+    ordersSnap,
+    ticketsSnap,
+    settingsSnap,
+    paystackSnap,
+    monnifySnap,
+    cryptoSnap,
+    serviceOrdersSnap,
+  ] = await Promise.all([
+    userDocRef.get(),
+    userDocRef.collection('channels').limit(60).get(),
+    userDocRef.collection('messages').limit(60).get(),
+    userDocRef.collection('orders').limit(60).get(),
+    userDocRef.collection('tickets').limit(40).get(),
+    db.collection('settings').doc('pricing').get(),
+    db.collection('paystackTransactions').where('userId', '==', uid).limit(40).get().catch(() => null),
+    db.collection('monnifyTransactions').where('userId', '==', uid).limit(40).get().catch(() => null),
+    db.collection('cryptoTransactions').where('userId', '==', uid).limit(40).get().catch(() => null),
+    db.collection('serviceOrders').where('userId', '==', uid).limit(40).get().catch(() => null),
+  ]);
 
   let profile: UserProfileSnapshotAdmin | null = null;
   if (userSnap.exists) {
@@ -2766,7 +2811,69 @@ export async function getUserWorkspaceAdmin(uid: string): Promise<{
     updatedAt: sData.updatedAt ? tsToIsoAdmin(sData.updatedAt) : undefined,
   };
 
-  return { profile, channels, messages, orders, tickets, platformSettings };
+  const walletTransactions: Array<{
+    id: string;
+    reference: string;
+    kind: 'deposit' | 'bill';
+    direction: 'credit' | 'debit';
+    title: string;
+    subtitle: string;
+    provider: string;
+    amountKobo: number;
+    status: string;
+    fulfillmentLabel?: string | null;
+    fulfillmentCode?: string | null;
+    createdAt: string;
+  }> = [];
+
+  for (const p of mapPaymentsFromSnapshots(paystackSnap, monnifySnap, cryptoSnap)) {
+    const providerLabel =
+      p.provider === 'monnify'
+        ? 'Moniepoint Transfer'
+        : p.provider === 'nowpayments'
+          ? 'Crypto Deposit (NOWPayments)'
+          : p.provider === 'paystack_ghana_momo'
+            ? 'Paystack Mobile Money'
+            : 'Paystack Instant Deposit';
+    walletTransactions.push({
+      id: `dep-${p.provider}-${p.id}`,
+      reference: p.reference,
+      kind: 'deposit',
+      direction: 'credit',
+      title: 'Wallet Funding',
+      subtitle: providerLabel,
+      provider: p.provider,
+      amountKobo: p.amountKobo,
+      status: p.status,
+      createdAt: p.createdAt,
+    });
+  }
+
+  if (serviceOrdersSnap) {
+    for (const docSnap of serviceOrdersSnap.docs) {
+      const d = docSnap.data() || {};
+      walletTransactions.push({
+        id: `svc-${docSnap.id}`,
+        reference: String(d.orderId || docSnap.id),
+        kind: 'bill',
+        direction: 'debit',
+        title: String(d.title || 'Utility Bill'),
+        subtitle: String(d.targetLabel || d.provider || 'Clubkonnect'),
+        provider: String(d.provider || 'clubkonnect'),
+        amountKobo: Math.max(0, Math.round(Number(d.costKobo ?? 0))),
+        status: String(d.status || 'processing'),
+        fulfillmentLabel: d.fulfillmentLabel ? String(d.fulfillmentLabel) : null,
+        fulfillmentCode: d.fulfillmentCode ? String(d.fulfillmentCode) : null,
+        createdAt: tsToIsoAdmin(d.createdAt),
+      });
+    }
+  }
+
+  walletTransactions.sort(
+    (a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()
+  );
+
+  return { profile, channels, messages, orders, tickets, walletTransactions, platformSettings };
 }
 
 export async function provisionVirtualChannelAdmin(input: {
@@ -3165,7 +3272,7 @@ export async function completeOrderAdmin(
     try {
       const customerPaidKobo = Math.max(0, Math.round(Number(orderData.costCents ?? 0)));
       if (customerPaidKobo > 0) {
-        const settingsSnap = await db.collection('config').doc('platform').get().catch(() => null);
+        const settingsSnap = await db.collection('settings').doc('pricing').get().catch(() => null);
         const defaultMarkupNgn = Number(settingsSnap?.data()?.markupNgn ?? 350);
         const { providerCostKobo, netProfitKobo } = computeSmsOrderCostBreakdownKobo({
           costCents: customerPaidKobo,
@@ -3557,15 +3664,25 @@ export async function getOwnerProfitDashboardAdmin(): Promise<{
   }
   const db = getAdminDb();
 
-  const [ledgerSnap, ordersSnap, serviceOrdersSnap, settingsSnap, payoutsSnap, paymentsSnap] =
-    await Promise.all([
-      db.collection('owner_profit_ledger').limit(500).get().catch(() => null),
-      db.collectionGroup('orders').where('status', '==', 'completed').limit(500).get().catch(() => null),
-      db.collection('serviceOrders').where('status', '==', 'completed').limit(500).get().catch(() => null),
-      db.collection('config').doc('platform').get().catch(() => null),
-      db.collection('owner_payout_requests').limit(100).get().catch(() => null),
-      db.collection('payment_credits').limit(300).get().catch(() => null),
-    ]);
+  const [
+    ledgerSnap,
+    ordersSnap,
+    serviceOrdersSnap,
+    settingsSnap,
+    payoutsSnap,
+    paystackSnap,
+    monnifySnap,
+    cryptoSnap,
+  ] = await Promise.all([
+    db.collection('owner_profit_ledger').limit(500).get().catch(() => null),
+    db.collectionGroup('orders').where('status', '==', 'completed').limit(500).get().catch(() => null),
+    db.collection('serviceOrders').where('status', '==', 'completed').limit(500).get().catch(() => null),
+    db.collection('settings').doc('pricing').get().catch(() => null),
+    db.collection('owner_payout_requests').limit(100).get().catch(() => null),
+    db.collection('paystackTransactions').limit(200).get().catch(() => null),
+    db.collection('monnifyTransactions').limit(200).get().catch(() => null),
+    db.collection('cryptoTransactions').limit(200).get().catch(() => null),
+  ]);
 
   const defaultMarkupNgn = Number(settingsSnap?.data()?.markupNgn ?? 350);
   const safeDefaultMarkup = Number.isFinite(defaultMarkupNgn) ? defaultMarkupNgn : 350;
@@ -3732,45 +3849,40 @@ export async function getOwnerProfitDashboardAdmin(): Promise<{
     createdAt: string;
   }> = [];
 
-  if (paymentsSnap) {
-    for (const docSnap of paymentsSnap.docs) {
-      const d = docSnap.data() || {};
-      const status = String(d.status || 'credited').toLowerCase();
-      if (status !== 'credited' && status !== 'success' && status !== 'completed') continue;
-      const amountKobo = Math.max(
-        0,
-        Math.round(Number(d.amountKobo ?? Number(d.amountNaira ?? 0) * 100))
-      );
-      if (amountKobo <= 0) continue;
-      const providerRaw = String(d.provider || 'paystack').toLowerCase();
-      let providerLabel = 'Paystack';
-      if (providerRaw.includes('monnify')) {
-        providerLabel = 'Monnify';
-        monnifyKobo += amountKobo;
-      } else if (providerRaw.includes('nowpayments') || providerRaw.includes('crypto')) {
-        providerLabel = 'NOWPayments';
-        nowpaymentsKobo += amountKobo;
-      } else if (providerRaw.includes('momo')) {
-        providerLabel = 'Paystack MoMo';
-        paystackKobo += amountKobo;
-      } else {
-        paystackKobo += amountKobo;
-      }
-      totalCreditedKobo += amountKobo;
-      const createdAt = tsToIsoAdmin(d.createdAt || d.creditedAt);
-      const ms = new Date(createdAt).getTime();
-      if (Number.isFinite(ms) && ms >= startOfTodayWatMs) {
-        todayCreditedKobo += amountKobo;
-      }
-      recentPayments.push({
-        id: docSnap.id,
-        reference: String(d.reference || docSnap.id),
-        email: String(d.email || ''),
-        providerLabel,
-        amountKobo,
-        createdAt,
-      });
+  const allPayments = mapPaymentsFromSnapshots(paystackSnap, monnifySnap, cryptoSnap);
+  for (const payment of allPayments) {
+    const status = String(payment.status || '').toLowerCase();
+    if (status !== 'credited' && status !== 'success' && status !== 'completed') continue;
+    const amountKobo = Math.max(0, Math.round(Number(payment.amountKobo ?? 0)));
+    if (amountKobo <= 0) continue;
+
+    let providerLabel = 'Paystack';
+    if (payment.provider === 'monnify') {
+      providerLabel = 'Monnify';
+      monnifyKobo += amountKobo;
+    } else if (payment.provider === 'nowpayments') {
+      providerLabel = 'NOWPayments';
+      nowpaymentsKobo += amountKobo;
+    } else if (payment.provider === 'paystack_ghana_momo') {
+      providerLabel = 'Paystack MoMo';
+      paystackKobo += amountKobo;
+    } else {
+      paystackKobo += amountKobo;
     }
+
+    totalCreditedKobo += amountKobo;
+    const ms = new Date(payment.createdAt).getTime();
+    if (Number.isFinite(ms) && ms >= startOfTodayWatMs) {
+      todayCreditedKobo += amountKobo;
+    }
+    recentPayments.push({
+      id: payment.id,
+      reference: payment.reference,
+      email: payment.email,
+      providerLabel,
+      amountKobo,
+      createdAt: payment.createdAt,
+    });
   }
 
   recentPayments.sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());

@@ -15,7 +15,6 @@ import {
   RotateCcw,
   Search,
   Shield,
-  Sparkles,
   Volume2,
 } from 'lucide-react';
 import { OrderReceiptModal } from './OrderReceiptModal';
@@ -51,11 +50,6 @@ interface ActiveNumberInboxProps {
   exchangeRateNgn: number;
   markupNgn: number;
   onSelectChannel: (channelId: string) => void;
-  onSimulateOtp: (
-    channel: Channel,
-    order: OrderRecord | undefined,
-    kind?: 'sms' | 'call'
-  ) => Promise<void>;
   onCheckLiveOtp: (
     channel: Channel,
     order?: OrderRecord,
@@ -68,12 +62,18 @@ interface ActiveNumberInboxProps {
     platformName: string;
     rentalMode: RentalMode;
     costCents: number;
+    wholesaleKobo?: number;
+    markupKobo?: number;
     rentalTier: RentalTier;
     serviceScope: ServiceScope;
     voiceRouting?: VoiceRouting;
     forwardingNumber?: string;
   }) => Promise<void>;
-  onRenewChannel: (channel: Channel, renewCostCents: number) => Promise<void>;
+  onRenewChannel: (
+    channel: Channel,
+    renewCostCents: number,
+    breakdown?: { wholesaleKobo: number; markupKobo: number }
+  ) => Promise<void>;
   onUpdateVoiceRouting: (
     channelId: string,
     voiceRouting: VoiceRouting,
@@ -130,7 +130,6 @@ export function ActiveNumberInbox({
   exchangeRateNgn,
   markupNgn,
   onSelectChannel,
-  onSimulateOtp,
   onCheckLiveOtp,
   onCancelAndRefund,
   onRent30DayNumber,
@@ -172,9 +171,7 @@ export function ActiveNumberInbox({
   }, [openedFromHistory, selectedChannelId, activeChannels]);
 
   const [nowMs, setNowMs] = useState(() => Date.now());
-  const [isSimulating, setIsSimulating] = useState(false);
   const [isCheckingLive, setIsCheckingLive] = useState(false);
-  const [isSimulatingCall, setIsSimulatingCall] = useState(false);
   const [isRefunding, setIsRefunding] = useState(false);
   const [isRenewing, setIsRenewing] = useState(false);
   const [isSavingRouting, setIsSavingRouting] = useState(false);
@@ -347,21 +344,6 @@ export function ActiveNumberInbox({
     }, 1500);
   };
 
-  const handleSimulate = async (kind: 'sms' | 'call' = 'sms') => {
-    if (!activeChannel) return;
-    if (kind === 'call') {
-      setIsSimulatingCall(true);
-    } else {
-      setIsSimulating(true);
-    }
-    try {
-      await onSimulateOtp(activeChannel, activeOrder, kind);
-    } finally {
-      setIsSimulating(false);
-      setIsSimulatingCall(false);
-    }
-  };
-
   const handleCheckLive = async () => {
     if (!activeChannel) return;
     setIsCheckingLive(true);
@@ -418,6 +400,8 @@ export function ActiveNumberInbox({
         platformName,
         rentalMode: 'rental_30d',
         costCents: rentalPricing.totalKobo,
+        wholesaleKobo: rentalPricing.wholesaleNaira * 100,
+        markupKobo: rentalPricing.markupNaira * 100,
         rentalTier: selectedTier.id,
         serviceScope: effectiveScope,
         voiceRouting: selectedTier.supportsVoice ? voiceRouting : undefined,
@@ -444,7 +428,10 @@ export function ActiveNumberInbox({
     }
     setIsRenewing(true);
     try {
-      await onRenewChannel(activeChannel, activeRenewalPricing.totalKobo);
+      await onRenewChannel(activeChannel, activeRenewalPricing.totalKobo, {
+        wholesaleKobo: activeRenewalPricing.wholesaleNaira * 100,
+        markupKobo: activeRenewalPricing.markupNaira * 100,
+      });
     } finally {
       setIsRenewing(false);
     }
@@ -1138,16 +1125,6 @@ export function ActiveNumberInbox({
                 >
                   {isSavingRouting ? 'Saving...' : 'Save Call Routing'}
                 </button>
-
-                <button
-                  type="button"
-                  onClick={() => handleSimulate('call')}
-                  disabled={isSimulatingCall}
-                  className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-slate-800 bg-slate-100 hover:bg-slate-200 border border-slate-200 rounded-xl cursor-pointer"
-                >
-                  <PhoneCall className="w-3.5 h-3.5 text-emerald-600" />
-                  <span>{isSimulatingCall ? 'Ringing...' : 'Simulate Incoming Call'}</span>
-                </button>
               </div>
             </section>
           )}
@@ -1184,28 +1161,17 @@ export function ActiveNumberInbox({
                   <span className="text-xs font-semibold text-slate-900">
                     Live Inbox ({channelMessages.length})
                   </span>
-                  {supportsSmsChannel &&
-                    (isLiveChannel ? (
-                      <button
-                        type="button"
-                        onClick={handleCheckLive}
-                        disabled={isCheckingLive}
-                        className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-bold text-white bg-[#7C3AED] hover:bg-[#6D28D9] disabled:opacity-60 rounded-xl cursor-pointer transition-colors"
-                      >
-                        <RefreshCw className={`w-3.5 h-3.5 ${isCheckingLive ? 'animate-spin' : ''}`} />
-                        <span>{isCheckingLive ? 'Checking...' : 'Check for SMS'}</span>
-                      </button>
-                    ) : (
-                      <button
-                        type="button"
-                        onClick={() => handleSimulate('sms')}
-                        disabled={isSimulating}
-                        className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-bold text-white bg-[#7C3AED] hover:bg-[#6D28D9] rounded-xl cursor-pointer transition-colors"
-                      >
-                        <Sparkles className="w-3.5 h-3.5" />
-                        <span>{isSimulating ? 'Receiving...' : 'Simulate Incoming SMS'}</span>
-                      </button>
-                    ))}
+                  {supportsSmsChannel && isLiveChannel && (
+                    <button
+                      type="button"
+                      onClick={handleCheckLive}
+                      disabled={isCheckingLive}
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-bold text-white bg-[#7C3AED] hover:bg-[#6D28D9] disabled:opacity-60 rounded-xl cursor-pointer transition-colors"
+                    >
+                      <RefreshCw className={`w-3.5 h-3.5 ${isCheckingLive ? 'animate-spin' : ''}`} />
+                      <span>{isCheckingLive ? 'Checking...' : 'Check for SMS'}</span>
+                    </button>
+                  )}
                 </div>
 
                 {channelMessages.length === 0 ? (
@@ -1323,25 +1289,19 @@ export function ActiveNumberInbox({
                         <span>View Receipt</span>
                       </button>
                     )}
-                    <button
-                      type="button"
-                      onClick={() => (isLiveChannel ? handleCheckLive() : handleSimulate('sms'))}
-                      disabled={isLiveChannel ? isCheckingLive : isSimulating}
-                      className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-bold text-[#6D28D9] bg-[#F5F3FF] hover:bg-purple-100 border border-[#DDD6FE] disabled:opacity-60 rounded-xl cursor-pointer transition-colors"
-                    >
-                      <RefreshCw
-                        className={`w-3.5 h-3.5 ${(isLiveChannel ? isCheckingLive : isSimulating) ? 'animate-spin' : ''}`}
-                      />
-                      <span>
-                        {isLiveChannel
-                          ? isCheckingLive
-                            ? 'Checking...'
-                            : 'Check for Another SMS'
-                          : isSimulating
-                            ? 'Requesting...'
-                            : 'Get Another OTP'}
-                      </span>
-                    </button>
+                    {isLiveChannel && (
+                      <button
+                        type="button"
+                        onClick={handleCheckLive}
+                        disabled={isCheckingLive}
+                        className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-bold text-[#6D28D9] bg-[#F5F3FF] hover:bg-purple-100 border border-[#DDD6FE] disabled:opacity-60 rounded-xl cursor-pointer transition-colors"
+                      >
+                        <RefreshCw
+                          className={`w-3.5 h-3.5 ${isCheckingLive ? 'animate-spin' : ''}`}
+                        />
+                        <span>{isCheckingLive ? 'Checking...' : 'Check for Another SMS'}</span>
+                      </button>
+                    )}
                   </div>
                 </div>
 
@@ -1402,7 +1362,7 @@ export function ActiveNumberInbox({
                 </div>
 
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                  {isLiveChannel ? (
+                  {isLiveChannel && (
                     <button
                       type="button"
                       onClick={handleCheckLive}
@@ -1411,16 +1371,6 @@ export function ActiveNumberInbox({
                     >
                       <RefreshCw className={`w-4 h-4 ${isCheckingLive ? 'animate-spin' : ''}`} />
                       <span>{isCheckingLive ? 'Checking SMS...' : 'Check for SMS'}</span>
-                    </button>
-                  ) : (
-                    <button
-                      type="button"
-                      onClick={() => handleSimulate('sms')}
-                      disabled={isSimulating}
-                      className="inline-flex items-center justify-center gap-2 py-3 px-4 text-xs font-bold text-white bg-[#7C3AED] hover:bg-[#6D28D9] disabled:opacity-60 rounded-xl cursor-pointer transition-colors"
-                    >
-                      <Sparkles className="w-4 h-4" />
-                      <span>{isSimulating ? 'Receiving...' : 'OTP'}</span>
                     </button>
                   )}
 
