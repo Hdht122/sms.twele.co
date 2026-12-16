@@ -10,6 +10,7 @@ import {
   completeServiceOrder,
   completeStaffInviteAdmin,
   createCustomAuthTokenAdmin,
+  createOwnerPayoutRequestAdmin,
   createPendingCryptoTransaction,
   createPendingPaystackTransaction,
   createStaffInviteAdmin,
@@ -28,6 +29,7 @@ import {
   getAdminPaymentsData,
   getAdminTicketsData,
   getAdminUsersData,
+  getOwnerProfitDashboardAdmin,
   getPlatformPricingAdmin,
   getStoredMoniepointAccount,
   getUserRoleAdmin,
@@ -106,11 +108,13 @@ import {
   OWNER_EMAIL,
   beginOwnerTotpSetup,
   confirmOwnerTotpSetup,
+  confirmPasswordResetWithOtp,
   getOwnerTotpEnrolledByEmail,
   getOwnerTotpStatus,
   getThreeTierEmailConfig,
   isOwnerEmail,
   isValidEmailAddress,
+  issuePasswordResetOtp,
   issueTierEmailOtp,
   resolveEmailTier,
   sendStaffInviteEmail,
@@ -170,6 +174,7 @@ import {
   CLUBKONNECT_DISCOS,
   executeClubkonnectPurchase,
   getClubkonnectConfigStatus,
+  getClubkonnectWalletBalance,
   normalizeNigerianPhone,
   type ClubkonnectBillMode,
 } from './server/clubkonnect.ts';
@@ -1661,6 +1666,66 @@ async function startServer() {
     }
   });
 
+  // Branded TweleSMS 6-Digit Password Reset (Zero Firebase Links or Domains)
+  app.post('/api/auth/password-reset/send', async (req, res) => {
+    const rawEmail = typeof req.body?.email === 'string' ? req.body.email.trim().toLowerCase() : '';
+    if (!isValidEmailAddress(rawEmail)) {
+      res.status(400).json({ error: 'Please enter a valid email address.' });
+      return;
+    }
+
+    try {
+      const result = await issuePasswordResetOtp({ email: rawEmail });
+      if (!result.ok) {
+        res.status(result.statusCode).json({
+          error: result.error,
+          ...(result.code ? { code: result.code } : {}),
+        });
+        return;
+      }
+
+      res.json({
+        ok: true,
+        expiresInSeconds: result.expiresInSeconds,
+        cooldownSeconds: result.cooldownSeconds,
+      });
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Unable to send reset code right now.';
+      console.error('[PasswordReset] send failed:', msg);
+      res.status(500).json({ error: 'Unable to send password reset code right now. Please try again.' });
+    }
+  });
+
+  app.post('/api/auth/password-reset/confirm', async (req, res) => {
+    const rawEmail = typeof req.body?.email === 'string' ? req.body.email.trim().toLowerCase() : '';
+    const code = typeof req.body?.code === 'string' ? req.body.code.trim() : '';
+    const newPassword = typeof req.body?.newPassword === 'string' ? req.body.newPassword : '';
+
+    if (!isValidEmailAddress(rawEmail)) {
+      res.status(400).json({ error: 'Please provide a valid email address.' });
+      return;
+    }
+
+    try {
+      const result = await confirmPasswordResetWithOtp({
+        email: rawEmail,
+        code,
+        newPassword,
+      });
+
+      if (!result.ok) {
+        res.status(result.statusCode).json({ error: result.error });
+        return;
+      }
+
+      res.json({ ok: true });
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Unable to reset password right now.';
+      console.error('[PasswordReset] confirm failed:', msg);
+      res.status(500).json({ error: 'Unable to update your password right now. Please try again.' });
+    }
+  });
+
   // Session inactivity heartbeat & explicit server logout cleanup
   app.post('/api/auth/session-activity', async (req, res) => {
     const authUser = await verifyFirebaseBearerToken(req);
@@ -2267,6 +2332,79 @@ async function startServer() {
       const msg = err instanceof Error ? err.message : 'Unable to load payments.';
       console.error('[AdminAPI] GET /api/admin/payments failed:', msg);
       res.status(500).json({ error: 'Unable to load payments right now. Please retry.' });
+    }
+  });
+
+  // Strict Owner-Only Profit Dashboard & Payout Controls (403 Forbidden for Staff & Customers)
+  app.get('/api/admin/owner/profit-dashboard', verifyOwner, async (_req, res) => {
+    if (!isAdminFirestoreConfigured()) {
+      res.status(503).json({
+        code: 'ADMIN_SDK_NOT_CONFIGURED',
+        error: 'The admin database connection is not configured on this server yet.',
+      });
+      return;
+    }
+    try {
+      const ckConfigured = getClubkonnectConfigStatus().configured;
+      const [dashboard, smsBalance, ckBalance] = await Promise.all([
+        getOwnerProfitDashboardAdmin(),
+        getLiveSmsProviderBalance().catch(() => null),
+        getClubkonnectWalletBalance().catch(() => ({
+          available: false,
+          balanceNgn: null,
+          formatted: 'Unavailable',
+        })),
+      ]);
+      res.json({
+        ok: true,
+        ...dashboard,
+        providerBalances: {
+          smspool: smsBalance,
+          clubkonnect: {
+            configured: ckConfigured,
+            available: ckBalance.available,
+            balance: ckBalance.balanceNgn,
+            formatted: ckBalance.formatted,
+          },
+        },
+      });
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Unable to load owner profit dashboard.';
+      console.error('[OwnerProfitAPI] GET /api/admin/owner/profit-dashboard failed:', msg);
+      res.status(500).json({ error: 'Unable to load profit ledger right now. Please retry.' });
+    }
+  });
+
+  app.post('/api/admin/owner/payout-requests', verifyOwner, async (req, res) => {
+    if (!isAdminFirestoreConfigured()) {
+      res.status(503).json({
+        code: 'ADMIN_SDK_NOT_CONFIGURED',
+        error: 'The admin database connection is not configured on this server yet.',
+      });
+      return;
+    }
+    const ownerUser = res.locals.ownerUser as VerifiedAdminToken;
+    const body = (req.body || {}) as Record<string, unknown>;
+    const amountNgn = Number(body.amountNgn);
+    const bankName = typeof body.bankName === 'string' ? body.bankName : '';
+    const accountNumber = typeof body.accountNumber === 'string' ? body.accountNumber : '';
+    const accountName = typeof body.accountName === 'string' ? body.accountName : '';
+    const note = typeof body.note === 'string' ? body.note : '';
+
+    try {
+      const payout = await createOwnerPayoutRequestAdmin({
+        amountNgn,
+        bankName,
+        accountNumber,
+        accountName,
+        note,
+        requestedByUid: ownerUser.uid,
+        requestedByEmail: ownerUser.email,
+      });
+      res.status(201).json({ ok: true, payout });
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Unable to record payout request.';
+      res.status(400).json({ error: msg });
     }
   });
 

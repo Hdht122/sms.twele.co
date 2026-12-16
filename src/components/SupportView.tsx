@@ -383,7 +383,7 @@ export function SupportView({
             <button
               type="submit"
               disabled={isSubmitting}
-              className="w-full min-h-[48px] inline-flex items-center justify-center gap-2 py-3 px-4 text-sm font-bold text-white bg-[#E11D74] hover:bg-pink-700 disabled:opacity-60 rounded-xl transition-colors cursor-pointer"
+              className="w-full min-h-[48px] inline-flex items-center justify-center gap-2 py-3 px-4 text-sm font-bold text-white bg-[#7C3AED] hover:bg-[#6D28D9] disabled:opacity-60 rounded-xl transition-colors cursor-pointer"
             >
               <Send className="w-4 h-4" />
               <span>{isSubmitting ? 'Submitting Ticket...' : 'Submit Support Ticket'}</span>
@@ -536,7 +536,7 @@ export function SupportView({
             <button
               type="submit"
               disabled={isSubmitting}
-              className="w-full min-h-[48px] inline-flex items-center justify-center gap-2 py-3 px-4 text-sm font-bold text-white bg-[#E11D74] hover:bg-pink-700 disabled:opacity-60 rounded-xl transition-colors cursor-pointer"
+              className="w-full min-h-[48px] inline-flex items-center justify-center gap-2 py-3 px-4 text-sm font-bold text-white bg-[#7C3AED] hover:bg-[#6D28D9] disabled:opacity-60 rounded-xl transition-colors cursor-pointer"
             >
               <Send className="w-4 h-4" />
               <span>{isSubmitting ? 'Sending Request...' : 'Submit Wholesale Request'}</span>
@@ -562,7 +562,7 @@ export function SupportView({
                 <button
                   type="button"
                   onClick={() => setActiveTab('complaint')}
-                  className="min-h-[40px] px-4 py-2 text-xs font-bold text-white bg-[#E11D74] hover:bg-pink-700 rounded-xl cursor-pointer"
+                  className="min-h-[40px] px-4 py-2 text-xs font-bold text-white bg-[#7C3AED] hover:bg-[#6D28D9] rounded-xl cursor-pointer transition-colors"
                 >
                   New Complaint
                 </button>

@@ -47,24 +47,6 @@ export function PlusVerifyHome({
   onGetApp,
 }: PlusVerifyHomeProps) {
   const [hideBalance, setHideBalance] = useState(false);
-  const [reloadlyConfigured, setReloadlyConfigured] = useState<boolean>(false);
-
-  useEffect(() => {
-    let active = true;
-    fetch('/api/services/status')
-      .then((res) => (res.ok ? res.json() : null))
-      .then((data: { reloadly?: { configured?: boolean } } | null) => {
-        if (active && data?.reloadly) {
-          setReloadlyConfigured(Boolean(data.reloadly.configured));
-        }
-      })
-      .catch(() => {
-        // Keep safe default (Coming Soon) if status check fails
-      });
-    return () => {
-      active = false;
-    };
-  }, []);
 
   useEffect(() => {
     const snapTop = () => {
@@ -88,7 +70,7 @@ export function PlusVerifyHome({
       {/* Purple Gradient Wallet Balance Card */}
       <section className="relative overflow-hidden rounded-3xl bg-gradient-to-br from-[#7C3AED] via-[#6D28D9] to-[#4C1D95] p-5 text-white shadow-xl shadow-purple-700/20">
         <img
-          src="/assets/aistudio/IMG_6166_94f4c00a.jpeg"
+          src="/wallet-card-bg.jpeg"
           alt=""
           aria-hidden="true"
           className="pointer-events-none absolute inset-0 w-full h-full object-cover object-center scale-105 opacity-75 mix-blend-lighten"
@@ -154,7 +136,7 @@ export function PlusVerifyHome({
             onClick={onGoBuyNumber}
             className="flex flex-col items-center text-center gap-2 p-2.5 rounded-2xl hover:bg-slate-50 active:bg-slate-100 transition-colors cursor-pointer"
           >
-            <div className="w-12 h-12 rounded-2xl bg-[#FDF2F8] text-[#E11D74] flex items-center justify-center">
+            <div className="w-12 h-12 rounded-2xl bg-[#F5F3FF] text-[#7C3AED] flex items-center justify-center">
               <MessageSquareText className="w-5 h-5" />
             </div>
             <span className="text-[11px] font-semibold text-slate-800 leading-tight">
@@ -201,73 +183,65 @@ export function PlusVerifyHome({
             </span>
           </button>
 
-          <button
-            type="button"
-            onClick={() => onOpenDigitalService('virtual-card')}
-            className="relative flex flex-col items-center text-center gap-2 p-2.5 rounded-2xl hover:bg-slate-50 active:bg-slate-100 transition-colors cursor-pointer"
+          <div
+            aria-disabled="true"
+            className="relative flex flex-col items-center text-center gap-2 p-2.5 rounded-2xl opacity-50 grayscale cursor-not-allowed select-none"
           >
-            <span className="absolute top-1.5 right-1.5 px-1.5 py-0.5 rounded-md text-[9px] font-bold uppercase tracking-wide bg-amber-100 text-amber-800">
-              Soon
+            <span className="absolute top-1 right-1 px-1.5 py-0.5 rounded-md text-[8px] font-bold uppercase tracking-wide bg-slate-200 text-slate-600">
+              Coming Soon
             </span>
-            <div className="w-12 h-12 rounded-2xl bg-[#EFF6FF] text-[#2563EB] flex items-center justify-center">
+            <div className="w-12 h-12 rounded-2xl bg-slate-100 text-slate-400 flex items-center justify-center">
               <CreditCard className="w-5 h-5" />
             </div>
-            <span className="text-[11px] font-semibold text-slate-800 leading-tight">
-              Virtual &amp; Brand Card
+            <span className="text-[11px] font-semibold text-slate-500 leading-tight">
+              Virtual Cards
             </span>
-          </button>
+          </div>
 
-          <button
-            type="button"
-            onClick={() => onOpenDigitalService('game-topup')}
-            className="relative flex flex-col items-center text-center gap-2 p-2.5 rounded-2xl hover:bg-slate-50 active:bg-slate-100 transition-colors cursor-pointer"
+          <div
+            aria-disabled="true"
+            className="relative flex flex-col items-center text-center gap-2 p-2.5 rounded-2xl opacity-50 grayscale cursor-not-allowed select-none"
           >
-            {!reloadlyConfigured && (
-              <span className="absolute top-1.5 right-1.5 px-1.5 py-0.5 rounded-md text-[9px] font-bold uppercase tracking-wide bg-amber-100 text-amber-800">
-                Soon
-              </span>
-            )}
-            <div className="w-12 h-12 rounded-2xl bg-[#FEF2F2] text-[#DC2626] flex items-center justify-center">
+            <span className="absolute top-1 right-1 px-1.5 py-0.5 rounded-md text-[8px] font-bold uppercase tracking-wide bg-slate-200 text-slate-600">
+              Coming Soon
+            </span>
+            <div className="w-12 h-12 rounded-2xl bg-slate-100 text-slate-400 flex items-center justify-center">
               <Gamepad2 className="w-5 h-5" />
             </div>
-            <span className="text-[11px] font-semibold text-slate-800 leading-tight">
-              Game Top Up
+            <span className="text-[11px] font-semibold text-slate-500 leading-tight">
+              Game Top-Up
             </span>
-          </button>
+          </div>
 
-          <button
-            type="button"
-            onClick={() => onOpenDigitalService('gift-card')}
-            className="relative flex flex-col items-center text-center gap-2 p-2.5 rounded-2xl hover:bg-slate-50 active:bg-slate-100 transition-colors cursor-pointer"
+          <div
+            aria-disabled="true"
+            className="relative flex flex-col items-center text-center gap-2 p-2.5 rounded-2xl opacity-50 grayscale cursor-not-allowed select-none"
           >
-            {!reloadlyConfigured && (
-              <span className="absolute top-1.5 right-1.5 px-1.5 py-0.5 rounded-md text-[9px] font-bold uppercase tracking-wide bg-amber-100 text-amber-800">
-                Soon
-              </span>
-            )}
-            <div className="w-12 h-12 rounded-2xl bg-[#FDF4FF] text-[#C026D3] flex items-center justify-center">
+            <span className="absolute top-1 right-1 px-1.5 py-0.5 rounded-md text-[8px] font-bold uppercase tracking-wide bg-slate-200 text-slate-600">
+              Coming Soon
+            </span>
+            <div className="w-12 h-12 rounded-2xl bg-slate-100 text-slate-400 flex items-center justify-center">
               <Gift className="w-5 h-5" />
             </div>
-            <span className="text-[11px] font-semibold text-slate-800 leading-tight">
-              Gift Card
+            <span className="text-[11px] font-semibold text-slate-500 leading-tight">
+              Gift Cards
             </span>
-          </button>
+          </div>
 
-          <button
-            type="button"
-            onClick={() => onOpenDigitalService('travel-esim')}
-            className="relative flex flex-col items-center text-center gap-2 p-2.5 rounded-2xl hover:bg-slate-50 active:bg-slate-100 transition-colors cursor-pointer"
+          <div
+            aria-disabled="true"
+            className="relative flex flex-col items-center text-center gap-2 p-2.5 rounded-2xl opacity-50 grayscale cursor-not-allowed select-none"
           >
-            <span className="absolute top-1.5 right-1.5 px-1.5 py-0.5 rounded-md text-[9px] font-bold uppercase tracking-wide bg-amber-100 text-amber-800">
-              Soon
+            <span className="absolute top-1 right-1 px-1.5 py-0.5 rounded-md text-[8px] font-bold uppercase tracking-wide bg-slate-200 text-slate-600">
+              Coming Soon
             </span>
-            <div className="w-12 h-12 rounded-2xl bg-[#ECFEFF] text-[#0891B2] flex items-center justify-center">
+            <div className="w-12 h-12 rounded-2xl bg-slate-100 text-slate-400 flex items-center justify-center">
               <Plane className="w-5 h-5" />
             </div>
-            <span className="text-[11px] font-semibold text-slate-800 leading-tight">
-              Travel eSIM
+            <span className="text-[11px] font-semibold text-slate-500 leading-tight">
+              eSIM
             </span>
-          </button>
+          </div>
 
           {showGetApp && (
             <button
@@ -288,10 +262,10 @@ export function PlusVerifyHome({
 
       {/* Active Numbers Quick Access (when active numbers exist) */}
       {activeChannels.length > 0 && (
-        <section className="bg-white border border-pink-100 rounded-3xl p-4 shadow-sm space-y-3">
+        <section className="bg-white border border-[#DDD6FE] rounded-3xl p-4 shadow-sm space-y-3">
           <div className="flex items-center justify-between">
             <div className="flex items-center gap-2">
-              <Smartphone className="w-4 h-4 text-[#E11D74]" />
+              <Smartphone className="w-4 h-4 text-[#7C3AED]" />
               <span className="text-xs font-bold text-slate-900">
                 Active Numbers ({activeChannels.length})
               </span>
@@ -299,7 +273,7 @@ export function PlusVerifyHome({
             <button
               type="button"
               onClick={() => onOpenActiveInbox()}
-              className="inline-flex items-center gap-1 text-xs font-bold text-[#E11D74] hover:text-pink-700 cursor-pointer"
+              className="inline-flex items-center gap-1 text-xs font-bold text-[#7C3AED] hover:text-[#6D28D9] cursor-pointer"
             >
               <span>Open Inbox</span>
               <ArrowRight className="w-3.5 h-3.5" />
@@ -312,7 +286,7 @@ export function PlusVerifyHome({
                 key={ch.id}
                 type="button"
                 onClick={() => onOpenActiveInbox(ch.id)}
-                className="w-full bg-slate-50 hover:bg-pink-50/40 border border-slate-200 rounded-2xl px-3.5 py-2.5 flex items-center justify-between gap-3 text-left cursor-pointer transition-colors"
+                className="w-full bg-slate-50 hover:bg-[#F5F3FF] border border-slate-200 hover:border-[#DDD6FE] rounded-2xl px-3.5 py-2.5 flex items-center justify-between gap-3 text-left cursor-pointer transition-colors"
               >
                 <div className="min-w-0">
                   <div className="font-mono font-bold text-sm text-slate-900 truncate">
@@ -322,7 +296,7 @@ export function PlusVerifyHome({
                     {ch.platformName} · {ch.region}
                   </div>
                 </div>
-                <span className="inline-flex items-center gap-1 px-2.5 py-1 text-[10px] font-bold bg-pink-50 text-[#E11D74] border border-pink-200 rounded-full shrink-0">
+                <span className="inline-flex items-center gap-1 px-2.5 py-1 text-[10px] font-bold bg-[#F5F3FF] text-[#6D28D9] border border-[#DDD6FE] rounded-full shrink-0">
                   <Clock className="w-3 h-3" />
                   <span>{ch.rentalMode === 'rental_30d' ? '30d Rental' : 'Live OTP'}</span>
                 </span>

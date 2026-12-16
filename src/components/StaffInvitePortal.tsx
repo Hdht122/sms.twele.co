@@ -14,6 +14,7 @@ import { auth } from '../firebase';
 import { toUserFriendlyError } from '../lib/errorFormat';
 import { acceptStaffInvite, ensureUserProfile } from '../services/firestoreService';
 import { AppBackground } from './AppBackground';
+import { AuthFooter } from './AuthFooter';
 
 interface StaffInvitePortalProps {
   inviteToken: string;
@@ -183,11 +184,11 @@ export function StaffInvitePortal({
       <AppBackground />
       <div className="relative z-10 w-full max-w-md mx-auto space-y-6">
         <div className="text-center space-y-2.5">
-          <div className="w-20 h-20 rounded-2xl overflow-hidden bg-[#5B21B6] shadow-lg shadow-purple-500/25 mx-auto">
+          <div className="w-20 h-20 rounded-[18px] overflow-hidden shadow-lg shadow-purple-500/25 mx-auto">
             <img
-              src="/assets/aistudio/IMG_6170_bc7a24d5.jpeg"
+              src="/email-logo.png"
               alt="Twele SMS logo"
-              className="w-full h-full object-cover object-[50%_46%] scale-[1.08]"
+              className="w-full h-full object-contain"
             />
           </div>
           <div>
@@ -220,7 +221,7 @@ export function StaffInvitePortal({
                 <button
                   type="button"
                   onClick={() => void handleSignOutCurrent()}
-                  className="w-full py-3 px-4 text-sm font-bold text-white bg-[#E11D74] hover:bg-pink-700 rounded-xl transition-colors cursor-pointer"
+                  className="w-full py-3 px-4 text-sm font-bold text-white bg-[#7C3AED] hover:bg-[#6D28D9] rounded-xl transition-colors cursor-pointer"
                 >
                   Sign Out &amp; Continue Invite
                 </button>
@@ -256,7 +257,7 @@ export function StaffInvitePortal({
                 type="button"
                 disabled={isSubmitting}
                 onClick={() => void handleActivateAlreadySignedIn()}
-                className="w-full py-3.5 px-4 text-sm font-bold text-white bg-gradient-to-r from-[#7C3AED] to-[#E11D74] hover:opacity-95 disabled:opacity-60 rounded-xl transition-opacity cursor-pointer"
+                className="w-full py-3.5 px-4 text-sm font-bold text-white bg-[#7C3AED] hover:bg-[#6D28D9] disabled:opacity-60 rounded-xl transition-colors cursor-pointer"
               >
                 {isSubmitting ? 'Activating...' : 'Activate Staff Admin Account'}
               </button>
@@ -373,7 +374,7 @@ export function StaffInvitePortal({
                 <button
                   type="submit"
                   disabled={isSubmitting}
-                  className="w-full py-3.5 px-4 text-sm font-bold text-white bg-gradient-to-r from-[#7C3AED] to-[#E11D74] hover:opacity-95 disabled:opacity-60 rounded-xl transition-opacity cursor-pointer"
+                  className="w-full py-3.5 px-4 text-sm font-bold text-white bg-[#7C3AED] hover:bg-[#6D28D9] disabled:opacity-60 rounded-xl transition-colors cursor-pointer"
                 >
                   {isSubmitting
                     ? 'Activating Staff Access...'
@@ -409,6 +410,8 @@ export function StaffInvitePortal({
             </>
           )}
         </div>
+
+        <AuthFooter />
       </div>
     </div>
   );

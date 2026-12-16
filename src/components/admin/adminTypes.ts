@@ -261,6 +261,73 @@ export interface AdminServiceOrderRecord {
   createdAt: string;
 }
 
+export interface OwnerProfitLedgerEntry {
+  id: string;
+  orderReferenceId: string;
+  serviceName: string;
+  serviceType: 'sms' | 'vtu' | 'service';
+  countryCode: string;
+  countryFlag: string;
+  customerPaidKobo: number;
+  providerCostKobo: number;
+  netProfitKobo: number;
+  recordedAt: string;
+  provider: string;
+}
+
+export interface OwnerPayoutRequestRecord {
+  id: string;
+  reference: string;
+  amountKobo: number;
+  amountNgn: number;
+  bankName: string;
+  accountNumber: string;
+  accountName: string;
+  note: string;
+  status: 'recorded' | 'completed';
+  requestedByUid: string;
+  requestedByEmail: string;
+  createdAt: string;
+}
+
+export interface OwnerProfitDashboardResponse {
+  ok?: boolean;
+  summary: {
+    todayProfitKobo: number;
+    weekProfitKobo: number;
+    allTimeProfitKobo: number;
+    totalSuccessfulOrders: number;
+    totalPayoutsKobo: number;
+    availableProfitBalanceKobo: number;
+  };
+  ledger: OwnerProfitLedgerEntry[];
+  payoutRequests: OwnerPayoutRequestRecord[];
+  incomingPayments: {
+    totalCreditedKobo: number;
+    todayCreditedKobo: number;
+    paystackKobo: number;
+    monnifyKobo: number;
+    nowpaymentsKobo: number;
+    recent: Array<{
+      id: string;
+      reference: string;
+      email: string;
+      providerLabel: string;
+      amountKobo: number;
+      createdAt: string;
+    }>;
+  };
+  providerBalances: {
+    smspool: SmsBalanceInfo | null;
+    clubkonnect: {
+      configured: boolean;
+      available: boolean;
+      balance: number | null;
+      formatted: string;
+    };
+  };
+}
+
 export interface AdminOverviewResponse {
   ok?: boolean;
   error?: string;

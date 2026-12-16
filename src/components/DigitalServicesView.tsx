@@ -859,7 +859,7 @@ export function DigitalServicesView({
                       latestReceipt.secretLabel || 'Code'
                     )
                   }
-                  className="min-h-[44px] px-3 bg-[#E11D74] hover:bg-pink-700 text-white text-xs font-bold rounded-xl inline-flex items-center gap-1.5 shrink-0 cursor-pointer"
+                  className="min-h-[44px] px-3 bg-[#7C3AED] hover:bg-[#6D28D9] text-white text-xs font-bold rounded-xl inline-flex items-center gap-1.5 shrink-0 cursor-pointer"
                 >
                   {copiedId === `latest-${latestReceipt.id}` ? (
                     <Check className="w-3.5 h-3.5" />
@@ -875,7 +875,7 @@ export function DigitalServicesView({
           {latestReceipt.cardDetails && (
             <div className="bg-gradient-to-br from-slate-900 via-slate-800 to-slate-900 text-white rounded-2xl p-4 space-y-3">
               <div className="flex items-center justify-between gap-2">
-                <span className="text-xs font-bold text-pink-300">
+                <span className="text-xs font-bold text-purple-300">
                   {latestReceipt.cardDetails.brand}
                 </span>
                 <span className="text-xs font-mono font-bold tabular-nums">
@@ -960,7 +960,7 @@ export function DigitalServicesView({
                       setError(null);
                     }}
                     className={`min-h-[44px] rounded-xl text-xs font-bold flex items-center justify-center gap-1.5 transition-colors cursor-pointer ${
-                      active ? 'bg-white text-[#E11D74] shadow-xs' : 'text-slate-600'
+                      active ? 'bg-white text-[#7C3AED] shadow-xs' : 'text-slate-600'
                     }`}
                   >
                     <MIcon className="w-3.5 h-3.5" />
@@ -986,7 +986,7 @@ export function DigitalServicesView({
                           onClick={() => setTelco(net.id)}
                           className={`min-h-[44px] rounded-xl border text-xs font-bold transition-colors cursor-pointer ${
                             active
-                              ? 'border-[#E11D74] bg-pink-50 text-[#E11D74]'
+                              ? 'border-[#7C3AED] bg-[#F5F3FF] text-[#6D28D9]'
                               : `${net.accent} opacity-85 hover:opacity-100`
                           }`}
                         >
@@ -1007,7 +1007,7 @@ export function DigitalServicesView({
                     value={phoneInput}
                     onChange={(e) => setPhoneInput(e.target.value)}
                     placeholder="e.g. 0803 123 4567"
-                    className="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-base text-slate-900 font-mono focus:outline-none focus:border-[#E11D74]"
+                    className="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-base text-slate-900 font-mono focus:outline-none focus:border-[#7C3AED]"
                   />
                 </div>
 
@@ -1024,7 +1024,7 @@ export function DigitalServicesView({
                           onClick={() => setAirtimeNgn(amt)}
                           className={`min-h-[44px] px-3 rounded-xl border text-xs font-bold font-mono tabular-nums cursor-pointer ${
                             airtimeNgn === amt
-                              ? 'bg-[#E11D74] text-white border-[#E11D74]'
+                              ? 'bg-[#7C3AED] text-white border-[#7C3AED]'
                               : 'bg-slate-50 text-slate-700 border-slate-200'
                           }`}
                         >
@@ -1039,7 +1039,7 @@ export function DigitalServicesView({
                       value={airtimeNgn || ''}
                       onChange={(e) => setAirtimeNgn(Number(e.target.value))}
                       placeholder="Custom amount"
-                      className="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-base text-slate-900 font-mono focus:outline-none focus:border-[#E11D74]"
+                      className="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-base text-slate-900 font-mono focus:outline-none focus:border-[#7C3AED]"
                     />
                   </div>
                 ) : (
@@ -1057,12 +1057,12 @@ export function DigitalServicesView({
                             onClick={() => setSelectedBundleId(bundle.id)}
                             className={`p-3 rounded-2xl border text-left transition-colors cursor-pointer ${
                               active
-                                ? 'border-[#E11D74] bg-pink-50'
-                                : 'border-slate-200 bg-slate-50 hover:border-pink-200'
+                                ? 'border-[#7C3AED] bg-[#F5F3FF]'
+                                : 'border-slate-200 bg-slate-50 hover:border-[#DDD6FE]'
                             }`}
                           >
                             <div className="text-xs font-bold text-slate-900">{bundle.label}</div>
-                            <div className="text-xs font-mono font-bold text-[#E11D74] tabular-nums mt-0.5">
+                            <div className="text-xs font-mono font-bold text-[#7C3AED] tabular-nums mt-0.5">
                               ₦{bundle.priceNgn.toLocaleString('en-NG')}
                             </div>
                           </button>
@@ -1099,7 +1099,7 @@ export function DigitalServicesView({
                           }}
                           className={`min-h-[44px] p-2.5 rounded-xl border text-left cursor-pointer ${
                             active
-                              ? 'border-[#E11D74] bg-pink-50 text-[#E11D74]'
+                              ? 'border-[#7C3AED] bg-[#F5F3FF] text-[#6D28D9]'
                               : 'border-slate-200 bg-slate-50 text-slate-700'
                           }`}
                         >
@@ -1136,7 +1136,7 @@ export function DigitalServicesView({
                           onClick={() => setBillMeterType(mt.id)}
                           className={`min-h-[44px] px-3 rounded-xl border text-xs font-bold cursor-pointer transition-colors ${
                             billMeterType === mt.id
-                              ? 'border-[#E11D74] bg-pink-50 text-[#E11D74]'
+                              ? 'border-[#7C3AED] bg-[#F5F3FF] text-[#6D28D9]'
                               : 'border-slate-200 bg-slate-50 text-slate-700'
                           }`}
                         >
@@ -1166,14 +1166,14 @@ export function DigitalServicesView({
                               }}
                               className={`p-3 rounded-2xl border text-left transition-colors cursor-pointer ${
                                 active
-                                  ? 'border-[#E11D74] bg-pink-50'
-                                  : 'border-slate-200 bg-slate-50 hover:border-pink-200'
+                                  ? 'border-[#7C3AED] bg-[#F5F3FF]'
+                                  : 'border-slate-200 bg-slate-50 hover:border-[#DDD6FE]'
                               }`}
                             >
                               <div className="text-xs font-bold text-slate-900 truncate">
                                 {pkg.label}
                               </div>
-                              <div className="text-xs font-mono font-bold text-[#E11D74] tabular-nums mt-0.5">
+                              <div className="text-xs font-mono font-bold text-[#7C3AED] tabular-nums mt-0.5">
                                 ₦{pkg.priceNgn.toLocaleString('en-NG')}
                               </div>
                             </button>
@@ -1194,7 +1194,7 @@ export function DigitalServicesView({
                     value={billAccountNumber}
                     onChange={(e) => setBillAccountNumber(e.target.value)}
                     placeholder={selectedBillProvider.placeholder}
-                    className="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-base text-slate-900 font-mono focus:outline-none focus:border-[#E11D74]"
+                    className="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-base text-slate-900 font-mono focus:outline-none focus:border-[#7C3AED]"
                   />
                 </div>
 
@@ -1208,7 +1208,7 @@ export function DigitalServicesView({
                     value={phoneInput}
                     onChange={(e) => setPhoneInput(e.target.value)}
                     placeholder="e.g. 0803 123 4567"
-                    className="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-base text-slate-900 font-mono focus:outline-none focus:border-[#E11D74]"
+                    className="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-base text-slate-900 font-mono focus:outline-none focus:border-[#7C3AED]"
                   />
                 </div>
 
@@ -1225,7 +1225,7 @@ export function DigitalServicesView({
                           onClick={() => setBillAmountNgn(amt)}
                           className={`min-h-[44px] px-3 rounded-xl border text-xs font-bold font-mono tabular-nums cursor-pointer ${
                             billAmountNgn === amt
-                              ? 'bg-[#E11D74] text-white border-[#E11D74]'
+                              ? 'bg-[#7C3AED] text-white border-[#7C3AED]'
                               : 'bg-slate-50 text-slate-700 border-slate-200'
                           }`}
                         >
@@ -1239,7 +1239,7 @@ export function DigitalServicesView({
                       max={200000}
                       value={billAmountNgn || ''}
                       onChange={(e) => setBillAmountNgn(Number(e.target.value))}
-                      className="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-base text-slate-900 font-mono focus:outline-none focus:border-[#E11D74]"
+                      className="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-base text-slate-900 font-mono focus:outline-none focus:border-[#7C3AED]"
                     />
                   </div>
                 )}
@@ -1265,8 +1265,8 @@ export function DigitalServicesView({
                           }}
                           className={`min-h-[44px] p-2.5 rounded-xl border text-left transition-colors cursor-pointer ${
                             active
-                              ? 'border-[#E11D74] bg-pink-50 text-[#E11D74]'
-                              : 'border-slate-200 bg-slate-50 text-slate-700 hover:border-pink-200'
+                              ? 'border-[#7C3AED] bg-[#F5F3FF] text-[#6D28D9]'
+                              : 'border-slate-200 bg-slate-50 text-slate-700 hover:border-[#DDD6FE]'
                           }`}
                         >
                           <div className="text-xs font-bold flex items-center gap-1.5">
@@ -1293,7 +1293,7 @@ export function DigitalServicesView({
                     value={bettingCustomerId}
                     onChange={(e) => setBettingCustomerId(e.target.value)}
                     placeholder={selectedBettingProvider.placeholder}
-                    className="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-base text-slate-900 font-mono focus:outline-none focus:border-[#E11D74]"
+                    className="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-base text-slate-900 font-mono focus:outline-none focus:border-[#7C3AED]"
                   />
                 </div>
 
@@ -1312,7 +1312,7 @@ export function DigitalServicesView({
                         onClick={() => setBettingAmountNgn(amt)}
                         className={`min-h-[44px] px-3 rounded-xl border text-xs font-bold font-mono tabular-nums cursor-pointer ${
                           bettingAmountNgn === amt
-                            ? 'bg-[#E11D74] text-white border-[#E11D74]'
+                            ? 'bg-[#7C3AED] text-white border-[#7C3AED]'
                             : 'bg-slate-50 text-slate-700 border-slate-200'
                         }`}
                       >
@@ -1328,7 +1328,7 @@ export function DigitalServicesView({
                     value={bettingAmountNgn || ''}
                     onChange={(e) => setBettingAmountNgn(Number(e.target.value))}
                     placeholder={`₦${BETTING_MIN_NGN.toLocaleString('en-NG')} - ₦${BETTING_MAX_NGN.toLocaleString('en-NG')}`}
-                    className="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-base text-slate-900 font-mono focus:outline-none focus:border-[#E11D74]"
+                    className="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-base text-slate-900 font-mono focus:outline-none focus:border-[#7C3AED]"
                   />
                 </div>
               </>
@@ -1352,8 +1352,8 @@ export function DigitalServicesView({
                       onClick={() => setCardProductId(prod.id)}
                       className={`p-3 rounded-2xl border text-left transition-colors cursor-pointer ${
                         active
-                          ? 'border-[#E11D74] bg-pink-50'
-                          : 'border-slate-200 bg-slate-50 hover:border-pink-200'
+                          ? 'border-[#7C3AED] bg-[#F5F3FF]'
+                          : 'border-slate-200 bg-slate-50 hover:border-[#DDD6FE]'
                       }`}
                     >
                       <div className="text-xs font-bold text-slate-900">{prod.name}</div>
@@ -1376,7 +1376,7 @@ export function DigitalServicesView({
                 value={cardHolderName}
                 onChange={(e) => setCardHolderName(e.target.value)}
                 placeholder="Name on card"
-                className="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-base text-slate-900 focus:outline-none focus:border-[#E11D74]"
+                className="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-base text-slate-900 focus:outline-none focus:border-[#7C3AED]"
               />
             </div>
 
@@ -1392,7 +1392,7 @@ export function DigitalServicesView({
                     onClick={() => setCardUsdAmount(usd)}
                     className={`min-h-[44px] px-3.5 rounded-xl border text-xs font-bold font-mono tabular-nums cursor-pointer ${
                       cardUsdAmount === usd
-                        ? 'bg-[#E11D74] text-white border-[#E11D74]'
+                        ? 'bg-[#7C3AED] text-white border-[#7C3AED]'
                         : 'bg-slate-50 text-slate-700 border-slate-200'
                     }`}
                   >
@@ -1407,7 +1407,7 @@ export function DigitalServicesView({
                 value={cardUsdAmount || ''}
                 onChange={(e) => setCardUsdAmount(Number(e.target.value))}
                 placeholder="Custom USD ($5 - $500)"
-                className="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-base text-slate-900 font-mono focus:outline-none focus:border-[#E11D74]"
+                className="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-base text-slate-900 font-mono focus:outline-none focus:border-[#7C3AED]"
               />
             </div>
           </>
@@ -1432,8 +1432,8 @@ export function DigitalServicesView({
                       }}
                       className={`min-h-[44px] p-2.5 rounded-2xl border text-left cursor-pointer ${
                         active
-                          ? 'border-[#E11D74] bg-pink-50'
-                          : 'border-slate-200 bg-slate-50 hover:border-pink-200'
+                          ? 'border-[#7C3AED] bg-[#F5F3FF]'
+                          : 'border-slate-200 bg-slate-50 hover:border-[#DDD6FE]'
                       }`}
                     >
                       <div className="text-xs font-bold text-slate-900 truncate">{game.name}</div>
@@ -1453,7 +1453,7 @@ export function DigitalServicesView({
                 value={gamePlayerId}
                 onChange={(e) => setGamePlayerId(e.target.value)}
                 placeholder={`Enter your ${selectedGame.idLabel}`}
-                className="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-base text-slate-900 font-mono focus:outline-none focus:border-[#E11D74]"
+                className="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-base text-slate-900 font-mono focus:outline-none focus:border-[#7C3AED]"
               />
             </div>
 
@@ -1472,12 +1472,12 @@ export function DigitalServicesView({
                       onClick={() => setGamePkgIdx(idx)}
                       className={`p-3 rounded-2xl border text-left cursor-pointer ${
                         active
-                          ? 'border-[#E11D74] bg-pink-50'
-                          : 'border-slate-200 bg-slate-50 hover:border-pink-200'
+                          ? 'border-[#7C3AED] bg-[#F5F3FF]'
+                          : 'border-slate-200 bg-slate-50 hover:border-[#DDD6FE]'
                       }`}
                     >
                       <div className="text-xs font-bold text-slate-900">{pkg.label}</div>
-                      <div className="text-xs font-mono font-bold text-[#E11D74] tabular-nums mt-0.5">
+                      <div className="text-xs font-mono font-bold text-[#7C3AED] tabular-nums mt-0.5">
                         {formatNaira(priceKobo)}
                       </div>
                     </button>
@@ -1504,8 +1504,8 @@ export function DigitalServicesView({
                       onClick={() => setGiftBrandId(brand.id)}
                       className={`min-h-[44px] px-3 py-2 rounded-2xl border text-xs font-bold text-left cursor-pointer ${
                         active
-                          ? 'border-[#E11D74] bg-pink-50 text-[#E11D74]'
-                          : 'border-slate-200 bg-slate-50 text-slate-700 hover:border-pink-200'
+                          ? 'border-[#7C3AED] bg-[#F5F3FF] text-[#6D28D9]'
+                          : 'border-slate-200 bg-slate-50 text-slate-700 hover:border-[#DDD6FE]'
                       }`}
                     >
                       {brand.name}
@@ -1527,7 +1527,7 @@ export function DigitalServicesView({
                     onClick={() => setGiftRegion(reg.id)}
                     className={`min-h-[44px] px-2.5 py-2 rounded-xl border text-xs font-bold cursor-pointer ${
                       giftRegion === reg.id
-                        ? 'border-[#E11D74] bg-pink-50 text-[#E11D74]'
+                        ? 'border-[#7C3AED] bg-[#F5F3FF] text-[#6D28D9]'
                         : 'border-slate-200 bg-slate-50 text-slate-700'
                     }`}
                   >
@@ -1551,15 +1551,15 @@ export function DigitalServicesView({
                       onClick={() => setGiftAmountValue(val)}
                       className={`p-3 rounded-2xl border text-left cursor-pointer ${
                         giftAmountValue === val
-                          ? 'border-[#E11D74] bg-pink-50'
-                          : 'border-slate-200 bg-slate-50 hover:border-pink-200'
+                          ? 'border-[#7C3AED] bg-[#F5F3FF]'
+                          : 'border-slate-200 bg-slate-50 hover:border-[#DDD6FE]'
                       }`}
                     >
                       <div className="text-sm font-bold font-mono text-slate-900 tabular-nums">
                         {selectedGiftRegion.symbol}
                         {val}
                       </div>
-                      <div className="text-[11px] font-mono font-semibold text-[#E11D74] tabular-nums mt-0.5">
+                      <div className="text-[11px] font-mono font-semibold text-[#7C3AED] tabular-nums mt-0.5">
                         {formatNaira(priceKobo)}
                       </div>
                     </button>
@@ -1616,7 +1616,7 @@ export function DigitalServicesView({
                     onChange={(e) => setEsimSearch(e.target.value)}
                     placeholder="Search a country — United States, Nigeria..."
                     aria-label="Search a country for Travel eSIM"
-                    className="w-full pl-10 pr-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-2xl text-base sm:text-sm text-slate-900 placeholder:text-slate-400 focus:outline-none focus:border-[#E11D74]"
+                    className="w-full pl-10 pr-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-2xl text-base sm:text-sm text-slate-900 placeholder:text-slate-400 focus:outline-none focus:border-[#7C3AED]"
                   />
                 </div>
 
@@ -1628,7 +1628,7 @@ export function DigitalServicesView({
                     <button
                       type="button"
                       onClick={() => setEsimSearch('')}
-                      className="text-xs font-bold text-[#E11D74] hover:underline cursor-pointer"
+                      className="text-xs font-bold text-[#7C3AED] hover:underline cursor-pointer"
                     >
                       Show all countries
                     </button>
@@ -1650,7 +1650,7 @@ export function DigitalServicesView({
                             setEsimPlanIdx(0);
                             setError(null);
                           }}
-                          className="w-full min-h-[50px] px-4 py-3 bg-white hover:bg-pink-50/40 border border-slate-200 hover:border-pink-200 rounded-2xl flex items-center justify-between gap-3 text-left transition-colors cursor-pointer"
+                          className="w-full min-h-[50px] px-4 py-3 bg-white hover:bg-[#F5F3FF] border border-slate-200 hover:border-[#DDD6FE] rounded-2xl flex items-center justify-between gap-3 text-left transition-colors cursor-pointer"
                         >
                           <span className="flex items-center gap-2.5 min-w-0">
                             <span className="text-base leading-none shrink-0" aria-hidden="true">
@@ -1691,7 +1691,7 @@ export function DigitalServicesView({
                       setEsimDestId(null);
                       setError(null);
                     }}
-                    className="px-3 py-1.5 rounded-xl bg-white border border-slate-200 hover:border-pink-200 text-xs font-bold text-[#E11D74] shrink-0 cursor-pointer"
+                    className="px-3 py-1.5 rounded-xl bg-white border border-slate-200 hover:border-[#DDD6FE] text-xs font-bold text-[#7C3AED] shrink-0 cursor-pointer"
                   >
                     Change Country
                   </button>
@@ -1709,7 +1709,7 @@ export function DigitalServicesView({
                         onClick={() => setEsimDeviceType(device)}
                         className={`min-h-[44px] px-3 py-2 rounded-xl border text-xs font-bold cursor-pointer ${
                           esimDeviceType === device
-                            ? 'border-[#E11D74] bg-pink-50 text-[#E11D74]'
+                            ? 'border-[#7C3AED] bg-[#F5F3FF] text-[#6D28D9]'
                             : 'border-slate-200 bg-slate-50 text-slate-700'
                         }`}
                       >
@@ -1738,12 +1738,12 @@ export function DigitalServicesView({
                           onClick={() => setEsimPlanIdx(idx)}
                           className={`p-3 rounded-2xl border text-left transition-colors cursor-pointer ${
                             active
-                              ? 'border-[#E11D74] bg-pink-50'
-                              : 'border-slate-200 bg-slate-50 hover:border-pink-200'
+                              ? 'border-[#7C3AED] bg-[#F5F3FF]'
+                              : 'border-slate-200 bg-slate-50 hover:border-[#DDD6FE]'
                           }`}
                         >
                           <div className="text-xs font-bold text-slate-900">{plan.label}</div>
-                          <div className="text-xs font-mono font-bold text-[#E11D74] tabular-nums mt-0.5">
+                          <div className="text-xs font-mono font-bold text-[#7C3AED] tabular-nums mt-0.5">
                             {formatNaira(priceKobo)}
                           </div>
                         </button>
@@ -1787,7 +1787,7 @@ export function DigitalServicesView({
                 <button
                   type="button"
                   onClick={onOpenFund}
-                  className="min-h-[44px] px-3.5 py-2 bg-[#FDF2F8] text-[#E11D74] border border-pink-200 rounded-xl text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer"
+                  className="min-h-[44px] px-3.5 py-2 bg-[#F5F3FF] text-[#6D28D9] border border-[#DDD6FE] rounded-xl text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer"
                 >
                   <Plus className="w-3.5 h-3.5" />
                   <span>Add Money</span>
@@ -1821,7 +1821,7 @@ export function DigitalServicesView({
             <button
               type="submit"
               disabled={isSubmitting || !isCurrentProviderConfigured || isCurrentProviderDown}
-              className="w-full min-h-[48px] py-3 px-4 bg-[#E11D74] hover:bg-pink-700 disabled:opacity-50 disabled:cursor-not-allowed text-white text-sm font-bold rounded-2xl shadow-sm transition-colors flex items-center justify-center gap-2 cursor-pointer"
+              className="w-full min-h-[48px] py-3 px-4 bg-[#7C3AED] hover:bg-[#6D28D9] disabled:opacity-50 disabled:cursor-not-allowed text-white text-sm font-bold rounded-2xl shadow-sm transition-colors flex items-center justify-center gap-2 cursor-pointer"
             >
               <ShieldCheck className="w-4 h-4" />
               <span>
@@ -1914,7 +1914,7 @@ export function DigitalServicesView({
                               item.secretLabel || 'Code'
                             )
                           }
-                          className="text-xs font-bold text-[#E11D74] hover:text-pink-700 inline-flex items-center gap-1 shrink-0 cursor-pointer"
+                          className="text-xs font-bold text-[#7C3AED] hover:text-[#6D28D9] inline-flex items-center gap-1 shrink-0 cursor-pointer"
                         >
                           <Copy className="w-3.5 h-3.5" />
                           <span>Copy</span>
@@ -1962,7 +1962,7 @@ export function DigitalServicesView({
                                 'Card number'
                               )
                             }
-                            className="text-pink-300 font-sans font-bold cursor-pointer"
+                            className="text-purple-300 font-sans font-bold cursor-pointer"
                           >
                             Copy
                           </button>

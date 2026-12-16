@@ -17,7 +17,7 @@ const TUTORIAL_STEPS = [
       'Tap Buy Number from Quick Services on the Home dashboard.',
       'Select your target Country first (USA, UK, Canada, or 196 countries), then select the App (WhatsApp, Telegram, TikTok, etc.).',
       'Tap Get Number to rent the line and receive your verification code within seconds.',
-      'If no OTP arrives within 15 minutes, tap Cancel & Refund to get your Naira back instantly.',
+      'If no OTP arrives within 20 minutes (or you cancel early), your held funds are automatically returned to your Naira wallet.',
     ],
   },
   {
@@ -37,7 +37,7 @@ const TUTORIAL_STEPS = [
     title: 'How to Fund Your Naira Wallet',
     duration: '1 min guide',
     steps: [
-      'Tap Add Money on the pink Total Balance card.',
+      'Tap Add Money on the purple Total Balance card.',
       'Choose a quick amount (₦1,000 – ₦10,000) or enter a custom Naira amount.',
       'Copy your dedicated Wema Bank or Moniepoint account number and complete the transfer.',
     ],
@@ -82,12 +82,12 @@ export function TutorialView({
             >
               <div className="flex items-start justify-between gap-3">
                 <div className="flex items-center gap-3">
-                  <div className="w-10 h-10 rounded-2xl bg-[#FDF2F8] text-[#E11D74] flex items-center justify-center shrink-0">
+                  <div className="w-10 h-10 rounded-2xl bg-[#F5F3FF] text-[#7C3AED] flex items-center justify-center shrink-0">
                     <Icon className="w-5 h-5" />
                   </div>
                   <div>
                     <h2 className="text-sm font-bold text-slate-900">{guide.title}</h2>
-                    <span className="inline-flex items-center gap-1 text-[11px] font-medium text-[#E11D74]">
+                    <span className="inline-flex items-center gap-1 text-[11px] font-medium text-[#7C3AED]">
                       <PlayCircle className="w-3 h-3" />
                       <span>{guide.duration}</span>
                     </span>
@@ -111,7 +111,7 @@ export function TutorialView({
                   <button
                     type="button"
                     onClick={onGoBuyNumber}
-                    className="px-4 py-2 text-xs font-bold text-white bg-[#E11D74] hover:bg-pink-700 rounded-xl cursor-pointer"
+                    className="px-4 py-2 text-xs font-bold text-white bg-[#7C3AED] hover:bg-[#6D28D9] rounded-xl cursor-pointer transition-colors"
                   >
                     Try Buy Number
                   </button>
@@ -120,7 +120,7 @@ export function TutorialView({
                   <button
                     type="button"
                     onClick={onOpenRent30Day}
-                    className="px-4 py-2 text-xs font-bold text-white bg-[#E11D74] hover:bg-pink-700 rounded-xl cursor-pointer"
+                    className="px-4 py-2 text-xs font-bold text-white bg-[#7C3AED] hover:bg-[#6D28D9] rounded-xl cursor-pointer transition-colors"
                   >
                     Try 30-Day Rental
                   </button>
@@ -129,7 +129,7 @@ export function TutorialView({
                   <button
                     type="button"
                     onClick={onOpenFund}
-                    className="px-4 py-2 text-xs font-bold text-white bg-[#E11D74] hover:bg-pink-700 rounded-xl cursor-pointer"
+                    className="px-4 py-2 text-xs font-bold text-white bg-[#7C3AED] hover:bg-[#6D28D9] rounded-xl cursor-pointer transition-colors"
                   >
                     Add Money Now
                   </button>

@@ -190,6 +190,48 @@ export async function markUserEmailVerifiedAdmin(uid: string): Promise<void> {
   await getAdminAuth().updateUser(uid, { emailVerified: true });
 }
 
+export async function updateUserPasswordAdmin(uid: string, newPassword: string): Promise<void> {
+  if (!isAdminFirestoreConfigured()) {
+    throw new Error(
+      'Firebase Admin credentials (FIREBASE_SERVICE_ACCOUNT) are not configured on the server.'
+    );
+  }
+  if (typeof newPassword !== 'string' || newPassword.length < 6 || newPassword.length > 128) {
+    throw new Error('Password must be between 6 and 128 characters.');
+  }
+  await getAdminAuth().updateUser(uid, { password: newPassword });
+}
+
+export async function resolveUserGreetingNameAdmin(
+  uid: string,
+  email: string,
+  authDisplayName?: string
+): Promise<string> {
+  try {
+    if (isAdminFirestoreConfigured() && uid) {
+      const snap = await getAdminDb().collection('users').doc(uid).get();
+      if (snap.exists) {
+        const data = snap.data() as { displayName?: string; username?: string } | undefined;
+        const dbName = typeof data?.displayName === 'string' ? data.displayName.trim() : '';
+        if (dbName) return dbName.slice(0, 80);
+        const dbUsername = typeof data?.username === 'string' ? data.username.trim() : '';
+        if (dbUsername) return dbUsername.slice(0, 60);
+      }
+    }
+  } catch {
+    // Fall back safely to Firebase Auth display name or email prefix
+  }
+
+  const cleanAuthName = (authDisplayName || '').trim();
+  if (cleanAuthName) return cleanAuthName.slice(0, 80);
+
+  const prefix = (email.split('@')[0] || '').replace(/[._-]+/g, ' ').trim();
+  if (prefix) {
+    return prefix.charAt(0).toUpperCase() + prefix.slice(1, 60);
+  }
+  return 'Customer';
+}
+
 export async function findAuthUserByEmailAdmin(
   email: string
 ): Promise<{ uid: string; email: string; displayName: string; emailVerified: boolean } | null> {
@@ -2156,17 +2198,48 @@ export async function completeServiceOrder(input: {
 }): Promise<void> {
   if (!isAdminFirestoreConfigured()) return;
   const db = getAdminDb();
-  await db
-    .collection('serviceOrders')
-    .doc(input.orderId)
-    .update({
-      status: 'completed',
-      providerRef: input.providerRef.slice(0, 128),
-      fulfillmentLabel: input.fulfillmentLabel.slice(0, 80),
-      fulfillmentCode: input.fulfillmentCode.slice(0, 240),
-      completedAt: FieldValue.serverTimestamp(),
-      updatedAt: FieldValue.serverTimestamp(),
-    });
+  const orderRef = db.collection('serviceOrders').doc(input.orderId);
+  const existingSnap = await orderRef.get().catch(() => null);
+  const orderData = existingSnap?.exists ? existingSnap.data() || {} : {};
+
+  await orderRef.update({
+    status: 'completed',
+    providerRef: input.providerRef.slice(0, 128),
+    fulfillmentLabel: input.fulfillmentLabel.slice(0, 80),
+    fulfillmentCode: input.fulfillmentCode.slice(0, 240),
+    completedAt: FieldValue.serverTimestamp(),
+    updatedAt: FieldValue.serverTimestamp(),
+  });
+
+  // Strict Profit Recording Rule: record into owner_profit_ledger ONLY upon SUCCESSFUL completion
+  try {
+    const customerPaidKobo = Math.max(0, Math.round(Number(orderData.costKobo ?? 0)));
+    if (customerPaidKobo > 0) {
+      const title = String(orderData.title || input.fulfillmentLabel || 'Utility Service').trim();
+      const serviceKind = String(orderData.serviceKind || 'airtime-bills').trim();
+      const { providerCostKobo, netProfitKobo } = computeServiceOrderCostBreakdownKobo({
+        title,
+        serviceKind,
+        costKobo: customerPaidKobo,
+        wholesaleKobo:
+          typeof orderData.wholesaleKobo === 'number' ? orderData.wholesaleKobo : undefined,
+      });
+      await recordOwnerProfitEntryAdmin({
+        orderReferenceId: input.orderId,
+        serviceName: title,
+        serviceType: serviceKind === 'airtime-bills' ? 'vtu' : 'service',
+        countryCode: 'NG',
+        countryFlag: '🇳🇬',
+        customerPaidKobo,
+        providerCostKobo,
+        netProfitKobo,
+        userId: String(orderData.userId || ''),
+        provider: String(orderData.provider || 'clubkonnect'),
+      });
+    }
+  } catch (profitErr) {
+    console.error('[OwnerProfitLedger] Failed to record completed service order:', profitErr);
+  }
 }
 
 export async function refundFailedServiceOrder(input: {
@@ -3068,12 +3141,59 @@ export async function completeOrderAdmin(
   }
   const db = getAdminDb();
   const userRef = db.collection('users').doc(userId.trim());
+  const orderRef = userRef.collection('orders').doc(orderId);
+  const orderSnap = await orderRef.get().catch(() => null);
+  const orderData = orderSnap?.exists ? orderSnap.data() || {} : null;
+
+  // Never complete an already refunded order
+  if (orderData && String(orderData.status || '') === 'refunded') {
+    throw new Error('Cannot complete a refunded order.');
+  }
+
   const batch = db.batch();
-  batch.update(userRef.collection('orders').doc(orderId), { status: 'completed' });
+  batch.update(orderRef, {
+    status: 'completed',
+    completedAt: FieldValue.serverTimestamp(),
+  });
   if (channelId && ADMIN_SAFE_ID_REGEX.test(channelId)) {
     batch.update(userRef.collection('channels').doc(channelId), { status: 'completed' });
   }
   await batch.commit();
+
+  // Strict Profit Recording Rule: record into owner_profit_ledger ONLY when order reaches SUCCESSFUL (completed)
+  if (orderData) {
+    try {
+      const customerPaidKobo = Math.max(0, Math.round(Number(orderData.costCents ?? 0)));
+      if (customerPaidKobo > 0) {
+        const settingsSnap = await db.collection('config').doc('platform').get().catch(() => null);
+        const defaultMarkupNgn = Number(settingsSnap?.data()?.markupNgn ?? 350);
+        const { providerCostKobo, netProfitKobo } = computeSmsOrderCostBreakdownKobo({
+          costCents: customerPaidKobo,
+          wholesaleKobo:
+            typeof orderData.wholesaleKobo === 'number' ? orderData.wholesaleKobo : undefined,
+          markupKobo: typeof orderData.markupKobo === 'number' ? orderData.markupKobo : undefined,
+          defaultMarkupNgn: Number.isFinite(defaultMarkupNgn) ? defaultMarkupNgn : 350,
+        });
+        const regionRaw = String(orderData.region || '').trim();
+        const { code: countryCode, flag: countryFlag } = resolveCountryMeta(regionRaw);
+        const serviceName = String(orderData.platformName || 'SMS Verification').trim();
+        await recordOwnerProfitEntryAdmin({
+          orderReferenceId: orderId,
+          serviceName,
+          serviceType: 'sms',
+          countryCode,
+          countryFlag,
+          customerPaidKobo,
+          providerCostKobo,
+          netProfitKobo,
+          userId: userId.trim(),
+          provider: 'smspool',
+        });
+      }
+    } catch (profitErr) {
+      console.error('[OwnerProfitLedger] Failed to record completed SMS order:', profitErr);
+    }
+  }
 }
 
 export async function refundOrderAndChannelAdmin(input: {
@@ -3155,5 +3275,600 @@ export async function deleteUserSupportTicketAdmin(
     .doc(ticketId)
     .delete();
 }
+// =========================================================================
+// Owner-Only Profit Ledger & Payout Controls (Server-Only Firestore Collections)
+// =========================================================================
 
+const REGION_TO_COUNTRY_META: Record<string, { code: string; flag: string }> = {
+  us: { code: 'US', flag: '🇺🇸' },
+  usa: { code: 'US', flag: '🇺🇸' },
+  'united states': { code: 'US', flag: '🇺🇸' },
+  uk: { code: 'GB', flag: '🇬🇧' },
+  gb: { code: 'GB', flag: '🇬🇧' },
+  'united kingdom': { code: 'GB', flag: '🇬🇧' },
+  ng: { code: 'NG', flag: '🇳🇬' },
+  nigeria: { code: 'NG', flag: '🇳🇬' },
+  ca: { code: 'CA', flag: '🇨🇦' },
+  canada: { code: 'CA', flag: '🇨🇦' },
+  de: { code: 'DE', flag: '🇩🇪' },
+  germany: { code: 'DE', flag: '🇩🇪' },
+  fr: { code: 'FR', flag: '🇫🇷' },
+  france: { code: 'FR', flag: '🇫🇷' },
+  nl: { code: 'NL', flag: '🇳🇱' },
+  netherlands: { code: 'NL', flag: '🇳🇱' },
+  es: { code: 'ES', flag: '🇪🇸' },
+  spain: { code: 'ES', flag: '🇪🇸' },
+  it: { code: 'IT', flag: '🇮🇹' },
+  italy: { code: 'IT', flag: '🇮🇹' },
+  au: { code: 'AU', flag: '🇦🇺' },
+  australia: { code: 'AU', flag: '🇦🇺' },
+  za: { code: 'ZA', flag: '🇿🇦' },
+  'south africa': { code: 'ZA', flag: '🇿🇦' },
+  ke: { code: 'KE', flag: '🇰🇪' },
+  kenya: { code: 'KE', flag: '🇰🇪' },
+  gh: { code: 'GH', flag: '🇬🇭' },
+  ghana: { code: 'GH', flag: '🇬🇭' },
+  in: { code: 'IN', flag: '🇮🇳' },
+  india: { code: 'IN', flag: '🇮🇳' },
+  br: { code: 'BR', flag: '🇧🇷' },
+  brazil: { code: 'BR', flag: '🇧🇷' },
+  mx: { code: 'MX', flag: '🇲🇽' },
+  mexico: { code: 'MX', flag: '🇲🇽' },
+  ph: { code: 'PH', flag: '🇵🇭' },
+  philippines: { code: 'PH', flag: '🇵🇭' },
+  id: { code: 'ID', flag: '🇮🇩' },
+  indonesia: { code: 'ID', flag: '🇮🇩' },
+  ru: { code: 'RU', flag: '🇷🇺' },
+  russia: { code: 'RU', flag: '🇷🇺' },
+  tr: { code: 'TR', flag: '🇹🇷' },
+  turkey: { code: 'TR', flag: '🇹🇷' },
+  pl: { code: 'PL', flag: '🇵🇱' },
+  poland: { code: 'PL', flag: '🇵🇱' },
+  se: { code: 'SE', flag: '🇸🇪' },
+  sweden: { code: 'SE', flag: '🇸🇪' },
+  ro: { code: 'RO', flag: '🇷🇴' },
+  romania: { code: 'RO', flag: '🇷🇴' },
+  pt: { code: 'PT', flag: '🇵🇹' },
+  portugal: { code: 'PT', flag: '🇵🇹' },
+  be: { code: 'BE', flag: '🇧🇪' },
+  belgium: { code: 'BE', flag: '🇧🇪' },
+  ch: { code: 'CH', flag: '🇨🇭' },
+  switzerland: { code: 'CH', flag: '🇨🇭' },
+  ie: { code: 'IE', flag: '🇮🇪' },
+  ireland: { code: 'IE', flag: '🇮🇪' },
+  sg: { code: 'SG', flag: '🇸🇬' },
+  singapore: { code: 'SG', flag: '🇸🇬' },
+  my: { code: 'MY', flag: '🇲🇾' },
+  malaysia: { code: 'MY', flag: '🇲🇾' },
+  vn: { code: 'VN', flag: '🇻🇳' },
+  vietnam: { code: 'VN', flag: '🇻🇳' },
+  th: { code: 'TH', flag: '🇹🇭' },
+  thailand: { code: 'TH', flag: '🇹🇭' },
+  jp: { code: 'JP', flag: '🇯🇵' },
+  japan: { code: 'JP', flag: '🇯🇵' },
+  ae: { code: 'AE', flag: '🇦🇪' },
+  uae: { code: 'AE', flag: '🇦🇪' },
+  eg: { code: 'EG', flag: '🇪🇬' },
+  egypt: { code: 'EG', flag: '🇪🇬' },
+};
 
+function resolveCountryMeta(regionRaw: string): { code: string; flag: string } {
+  const clean = regionRaw.trim();
+  const key = clean.toLowerCase();
+  if (REGION_TO_COUNTRY_META[key]) {
+    return REGION_TO_COUNTRY_META[key];
+  }
+  // Check if region contains a known country name or 2-letter code
+  for (const [k, meta] of Object.entries(REGION_TO_COUNTRY_META)) {
+    if (k.length > 2 && key.includes(k)) {
+      return meta;
+    }
+  }
+  if (/^[A-Za-z]{2}$/.test(clean)) {
+    const upper = clean.toUpperCase();
+    const flag = String.fromCodePoint(
+      ...[...upper].map((ch) => 127397 + ch.charCodeAt(0))
+    );
+    return { code: upper, flag };
+  }
+  return { code: clean.slice(0, 8).toUpperCase() || 'GL', flag: '🌍' };
+}
+
+function computeSmsOrderCostBreakdownKobo(input: {
+  costCents: number;
+  wholesaleKobo?: number;
+  markupKobo?: number;
+  defaultMarkupNgn: number;
+}): { providerCostKobo: number; netProfitKobo: number } {
+  const customerPaidKobo = Math.max(0, Math.round(input.costCents));
+  if (customerPaidKobo <= 0) {
+    return { providerCostKobo: 0, netProfitKobo: 0 };
+  }
+  if (typeof input.wholesaleKobo === 'number' && Number.isFinite(input.wholesaleKobo) && input.wholesaleKobo >= 0) {
+    const providerCostKobo = Math.min(customerPaidKobo, Math.round(input.wholesaleKobo));
+    return {
+      providerCostKobo,
+      netProfitKobo: Math.max(0, customerPaidKobo - providerCostKobo),
+    };
+  }
+  if (typeof input.markupKobo === 'number' && Number.isFinite(input.markupKobo) && input.markupKobo >= 0) {
+    const netProfitKobo = Math.min(customerPaidKobo, Math.round(input.markupKobo));
+    return {
+      providerCostKobo: Math.max(0, customerPaidKobo - netProfitKobo),
+      netProfitKobo,
+    };
+  }
+  const fallbackProfitKobo = Math.min(
+    customerPaidKobo,
+    Math.max(0, Math.round(input.defaultMarkupNgn * 100))
+  );
+  return {
+    providerCostKobo: Math.max(0, customerPaidKobo - fallbackProfitKobo),
+    netProfitKobo: fallbackProfitKobo,
+  };
+}
+
+function computeServiceOrderCostBreakdownKobo(input: {
+  title: string;
+  serviceKind: string;
+  costKobo: number;
+  wholesaleKobo?: number;
+}): { providerCostKobo: number; netProfitKobo: number } {
+  const customerPaidKobo = Math.max(0, Math.round(input.costKobo));
+  if (customerPaidKobo <= 0) {
+    return { providerCostKobo: 0, netProfitKobo: 0 };
+  }
+  if (typeof input.wholesaleKobo === 'number' && Number.isFinite(input.wholesaleKobo) && input.wholesaleKobo >= 0) {
+    const providerCostKobo = Math.min(customerPaidKobo, Math.round(input.wholesaleKobo));
+    return {
+      providerCostKobo,
+      netProfitKobo: Math.max(0, customerPaidKobo - providerCostKobo),
+    };
+  }
+  const lower = input.title.toLowerCase();
+  let netProfitKobo = Math.round(customerPaidKobo * 0.04);
+  if (lower.includes('airtime')) {
+    netProfitKobo = Math.round(customerPaidKobo * 0.03);
+  } else if (lower.includes('data') || lower.includes('gb') || lower.includes('mb')) {
+    netProfitKobo = Math.round(customerPaidKobo * 0.06);
+  } else if (
+    lower.includes('electric') ||
+    lower.includes('dstv') ||
+    lower.includes('gotv') ||
+    lower.includes('startimes') ||
+    lower.includes('cable') ||
+    lower.includes('bet')
+  ) {
+    netProfitKobo = Math.min(customerPaidKobo, 10_000);
+  }
+  netProfitKobo = Math.min(customerPaidKobo, Math.max(0, netProfitKobo));
+  return {
+    providerCostKobo: Math.max(0, customerPaidKobo - netProfitKobo),
+    netProfitKobo,
+  };
+}
+
+export interface OwnerProfitLedgerEntryAdmin {
+  id: string;
+  orderReferenceId: string;
+  serviceName: string;
+  serviceType: 'sms' | 'vtu' | 'service';
+  countryCode: string;
+  countryFlag: string;
+  customerPaidKobo: number;
+  providerCostKobo: number;
+  netProfitKobo: number;
+  recordedAt: string;
+  provider: string;
+}
+
+export interface OwnerPayoutRequestAdmin {
+  id: string;
+  reference: string;
+  amountKobo: number;
+  amountNgn: number;
+  bankName: string;
+  accountNumber: string;
+  accountName: string;
+  note: string;
+  status: 'recorded' | 'completed';
+  requestedByUid: string;
+  requestedByEmail: string;
+  createdAt: string;
+}
+
+export async function recordOwnerProfitEntryAdmin(input: {
+  orderReferenceId: string;
+  serviceName: string;
+  serviceType: 'sms' | 'vtu' | 'service';
+  countryCode: string;
+  countryFlag: string;
+  customerPaidKobo: number;
+  providerCostKobo: number;
+  netProfitKobo: number;
+  userId?: string;
+  provider?: string;
+}): Promise<void> {
+  if (!isAdminFirestoreConfigured()) return;
+  const orderRefId = input.orderReferenceId.trim().slice(0, 128);
+  if (!orderRefId || !/^[A-Za-z0-9_-]{3,128}$/.test(orderRefId)) return;
+
+  const customerPaidKobo = Math.max(0, Math.round(input.customerPaidKobo));
+  const providerCostKobo = Math.max(0, Math.min(customerPaidKobo, Math.round(input.providerCostKobo)));
+  const netProfitKobo = Math.max(0, customerPaidKobo - providerCostKobo);
+
+  const db = getAdminDb();
+  const docRef = db.collection('owner_profit_ledger').doc(orderRefId);
+  try {
+    await docRef.create({
+      orderReferenceId: orderRefId,
+      serviceName: input.serviceName.trim().slice(0, 120) || 'Service Order',
+      serviceType: input.serviceType,
+      countryCode: input.countryCode.trim().slice(0, 12) || 'GL',
+      countryFlag: input.countryFlag.trim().slice(0, 8) || '🌍',
+      customerPaidKobo,
+      providerCostKobo,
+      netProfitKobo,
+      userId: (input.userId || '').trim().slice(0, 128),
+      provider: (input.provider || 'smspool').trim().slice(0, 48),
+      status: 'SUCCESSFUL',
+      recordedAt: FieldValue.serverTimestamp(),
+      createdAt: FieldValue.serverTimestamp(),
+    });
+  } catch (err: unknown) {
+    // Idempotent: ignore ALREADY_EXISTS (gRPC code 6) if this successful order was already recorded
+    const code = (err as { code?: number | string })?.code;
+    if (code === 6 || code === 'already-exists') {
+      return;
+    }
+    throw err;
+  }
+}
+
+export async function getOwnerProfitDashboardAdmin(): Promise<{
+  summary: {
+    todayProfitKobo: number;
+    weekProfitKobo: number;
+    allTimeProfitKobo: number;
+    totalSuccessfulOrders: number;
+    totalPayoutsKobo: number;
+    availableProfitBalanceKobo: number;
+  };
+  ledger: OwnerProfitLedgerEntryAdmin[];
+  payoutRequests: OwnerPayoutRequestAdmin[];
+  incomingPayments: {
+    totalCreditedKobo: number;
+    todayCreditedKobo: number;
+    paystackKobo: number;
+    monnifyKobo: number;
+    nowpaymentsKobo: number;
+    recent: Array<{
+      id: string;
+      reference: string;
+      email: string;
+      providerLabel: string;
+      amountKobo: number;
+      createdAt: string;
+    }>;
+  };
+}> {
+  if (!isAdminFirestoreConfigured()) {
+    throw new Error('Firebase Admin credentials are not configured on the server.');
+  }
+  const db = getAdminDb();
+
+  const [ledgerSnap, ordersSnap, serviceOrdersSnap, settingsSnap, payoutsSnap, paymentsSnap] =
+    await Promise.all([
+      db.collection('owner_profit_ledger').limit(500).get().catch(() => null),
+      db.collectionGroup('orders').where('status', '==', 'completed').limit(500).get().catch(() => null),
+      db.collection('serviceOrders').where('status', '==', 'completed').limit(500).get().catch(() => null),
+      db.collection('config').doc('platform').get().catch(() => null),
+      db.collection('owner_payout_requests').limit(100).get().catch(() => null),
+      db.collection('payment_credits').limit(300).get().catch(() => null),
+    ]);
+
+  const defaultMarkupNgn = Number(settingsSnap?.data()?.markupNgn ?? 350);
+  const safeDefaultMarkup = Number.isFinite(defaultMarkupNgn) ? defaultMarkupNgn : 350;
+
+  // Map deduplicated by orderReferenceId — strictly SUCCESSFUL / completed orders ONLY
+  const entriesByRef = new Map<string, OwnerProfitLedgerEntryAdmin>();
+
+  if (ledgerSnap) {
+    for (const docSnap of ledgerSnap.docs) {
+      const d = docSnap.data() || {};
+      const orderReferenceId = String(d.orderReferenceId || docSnap.id).trim();
+      if (!orderReferenceId) continue;
+      const customerPaidKobo = Math.max(0, Math.round(Number(d.customerPaidKobo ?? 0)));
+      const providerCostKobo = Math.max(
+        0,
+        Math.min(customerPaidKobo, Math.round(Number(d.providerCostKobo ?? 0)))
+      );
+      const netProfitKobo = Math.max(0, customerPaidKobo - providerCostKobo);
+      const rawType = String(d.serviceType || 'sms');
+      const serviceType: 'sms' | 'vtu' | 'service' =
+        rawType === 'vtu' || rawType === 'service' ? rawType : 'sms';
+      entriesByRef.set(orderReferenceId, {
+        id: docSnap.id,
+        orderReferenceId,
+        serviceName: String(d.serviceName || 'SMS Verification'),
+        serviceType,
+        countryCode: String(d.countryCode || 'GL'),
+        countryFlag: String(d.countryFlag || '🌍'),
+        customerPaidKobo,
+        providerCostKobo,
+        netProfitKobo,
+        recordedAt: tsToIsoAdmin(d.recordedAt || d.createdAt),
+        provider: String(d.provider || 'smspool'),
+      });
+    }
+  }
+
+  // Merge historical completed SMS orders that preceded owner_profit_ledger (strictly status === 'completed')
+  if (ordersSnap) {
+    for (const docSnap of ordersSnap.docs) {
+      const d = docSnap.data() || {};
+      if (String(d.status || '') !== 'completed') continue;
+      const orderReferenceId = docSnap.id;
+      if (entriesByRef.has(orderReferenceId)) continue;
+      const customerPaidKobo = Math.max(0, Math.round(Number(d.costCents ?? 0)));
+      if (customerPaidKobo <= 0) continue;
+      const { providerCostKobo, netProfitKobo } = computeSmsOrderCostBreakdownKobo({
+        costCents: customerPaidKobo,
+        wholesaleKobo: typeof d.wholesaleKobo === 'number' ? d.wholesaleKobo : undefined,
+        markupKobo: typeof d.markupKobo === 'number' ? d.markupKobo : undefined,
+        defaultMarkupNgn: safeDefaultMarkup,
+      });
+      const { code: countryCode, flag: countryFlag } = resolveCountryMeta(String(d.region || ''));
+      entriesByRef.set(orderReferenceId, {
+        id: orderReferenceId,
+        orderReferenceId,
+        serviceName: String(d.platformName || 'SMS Verification'),
+        serviceType: 'sms',
+        countryCode,
+        countryFlag,
+        customerPaidKobo,
+        providerCostKobo,
+        netProfitKobo,
+        recordedAt: tsToIsoAdmin(d.completedAt || d.createdAt),
+        provider: 'smspool',
+      });
+    }
+  }
+
+  // Merge historical completed Clubkonnect/service orders (strictly status === 'completed')
+  if (serviceOrdersSnap) {
+    for (const docSnap of serviceOrdersSnap.docs) {
+      const d = docSnap.data() || {};
+      if (String(d.status || '') !== 'completed') continue;
+      const orderReferenceId = String(d.orderId || docSnap.id).trim();
+      if (!orderReferenceId || entriesByRef.has(orderReferenceId)) continue;
+      const customerPaidKobo = Math.max(0, Math.round(Number(d.costKobo ?? 0)));
+      if (customerPaidKobo <= 0) continue;
+      const title = String(d.title || 'Utility Bill');
+      const serviceKind = String(d.serviceKind || 'airtime-bills');
+      const { providerCostKobo, netProfitKobo } = computeServiceOrderCostBreakdownKobo({
+        title,
+        serviceKind,
+        costKobo: customerPaidKobo,
+        wholesaleKobo: typeof d.wholesaleKobo === 'number' ? d.wholesaleKobo : undefined,
+      });
+      entriesByRef.set(orderReferenceId, {
+        id: docSnap.id,
+        orderReferenceId,
+        serviceName: title,
+        serviceType: serviceKind === 'airtime-bills' ? 'vtu' : 'service',
+        countryCode: 'NG',
+        countryFlag: '🇳🇬',
+        customerPaidKobo,
+        providerCostKobo,
+        netProfitKobo,
+        recordedAt: tsToIsoAdmin(d.completedAt || d.createdAt),
+        provider: String(d.provider || 'clubkonnect'),
+      });
+    }
+  }
+
+  const ledger = Array.from(entriesByRef.values()).sort(
+    (a, b) => new Date(b.recordedAt).getTime() - new Date(a.recordedAt).getTime()
+  );
+
+  // Nigeria WAT (UTC+1) boundaries for accurate Today and This Week profit
+  const WAT_OFFSET_MS = 60 * 60 * 1000;
+  const nowWat = new Date(Date.now() + WAT_OFFSET_MS);
+  const startOfTodayWatMs =
+    Date.UTC(nowWat.getUTCFullYear(), nowWat.getUTCMonth(), nowWat.getUTCDate()) - WAT_OFFSET_MS;
+  const dayOfWeek = nowWat.getUTCDay(); // 0=Sun..6=Sat
+  const daysSinceMonday = (dayOfWeek + 6) % 7;
+  const startOfWeekWatMs = startOfTodayWatMs - daysSinceMonday * 24 * 60 * 60 * 1000;
+
+  let todayProfitKobo = 0;
+  let weekProfitKobo = 0;
+  let allTimeProfitKobo = 0;
+
+  for (const row of ledger) {
+    allTimeProfitKobo += row.netProfitKobo;
+    const ms = new Date(row.recordedAt).getTime();
+    if (Number.isFinite(ms)) {
+      if (ms >= startOfTodayWatMs) todayProfitKobo += row.netProfitKobo;
+      if (ms >= startOfWeekWatMs) weekProfitKobo += row.netProfitKobo;
+    }
+  }
+
+  const payoutRequests: OwnerPayoutRequestAdmin[] = (payoutsSnap?.docs || [])
+    .map((docSnap) => {
+      const d = docSnap.data() || {};
+      const amountKobo = Math.max(0, Math.round(Number(d.amountKobo ?? 0)));
+      return {
+        id: docSnap.id,
+        reference: String(d.reference || docSnap.id),
+        amountKobo,
+        amountNgn: Math.round(amountKobo / 100),
+        bankName: String(d.bankName || ''),
+        accountNumber: String(d.accountNumber || ''),
+        accountName: String(d.accountName || ''),
+        note: String(d.note || ''),
+        status: d.status === 'completed' ? ('completed' as const) : ('recorded' as const),
+        requestedByUid: String(d.requestedByUid || ''),
+        requestedByEmail: String(d.requestedByEmail || ''),
+        createdAt: tsToIsoAdmin(d.createdAt),
+      };
+    })
+    .sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
+
+  const totalPayoutsKobo = payoutRequests.reduce((sum, p) => sum + p.amountKobo, 0);
+  const availableProfitBalanceKobo = Math.max(0, allTimeProfitKobo - totalPayoutsKobo);
+
+  let totalCreditedKobo = 0;
+  let todayCreditedKobo = 0;
+  let paystackKobo = 0;
+  let monnifyKobo = 0;
+  let nowpaymentsKobo = 0;
+  const recentPayments: Array<{
+    id: string;
+    reference: string;
+    email: string;
+    providerLabel: string;
+    amountKobo: number;
+    createdAt: string;
+  }> = [];
+
+  if (paymentsSnap) {
+    for (const docSnap of paymentsSnap.docs) {
+      const d = docSnap.data() || {};
+      const status = String(d.status || 'credited').toLowerCase();
+      if (status !== 'credited' && status !== 'success' && status !== 'completed') continue;
+      const amountKobo = Math.max(
+        0,
+        Math.round(Number(d.amountKobo ?? Number(d.amountNaira ?? 0) * 100))
+      );
+      if (amountKobo <= 0) continue;
+      const providerRaw = String(d.provider || 'paystack').toLowerCase();
+      let providerLabel = 'Paystack';
+      if (providerRaw.includes('monnify')) {
+        providerLabel = 'Monnify';
+        monnifyKobo += amountKobo;
+      } else if (providerRaw.includes('nowpayments') || providerRaw.includes('crypto')) {
+        providerLabel = 'NOWPayments';
+        nowpaymentsKobo += amountKobo;
+      } else if (providerRaw.includes('momo')) {
+        providerLabel = 'Paystack MoMo';
+        paystackKobo += amountKobo;
+      } else {
+        paystackKobo += amountKobo;
+      }
+      totalCreditedKobo += amountKobo;
+      const createdAt = tsToIsoAdmin(d.createdAt || d.creditedAt);
+      const ms = new Date(createdAt).getTime();
+      if (Number.isFinite(ms) && ms >= startOfTodayWatMs) {
+        todayCreditedKobo += amountKobo;
+      }
+      recentPayments.push({
+        id: docSnap.id,
+        reference: String(d.reference || docSnap.id),
+        email: String(d.email || ''),
+        providerLabel,
+        amountKobo,
+        createdAt,
+      });
+    }
+  }
+
+  recentPayments.sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
+
+  return {
+    summary: {
+      todayProfitKobo,
+      weekProfitKobo,
+      allTimeProfitKobo,
+      totalSuccessfulOrders: ledger.length,
+      totalPayoutsKobo,
+      availableProfitBalanceKobo,
+    },
+    ledger,
+    payoutRequests,
+    incomingPayments: {
+      totalCreditedKobo,
+      todayCreditedKobo,
+      paystackKobo,
+      monnifyKobo,
+      nowpaymentsKobo,
+      recent: recentPayments.slice(0, 20),
+    },
+  };
+}
+
+export async function createOwnerPayoutRequestAdmin(input: {
+  amountNgn: number;
+  bankName: string;
+  accountNumber: string;
+  accountName: string;
+  note?: string;
+  requestedByUid: string;
+  requestedByEmail: string;
+}): Promise<OwnerPayoutRequestAdmin> {
+  if (!isAdminFirestoreConfigured()) {
+    throw new Error('Firebase Admin credentials are not configured on the server.');
+  }
+  const amountNgn = Math.round(Number(input.amountNgn));
+  if (!Number.isFinite(amountNgn) || amountNgn < 100 || amountNgn > 100_000_000) {
+    throw new Error('Enter a valid payout amount between ₦100 and ₦100,000,000.');
+  }
+  const bankName = input.bankName.trim().slice(0, 80);
+  const accountNumber = input.accountNumber.replace(/\s+/g, '').slice(0, 24);
+  const accountName = input.accountName.trim().slice(0, 100);
+  const note = (input.note || '').trim().slice(0, 200);
+
+  if (bankName.length < 2) {
+    throw new Error('Bank name is required.');
+  }
+  if (!/^[0-9]{6,20}$/.test(accountNumber)) {
+    throw new Error('Enter a valid numeric account number (6–20 digits).');
+  }
+  if (accountName.length < 2) {
+    throw new Error('Account holder name is required.');
+  }
+
+  const amountKobo = amountNgn * 100;
+  const id = makeAdminDocId('payout');
+  const reference = `PAYOUT-${Date.now().toString(36).toUpperCase()}`;
+  const db = getAdminDb();
+
+  await db.collection('owner_payout_requests').doc(id).set({
+    id,
+    reference,
+    amountKobo,
+    amountNgn,
+    bankName,
+    accountNumber,
+    accountName,
+    note,
+    status: 'recorded',
+    requestedByUid: input.requestedByUid.trim().slice(0, 128),
+    requestedByEmail: input.requestedByEmail.trim().toLowerCase().slice(0, 128),
+    createdAt: FieldValue.serverTimestamp(),
+  });
+
+  await recordAdminActionLog({
+    actorUid: input.requestedByUid,
+    actorEmail: input.requestedByEmail,
+    actorRole: 'owner',
+    action: 'Owner Profit Payout Recorded',
+    target: `${bankName} • ${accountNumber.slice(-4)}`,
+    details: `Recorded payout of ₦${amountNgn.toLocaleString()} (${reference}) to ${accountName}`,
+  }).catch(() => {});
+
+  return {
+    id,
+    reference,
+    amountKobo,
+    amountNgn,
+    bankName,
+    accountNumber,
+    accountName,
+    note,
+    status: 'recorded',
+    requestedByUid: input.requestedByUid,
+    requestedByEmail: input.requestedByEmail,
+    createdAt: new Date().toISOString(),
+  };
+}

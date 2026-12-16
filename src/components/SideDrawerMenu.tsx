@@ -1,14 +1,10 @@
 import {
   CalendarClock,
-  CreditCard,
   Download,
   FileText,
-  Gamepad2,
-  Gift,
   Headphones,
   LayoutGrid,
   MessageSquareText,
-  Plane,
   PlaySquare,
   Receipt,
   Smartphone,
@@ -66,14 +62,14 @@ export function SideDrawerMenu({
         onClick();
         onClose();
       }}
-      className="w-full flex items-center justify-between gap-3 px-3.5 py-2.5 rounded-xl text-sm font-medium text-slate-700 hover:bg-pink-50 hover:text-[#E11D74] transition-colors cursor-pointer"
+      className="w-full flex items-center justify-between gap-3 px-3.5 py-2.5 rounded-xl text-sm font-medium text-slate-700 hover:bg-[#F5F3FF] hover:text-[#6D28D9] transition-colors cursor-pointer"
     >
       <span className="flex items-center gap-3">
         <Icon className="w-4 h-4 shrink-0" />
         <span>{label}</span>
       </span>
       {badge !== undefined && badge > 0 && (
-        <span className="px-2 py-0.5 text-[10px] font-mono font-bold bg-[#E11D74] text-white rounded-full">
+        <span className="px-2 py-0.5 text-[10px] font-mono font-bold bg-[#7C3AED] text-white rounded-full">
           {badge}
         </span>
       )}
@@ -107,11 +103,11 @@ export function SideDrawerMenu({
               }}
               className="flex items-center gap-2.5 min-w-0 text-left cursor-pointer"
             >
-              <div className="w-10 h-10 rounded-2xl overflow-hidden bg-[#5B21B6] shadow-sm shrink-0">
+              <div className="w-10 h-10 rounded-[10px] overflow-hidden shadow-sm shrink-0">
                 <img
-                  src="/assets/aistudio/IMG_6170_bc7a24d5.jpeg"
+                  src="/email-logo.png"
                   alt="Twele SMS logo"
-                  className="w-full h-full object-cover object-[50%_46%] scale-[1.08]"
+                  className="w-full h-full object-contain"
                 />
               </div>
               <div className="min-w-0">
@@ -133,17 +129,13 @@ export function SideDrawerMenu({
             </button>
           </div>
 
-          {/* Navigation Links */}
+          {/* Navigation Links — Verified Active Services Only */}
           <div className="space-y-1">
             {navItem('Dashboard', LayoutGrid, onGoHome)}
             {navItem('Buy Number', MessageSquareText, onGoBuyNumber)}
             {navItem('Rent 30-Day Number', CalendarClock, onOpenRent30Day)}
             {navItem('Active Inbox', Smartphone, onOpenActiveInbox, activeNumbersCount)}
             {navItem('Airtime, Data & Bills', Receipt, () => onOpenDigitalService('airtime-bills'))}
-            {navItem('Virtual & Brand Card', CreditCard, () => onOpenDigitalService('virtual-card'), undefined, 'Soon')}
-            {navItem('Game Top Up', Gamepad2, () => onOpenDigitalService('game-topup'))}
-            {navItem('Gift Card', Gift, () => onOpenDigitalService('gift-card'))}
-            {navItem('Travel eSIM', Plane, () => onOpenDigitalService('travel-esim'), undefined, 'Soon')}
             {navItem('Number History', FileText, onGoHistory)}
             {navItem('Tutorial', PlaySquare, onGoTutorial)}
             {navItem('Support', Headphones, onGoSupport)}

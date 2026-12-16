@@ -391,7 +391,7 @@ export function OwnerTotpSetupModal({
           <button
             type="submit"
             disabled={isSubmitting || digits.join('').length !== 6}
-            className="w-full min-h-[46px] py-3 px-4 rounded-2xl bg-gradient-to-r from-[#7C3AED] to-[#E11D74] hover:opacity-95 disabled:opacity-50 text-white text-sm font-bold shadow-md shadow-pink-500/20 flex items-center justify-center gap-2 cursor-pointer transition-opacity"
+            className="w-full min-h-[46px] py-3 px-4 rounded-2xl bg-[#7C3AED] hover:bg-[#6D28D9] disabled:opacity-50 text-white text-sm font-bold shadow-md shadow-purple-500/20 flex items-center justify-center gap-2 cursor-pointer transition-colors"
           >
             {isSubmitting ? (
               <>
@@ -472,7 +472,7 @@ export function OwnerTotpSetupModal({
             type="button"
             disabled={!savedConfirmed}
             onClick={() => void onComplete()}
-            className="w-full min-h-[46px] py-3 px-4 rounded-2xl bg-gradient-to-r from-[#7C3AED] to-[#E11D74] hover:opacity-95 disabled:opacity-45 text-white text-sm font-bold shadow-md shadow-pink-500/20 cursor-pointer transition-opacity"
+            className="w-full min-h-[46px] py-3 px-4 rounded-2xl bg-[#7C3AED] hover:bg-[#6D28D9] disabled:opacity-45 text-white text-sm font-bold shadow-md shadow-purple-500/20 cursor-pointer transition-colors"
           >
             Open Owner Admin Dashboard
           </button>
@@ -498,11 +498,11 @@ export function OwnerTotpSetupModal({
       >
         <AppBackground />
         <div className="relative z-10 flex flex-col items-center gap-5">
-          <div className="w-24 h-24 rounded-3xl overflow-hidden bg-[#5B21B6] shadow-xl shadow-purple-500/25">
+          <div className="w-24 h-24 rounded-[22px] overflow-hidden shadow-xl shadow-purple-500/25">
             <img
-              src="/assets/aistudio/IMG_6170_bc7a24d5.jpeg"
+              src="/email-logo.png"
               alt="Twele SMS logo"
-              className="w-full h-full object-cover object-[50%_46%] scale-[1.08]"
+              className="w-full h-full object-contain"
             />
           </div>
           <div

@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { sendEmailVerification, signInWithCustomToken, type User } from 'firebase/auth';
+import { signInWithCustomToken, type User } from 'firebase/auth';
 import { CheckCircle2, Loader2, LogOut, Mail, RefreshCw, ShieldCheck } from 'lucide-react';
 import { auth } from '../firebase';
 import { AppBackground } from './AppBackground';
+import { AuthFooter } from './AuthFooter';
 
 interface EmailOtpVerifyGateProps {
   user: User;
@@ -34,7 +35,6 @@ export function EmailOtpVerifyGate({
   const [digits, setDigits] = useState<string[]>(() => Array(codeLength).fill(''));
   const [isSending, setIsSending] = useState(true);
   const [isVerifying, setIsVerifying] = useState(false);
-  const [useLinkFallback, setUseLinkFallback] = useState(false);
   const [cooldown, setCooldown] = useState(0);
   const [infoMessage, setInfoMessage] = useState<string | null>(null);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
@@ -54,37 +54,6 @@ export function EmailOtpVerifyGate({
     }, 1000);
     return () => window.clearInterval(timer);
   }, [cooldown]);
-
-  const sendFallbackLink = useCallback(
-    async (silentIfLimited = false) => {
-      setIsSending(true);
-      setErrorMessage(null);
-      try {
-        await sendEmailVerification(user);
-        setCooldown(60);
-        setInfoMessage(
-          `We sent a verification link to ${maskedEmail}. Open your inbox (or Spam), tap the link, then tap Continue below.`
-        );
-      } catch (err) {
-        const raw = err instanceof Error ? err.message : 'Unable to send verification email.';
-        if (raw.includes('auth/too-many-requests')) {
-          setCooldown(60);
-          if (silentIfLimited) {
-            setInfoMessage(
-              `A verification link was already sent to ${maskedEmail}. Open it in your inbox, then tap Continue below.`
-            );
-          } else {
-            setErrorMessage('Please wait a moment before requesting another email.');
-          }
-        } else {
-          setErrorMessage(raw.replace('Firebase: ', ''));
-        }
-      } finally {
-        setIsSending(false);
-      }
-    },
-    [user, maskedEmail]
-  );
 
   const sendChallenge = useCallback(
     async (isResend = false) => {
@@ -122,12 +91,13 @@ export function EmailOtpVerifyGate({
         }
 
         if (
-          !isStaff &&
           res.status === 503 &&
           (data.code === 'EMAIL_OTP_NOT_CONFIGURED' || data.code === 'ADMIN_SDK_NOT_CONFIGURED')
         ) {
-          setUseLinkFallback(true);
-          await sendFallbackLink(true);
+          if (isResend) {
+            setErrorMessage('Unable to send verification code right now. Please try again shortly.');
+          }
+          window.setTimeout(() => inputRefs.current[0]?.focus(), 80);
           return;
         }
 
@@ -164,7 +134,7 @@ export function EmailOtpVerifyGate({
         setIsSending(false);
       }
     },
-    [user, role, isStaff, codeLength, maskedEmail, onVerified, sendFallbackLink]
+    [user, role, isStaff, codeLength, maskedEmail, onVerified]
   );
 
   useEffect(() => {
@@ -218,26 +188,6 @@ export function EmailOtpVerifyGate({
     },
     [digits, codeLength, user, onVerified, role]
   );
-
-  const handleCheckLinkVerified = async () => {
-    setIsVerifying(true);
-    setErrorMessage(null);
-    try {
-      await user.reload();
-      await user.getIdToken(true);
-      if (user.emailVerified) {
-        await onVerified('user');
-      } else {
-        setErrorMessage(
-          'Your email is not verified yet. Open the verification link sent to your inbox first, then tap Continue.'
-        );
-      }
-    } catch {
-      setErrorMessage('Unable to check verification status right now. Please try again.');
-    } finally {
-      setIsVerifying(false);
-    }
-  };
 
   const handleDigitChange = (index: number, raw: string) => {
     const cleaned = raw.replace(/\D/g, '');
@@ -310,11 +260,11 @@ export function EmailOtpVerifyGate({
       <div className="relative z-10 w-full max-w-md mx-auto space-y-5">
         {/* Brand Title */}
         <div className="text-center space-y-2.5">
-          <div className="w-16 h-16 rounded-2xl overflow-hidden bg-[#5B21B6] shadow-lg shadow-purple-500/25 mx-auto">
+          <div className="w-16 h-16 rounded-2xl overflow-hidden shadow-lg shadow-purple-500/25 mx-auto">
             <img
-              src="/assets/aistudio/IMG_6170_bc7a24d5.jpeg"
+              src="/email-logo.png"
               alt="TweleSMS logo"
-              className="w-full h-full object-cover object-[50%_46%] scale-[1.08]"
+              className="w-full h-full object-contain"
             />
           </div>
           <div className="text-2xl font-extrabold font-display tracking-tight text-slate-900">
@@ -341,64 +291,13 @@ export function EmailOtpVerifyGate({
             )}
           </div>
 
-          {useLinkFallback ? (
-            <div className="space-y-4">
-              {infoMessage && !errorMessage && (
-                <div className="rounded-xl bg-emerald-50 border border-emerald-200 px-3.5 py-2.5 text-xs text-emerald-800 flex items-start gap-2">
-                  <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0 mt-0.5" />
-                  <span className="leading-relaxed">{infoMessage}</span>
-                </div>
-              )}
-
-              {errorMessage && (
-                <div className="rounded-xl bg-red-50 border border-red-200 px-3.5 py-2.5 text-xs text-red-700 leading-relaxed break-words">
-                  {errorMessage}
-                </div>
-              )}
-
-              <button
-                type="button"
-                disabled={isVerifying}
-                onClick={() => void handleCheckLinkVerified()}
-                className="w-full min-h-[46px] py-3 px-4 rounded-2xl bg-gradient-to-r from-[#7C3AED] to-[#E11D74] hover:opacity-95 disabled:opacity-50 text-white text-sm font-bold shadow-md shadow-pink-500/20 flex items-center justify-center gap-2 cursor-pointer transition-opacity"
-              >
-                {isVerifying ? (
-                  <>
-                    <Loader2 className="w-4 h-4 animate-spin" />
-                    <span>Checking Verification...</span>
-                  </>
-                ) : (
-                  <>
-                    <ShieldCheck className="w-4 h-4" />
-                    <span>Verify &amp; Continue</span>
-                  </>
-                )}
-              </button>
-
-              <div className="text-center text-xs text-slate-600">
-                <span>Didn’t receive a code? </span>
-                <button
-                  type="button"
-                  disabled={cooldown > 0 || isSending}
-                  onClick={() => void sendFallbackLink(false)}
-                  className="font-bold text-[#7C3AED] hover:text-purple-800 disabled:text-slate-400 cursor-pointer disabled:cursor-not-allowed"
-                >
-                  {isSending
-                    ? 'Sending...'
-                    : cooldown > 0
-                      ? `Resend (${cooldown}s)`
-                      : 'Resend'}
-                </button>
-              </div>
-            </div>
-          ) : (
-            <form
-              onSubmit={(e) => {
-                e.preventDefault();
-                void handleVerify();
-              }}
-              className="space-y-4"
-            >
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              void handleVerify();
+            }}
+            className="space-y-4"
+          >
               <div className="space-y-2.5">
                 <label
                   htmlFor="otp-digit-0"
@@ -462,7 +361,7 @@ export function EmailOtpVerifyGate({
               <button
                 type="submit"
                 disabled={isVerifying || digits.join('').length !== codeLength}
-                className="w-full min-h-[46px] py-3 px-4 rounded-2xl bg-gradient-to-r from-[#7C3AED] to-[#E11D74] hover:opacity-95 disabled:opacity-50 text-white text-sm font-bold shadow-md shadow-pink-500/20 flex items-center justify-center gap-2 cursor-pointer transition-opacity"
+                className="w-full min-h-[46px] py-3 px-4 rounded-2xl bg-[#7C3AED] hover:bg-[#6D28D9] disabled:opacity-50 text-white text-sm font-bold shadow-md shadow-purple-500/20 flex items-center justify-center gap-2 cursor-pointer transition-colors"
               >
                 {isVerifying ? (
                   <>
@@ -497,8 +396,7 @@ export function EmailOtpVerifyGate({
                   </span>
                 </button>
               </div>
-            </form>
-          )}
+          </form>
         </div>
 
         <div className="flex justify-center">
@@ -511,6 +409,7 @@ export function EmailOtpVerifyGate({
             <span>Sign out</span>
           </button>
         </div>
+        <AuthFooter />
       </div>
     </div>
   );

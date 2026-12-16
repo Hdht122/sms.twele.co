@@ -20,6 +20,7 @@ export interface RegisteredPasskey {
 export interface LocalBiometricProfile {
   uid: string;
   displayName: string;
+  username?: string;
   email: string;
   role: 'user' | 'staff' | 'owner';
   credentialId: string;
@@ -57,6 +58,10 @@ export function loadLocalBiometricProfile(): LocalBiometricProfile | null {
         typeof parsed.displayName === 'string' && parsed.displayName.trim()
           ? parsed.displayName.trim()
           : fallbackName,
+      username:
+        typeof parsed.username === 'string' && parsed.username.trim()
+          ? parsed.username.trim().replace(/^@+/, '')
+          : undefined,
       email: parsed.email.trim().toLowerCase(),
       role,
       credentialId: parsed.credentialId.trim(),
@@ -98,6 +103,14 @@ export function updateLocalBiometricDisplayName(uid: string, displayName: string
   const clean = displayName.trim();
   if (!clean) return;
   saveLocalBiometricProfile({ ...existing, displayName: clean });
+}
+
+export function updateLocalBiometricUsername(uid: string, username: string): void {
+  const existing = loadLocalBiometricProfile();
+  if (!existing || existing.uid !== uid) return;
+  const clean = username.trim().replace(/^@+/, '');
+  if (!clean) return;
+  saveLocalBiometricProfile({ ...existing, username: clean });
 }
 
 export function maskEmailForUnlock(email: string): string {

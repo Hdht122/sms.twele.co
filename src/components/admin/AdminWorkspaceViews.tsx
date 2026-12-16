@@ -30,7 +30,7 @@ import {
   Wallet,
   X,
 } from 'lucide-react';
-import { formatNaira } from '../../lib/catalog';
+import { calculateTieredNairaPrice, formatNaira } from '../../lib/catalog';
 import { BOOTSTRAP_ADMIN_EMAIL } from '../../services/firestoreService';
 import type {
   AdminRecord,
@@ -397,8 +397,8 @@ export function AdminWorkspaceViews(props: AdminWorkspaceViewsProps) {
   const filteredOrderOwner = orderOwnerFilter ? usersById.get(orderOwnerFilter) : null;
 
   const previewRate = Math.max(100, Number(exchangeRateNgn) || 1650);
-  const previewMarkup = Math.max(0, Number(markupNgn) || 0);
-  const sampleSmsNgn = Math.round(0.4 * previewRate + previewMarkup);
+  const sampleUnder2 = calculateTieredNairaPrice(0.97, previewRate);
+  const sample2Plus = calculateTieredNairaPrice(3.0, previewRate);
 
   const renderTicketCard = (ticket: SupportTicket) => {
     const owner = usersById.get(ticket.ownerId);
@@ -418,7 +418,7 @@ export function AdminWorkspaceViews(props: AdminWorkspaceViewsProps) {
                 className={`px-2 py-0.5 rounded-md text-[10px] font-bold uppercase ${
                   ticket.ticketType === 'wholesale'
                     ? 'bg-purple-50 text-[#6D28D9] border border-purple-200/70'
-                    : 'bg-rose-50 text-rose-700 border border-rose-200/70'
+                    : 'bg-[#F5F3FF] text-[#6D28D9] border border-[#DDD6FE]'
                 }`}
               >
                 {ticket.ticketType === 'wholesale' ? 'Wholesale' : 'Support'}
@@ -760,7 +760,7 @@ export function AdminWorkspaceViews(props: AdminWorkspaceViewsProps) {
                           }`}
                         >
                           <RotateCcw className="w-3.5 h-3.5" />
-                          <span>{isOwner ? 'Refund' : 'Request Refund'}</span>
+                          <span>{isOwner ? 'Approve Refund' : 'Request Owner Approval'}</span>
                         </button>
                       )}
                   </div>
@@ -840,8 +840,8 @@ export function AdminWorkspaceViews(props: AdminWorkspaceViewsProps) {
                               ? 'Refunding...'
                               : 'Submitting...'
                             : isOwner
-                              ? 'Authorize Refund'
-                              : 'Submit Refund Request to Owner'}
+                              ? 'Approve Refund'
+                              : 'Request Owner Approval'}
                         </button>
                       </div>
                     </div>
@@ -1300,18 +1300,33 @@ export function AdminWorkspaceViews(props: AdminWorkspaceViewsProps) {
             </div>
           </div>
 
-          <div className="bg-[#F5F2FF] border border-[#E5DCFE] rounded-2xl p-4 flex flex-wrap items-center justify-between gap-2">
-            <div>
-              <div className="text-[11px] font-bold uppercase tracking-wide text-[#6D28D9]">
-                Live Customer Price Preview
-              </div>
-              <p className="text-xs text-slate-600 mt-0.5">
-                Example $0.40 wholesale number at ₦{previewRate.toLocaleString()}/$ + ₦
-                {previewMarkup.toLocaleString()} markup
-              </p>
+          <div className="bg-[#F5F3FF] border border-[#DDD6FE] rounded-2xl p-4 space-y-3">
+            <div className="text-[11px] font-bold uppercase tracking-wide text-[#6D28D9]">
+              Live Customer Price Preview (Tiered Engine · Rounded to ₦50)
             </div>
-            <div className="text-xl font-extrabold font-mono text-[#1E1B4B]">
-              ₦{sampleSmsNgn.toLocaleString()}
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div className="bg-white/90 border border-[#DDD6FE] rounded-xl p-3 flex items-center justify-between gap-2">
+                <div>
+                  <div className="text-[11px] font-bold text-[#6D28D9]">Under $2.00 (2.0×)</div>
+                  <div className="text-[11px] text-slate-600">
+                    $0.97 wholesale at ₦{previewRate.toLocaleString()}/$
+                  </div>
+                </div>
+                <div className="text-lg font-extrabold font-mono text-[#1E1B4B] tabular-nums">
+                  ₦{sampleUnder2.totalNaira.toLocaleString('en-NG')}
+                </div>
+              </div>
+              <div className="bg-white/90 border border-[#DDD6FE] rounded-xl p-3 flex items-center justify-between gap-2">
+                <div>
+                  <div className="text-[11px] font-bold text-[#6D28D9]">$2.00 &amp; Up (1.5×)</div>
+                  <div className="text-[11px] text-slate-600">
+                    $3.00 wholesale at ₦{previewRate.toLocaleString()}/$
+                  </div>
+                </div>
+                <div className="text-lg font-extrabold font-mono text-[#1E1B4B] tabular-nums">
+                  ₦{sample2Plus.totalNaira.toLocaleString('en-NG')}
+                </div>
+              </div>
             </div>
           </div>
 

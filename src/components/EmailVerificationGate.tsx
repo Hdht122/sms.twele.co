@@ -1,15 +1,14 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { sendEmailVerification, type User } from 'firebase/auth';
+import { type User } from 'firebase/auth';
 import { CheckCircle2, Loader2, LogOut, Mail, RefreshCw, ShieldCheck } from 'lucide-react';
 import { AppBackground } from './AppBackground';
+import { AuthFooter } from './AuthFooter';
 
 interface EmailVerificationGateProps {
   user: User;
   onVerified: () => Promise<void> | void;
   onSignOut: () => Promise<void> | void;
 }
-
-type VerificationMode = 'initializing' | 'code' | 'link_fallback';
 
 function maskEmailAddress(rawEmail: string): string {
   const clean = rawEmail.trim().toLowerCase();
@@ -23,7 +22,6 @@ export function EmailVerificationGate({
   onVerified,
   onSignOut,
 }: EmailVerificationGateProps) {
-  const [mode, setMode] = useState<VerificationMode>('initializing');
   const [digits, setDigits] = useState<string[]>(['', '', '', '', '', '']);
   const [cooldown, setCooldown] = useState<number>(0);
   const [isSending, setIsSending] = useState(false);
@@ -44,37 +42,6 @@ export function EmailVerificationGate({
     }, 1000);
     return () => window.clearInterval(timer);
   }, [cooldown]);
-
-  const sendFirebaseVerificationLink = useCallback(
-    async (silentIfRateLimited = false) => {
-      setIsSending(true);
-      setErrorMessage(null);
-      try {
-        await sendEmailVerification(user);
-        setInfoMessage(
-          `We sent a verification link to ${maskedEmail}. Open your inbox, tap the link, then tap Verify & Continue.`
-        );
-        setCooldown(60);
-      } catch (err) {
-        const raw = err instanceof Error ? err.message : 'Unable to send verification email.';
-        if (raw.includes('auth/too-many-requests')) {
-          if (silentIfRateLimited) {
-            setInfoMessage(
-              `A verification link was recently sent to ${maskedEmail}. Open it in your inbox, then tap Verify & Continue.`
-            );
-          } else {
-            setErrorMessage('Please wait a moment before requesting another verification email.');
-          }
-          setCooldown(60);
-        } else {
-          setErrorMessage(raw.replace('Firebase: ', ''));
-        }
-      } finally {
-        setIsSending(false);
-      }
-    },
-    [user, maskedEmail]
-  );
 
   const sendSixDigitCode = useCallback(
     async (isInitial = false) => {
@@ -100,12 +67,14 @@ export function EmailVerificationGate({
         };
 
         if (res.status === 503 && data.code === 'EMAIL_OTP_NOT_CONFIGURED') {
-          setMode('link_fallback');
-          await sendFirebaseVerificationLink(true);
+          if (!isInitial) {
+            setErrorMessage('Could not send verification code right now. Please try again shortly.');
+          }
+          window.setTimeout(() => {
+            inputRefs.current[0]?.focus();
+          }, 60);
           return;
         }
-
-        setMode('code');
 
         if (res.status === 429) {
           const waitMatch = (data.error || '').match(/(\d+)s/i);
@@ -127,13 +96,12 @@ export function EmailVerificationGate({
           inputRefs.current[0]?.focus();
         }, 60);
       } catch {
-        setMode('code');
         setErrorMessage('Network error while sending code. Check your connection and tap Resend.');
       } finally {
         setIsSending(false);
       }
     },
-    [user, maskedEmail, sendFirebaseVerificationLink]
+    [user, maskedEmail]
   );
 
   useEffect(() => {
@@ -184,28 +152,6 @@ export function EmailVerificationGate({
     },
     [digits, user, onVerified]
   );
-
-  const handleCheckLinkVerified = async () => {
-    setIsVerifying(true);
-    setErrorMessage(null);
-    try {
-      await user.reload();
-      await user.getIdToken(true);
-      if (user.emailVerified) {
-        await onVerified();
-      } else {
-        setErrorMessage(
-          'Your email is not verified yet. Please open the link sent to your inbox first, then tap Continue.'
-        );
-      }
-    } catch (err) {
-      setErrorMessage(
-        err instanceof Error ? err.message : 'Unable to check verification status right now.'
-      );
-    } finally {
-      setIsVerifying(false);
-    }
-  };
 
   const handleDigitChange = (index: number, rawValue: string) => {
     const cleaned = rawValue.replace(/\D/g, '');
@@ -279,11 +225,11 @@ export function EmailVerificationGate({
 
       <div className="relative z-10 w-full max-w-md mx-auto space-y-5">
         <div className="text-center space-y-2.5">
-          <div className="w-16 h-16 rounded-2xl overflow-hidden bg-[#5B21B6] shadow-lg shadow-purple-500/25 mx-auto">
+          <div className="w-16 h-16 rounded-2xl overflow-hidden shadow-lg shadow-purple-500/25 mx-auto">
             <img
-              src="/assets/aistudio/IMG_6170_bc7a24d5.jpeg"
+              src="/email-logo.png"
               alt="TweleSMS logo"
-              className="w-full h-full object-cover object-[50%_46%] scale-[1.08]"
+              className="w-full h-full object-contain"
             />
           </div>
           <div className="text-2xl font-extrabold tracking-tight font-display text-slate-900">
@@ -307,19 +253,13 @@ export function EmailVerificationGate({
             )}
           </div>
 
-          {mode === 'initializing' ? (
-            <div className="py-8 flex flex-col items-center justify-center gap-3 text-center">
-              <Loader2 className="w-8 h-8 text-[#7C3AED] animate-spin" />
-              <div className="text-sm font-bold text-slate-900">Sending verification code...</div>
-            </div>
-          ) : mode === 'code' ? (
-            <form
-              onSubmit={(e) => {
-                e.preventDefault();
-                void handleVerifyCode();
-              }}
-              className="space-y-4"
-            >
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              void handleVerifyCode();
+            }}
+            className="space-y-4"
+          >
               <div className="space-y-2.5">
                 <label
                   htmlFor="verify-digit-0"
@@ -374,7 +314,7 @@ export function EmailVerificationGate({
               <button
                 type="submit"
                 disabled={isVerifying || fullCode.length !== 6}
-                className="w-full py-3.5 px-4 rounded-2xl bg-gradient-to-r from-[#7C3AED] to-[#E11D74] hover:opacity-95 disabled:opacity-50 text-white text-sm font-bold shadow-md shadow-pink-500/20 flex items-center justify-center gap-2 cursor-pointer transition-opacity"
+                className="w-full py-3.5 px-4 rounded-2xl bg-[#7C3AED] hover:bg-[#6D28D9] disabled:opacity-50 text-white text-sm font-bold shadow-md shadow-purple-500/20 flex items-center justify-center gap-2 cursor-pointer transition-colors"
               >
                 {isVerifying ? (
                   <>
@@ -403,54 +343,7 @@ export function EmailVerificationGate({
                   </span>
                 </button>
               </div>
-            </form>
-          ) : (
-            <div className="space-y-4">
-              {infoMessage && !errorMessage && (
-                <div className="rounded-xl bg-emerald-50 border border-emerald-200 px-3.5 py-2.5 text-xs text-emerald-800 flex items-start gap-2">
-                  <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0 mt-0.5" />
-                  <span className="leading-relaxed">{infoMessage}</span>
-                </div>
-              )}
-
-              {errorMessage && (
-                <div className="rounded-xl bg-red-50 border border-red-200 px-3.5 py-2.5 text-xs text-red-700 leading-relaxed break-words">
-                  {errorMessage}
-                </div>
-              )}
-
-              <button
-                type="button"
-                disabled={isVerifying}
-                onClick={() => void handleCheckLinkVerified()}
-                className="w-full py-3.5 px-4 rounded-2xl bg-gradient-to-r from-[#7C3AED] to-[#E11D74] hover:opacity-95 disabled:opacity-50 text-white text-sm font-bold shadow-md shadow-pink-500/20 flex items-center justify-center gap-2 cursor-pointer transition-opacity"
-              >
-                {isVerifying ? (
-                  <>
-                    <Loader2 className="w-4 h-4 animate-spin" />
-                    <span>Checking Verification...</span>
-                  </>
-                ) : (
-                  <>
-                    <ShieldCheck className="w-4 h-4" />
-                    <span>Verify &amp; Continue</span>
-                  </>
-                )}
-              </button>
-
-              <div className="text-center text-xs text-slate-600">
-                <span>Didn’t receive a code? </span>
-                <button
-                  type="button"
-                  disabled={isSending || cooldown > 0}
-                  onClick={() => void sendFirebaseVerificationLink(false)}
-                  className="font-bold text-[#7C3AED] hover:text-purple-800 disabled:text-slate-400 cursor-pointer disabled:cursor-not-allowed"
-                >
-                  {isSending ? 'Sending...' : cooldown > 0 ? `Resend (${cooldown}s)` : 'Resend'}
-                </button>
-              </div>
-            </div>
-          )}
+          </form>
         </div>
 
         <div className="flex justify-center">
@@ -463,6 +356,7 @@ export function EmailVerificationGate({
             <span>Sign out</span>
           </button>
         </div>
+        <AuthFooter />
       </div>
     </div>
   );

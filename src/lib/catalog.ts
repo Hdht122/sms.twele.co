@@ -1615,24 +1615,28 @@ export const RENTAL_TIER_OPTIONS: RentalTierOption[] = [
   },
 ];
 
-export function calculateDynamicNairaPrice(
-  country: CountryOption,
-  service: ServiceOption,
-  exchangeRateNgn: number,
-  markupNgn: number
+export function calculateTieredNairaPrice(
+  wholesaleUsd: number,
+  exchangeRateNgn: number
 ): {
   wholesaleUsd: number;
+  multiplier: number;
   wholesaleNaira: number;
   markupNaira: number;
   totalNaira: number;
   totalKobo: number;
 } {
-  const wholesaleUsd = Number((country.usdBase + service.usdAddon).toFixed(2));
-  const wholesaleNaira = Math.round(wholesaleUsd * exchangeRateNgn);
-  const markupNaira = Math.max(0, Math.round(markupNgn));
-  const totalNaira = wholesaleNaira + markupNaira;
+  const safeUsd = Math.max(0, Number(wholesaleUsd) || 0);
+  const safeRate = Math.max(100, Number(exchangeRateNgn) || 1650);
+  const multiplier = safeUsd < 2.0 ? 2.0 : 1.5;
+  const rawTotalNaira = safeUsd * multiplier * safeRate;
+  const totalNaira =
+    safeUsd <= 0 ? 0 : Math.max(50, Math.round(rawTotalNaira / 50) * 50);
+  const wholesaleNaira = Math.round(safeUsd * safeRate);
+  const markupNaira = Math.max(0, totalNaira - wholesaleNaira);
   return {
-    wholesaleUsd,
+    wholesaleUsd: Number(safeUsd.toFixed(2)),
+    multiplier,
     wholesaleNaira,
     markupNaira,
     totalNaira,
@@ -1640,14 +1644,32 @@ export function calculateDynamicNairaPrice(
   };
 }
 
+export function calculateDynamicNairaPrice(
+  country: CountryOption,
+  service: ServiceOption,
+  exchangeRateNgn: number,
+  _markupNgn = 0
+): {
+  wholesaleUsd: number;
+  multiplier: number;
+  wholesaleNaira: number;
+  markupNaira: number;
+  totalNaira: number;
+  totalKobo: number;
+} {
+  const wholesaleUsd = Number((country.usdBase + service.usdAddon).toFixed(2));
+  return calculateTieredNairaPrice(wholesaleUsd, exchangeRateNgn);
+}
+
 export function calculate30DayRentalPrice(
   country: CountryOption,
   tier: RentalTierOption,
   serviceScope: 'single' | 'multiple' | 'worldwide',
   exchangeRateNgn: number,
-  markupNgn: number
+  _markupNgn = 0
 ): {
   wholesaleUsd: number;
+  multiplier: number;
   wholesaleNaira: number;
   markupNaira: number;
   totalNaira: number;
@@ -1655,16 +1677,7 @@ export function calculate30DayRentalPrice(
 } {
   const scopeBoost = tier.id === 'sms' && serviceScope === 'multiple' ? 1.35 : 1;
   const wholesaleUsd = Number((country.usdBase * tier.usdMultiplier * scopeBoost).toFixed(2));
-  const wholesaleNaira = Math.round(wholesaleUsd * exchangeRateNgn);
-  const markupNaira = Math.max(0, Math.round(markupNgn));
-  const totalNaira = wholesaleNaira + markupNaira;
-  return {
-    wholesaleUsd,
-    wholesaleNaira,
-    markupNaira,
-    totalNaira,
-    totalKobo: totalNaira * 100,
-  };
+  return calculateTieredNairaPrice(wholesaleUsd, exchangeRateNgn);
 }
 
 export function generateCountryNumber(regionCode: string): string {

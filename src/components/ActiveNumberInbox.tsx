@@ -10,6 +10,7 @@ import {
   MessageSquare,
   PhoneCall,
   PhoneForwarded,
+  ReceiptText,
   RefreshCw,
   RotateCcw,
   Search,
@@ -17,6 +18,7 @@ import {
   Sparkles,
   Volume2,
 } from 'lucide-react';
+import { OrderReceiptModal } from './OrderReceiptModal';
 import {
   COUNTRY_OPTIONS,
   RENTAL_TIER_OPTIONS,
@@ -84,7 +86,7 @@ interface ActiveNumberInboxProps {
   onBackToMenu?: () => void;
 }
 
-const FIFTEEN_MIN_MS = 15 * 60 * 1000;
+const TWENTY_MIN_MS = 20 * 60 * 1000;
 const POPULAR_RENTAL_COUNTRIES = ['US', 'UK', 'CA', 'NL', 'DE'];
 
 function formatCountdown(msRemaining: number): string {
@@ -177,6 +179,7 @@ export function ActiveNumberInbox({
   const [isRenewing, setIsRenewing] = useState(false);
   const [isSavingRouting, setIsSavingRouting] = useState(false);
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
+  const [showReceiptModal, setShowReceiptModal] = useState(false);
   const autoRefundedIdsRef = useRef<Set<string>>(new Set());
 
   // 30-day rental builder state
@@ -251,7 +254,7 @@ export function ActiveNumberInbox({
 
   const remainingMs = useMemo(() => {
     if (!activeChannel || is30DayRental) return 0;
-    const deadline = new Date(activeChannel.createdAt).getTime() + FIFTEEN_MIN_MS;
+    const deadline = new Date(activeChannel.createdAt).getTime() + TWENTY_MIN_MS;
     return Math.max(0, deadline - nowMs);
   }, [activeChannel, is30DayRental, nowMs]);
 
@@ -504,7 +507,7 @@ export function ActiveNumberInbox({
           onClick={() => setSubTab('active')}
           className={`py-2.5 px-3 rounded-lg text-xs font-bold transition-colors cursor-pointer flex items-center justify-center gap-2 ${
             subTab === 'active'
-              ? 'bg-[#E11D74] text-white shadow-xs'
+              ? 'bg-[#7C3AED] text-white shadow-xs'
               : 'text-slate-600 hover:text-slate-900'
           }`}
         >
@@ -514,7 +517,7 @@ export function ActiveNumberInbox({
               className={`px-1.5 py-0.5 rounded-full text-[10px] font-mono tabular-nums ${
                 subTab === 'active'
                   ? 'bg-white/20 text-white'
-                  : 'bg-white text-[#E11D74] border border-slate-200'
+                  : 'bg-white text-[#7C3AED] border border-slate-200'
               }`}
             >
               {activeChannels.length}
@@ -527,7 +530,7 @@ export function ActiveNumberInbox({
           onClick={() => setSubTab('rent')}
           className={`py-2.5 px-3 rounded-lg text-xs font-bold transition-colors cursor-pointer flex items-center justify-center gap-1.5 ${
             subTab === 'rent'
-              ? 'bg-[#E11D74] text-white shadow-xs'
+              ? 'bg-[#7C3AED] text-white shadow-xs'
               : 'text-slate-600 hover:text-slate-900'
           }`}
         >
@@ -896,28 +899,16 @@ export function ActiveNumberInbox({
 
           {/* Checkout Summary */}
           <section className="bg-white border border-slate-200 shadow-xs rounded-2xl p-4 space-y-4">
-            <div className="bg-slate-50 border border-slate-200 rounded-xl p-3.5 space-y-2">
-              <div className="flex items-center justify-between text-xs text-slate-600">
-                <span>
-                  30-Day Rental (${rentalPricing.wholesaleUsd.toFixed(2)} × ₦
-                  {exchangeRateNgn.toLocaleString('en-NG')})
-                </span>
-                <span className="font-mono text-slate-900 font-semibold">
-                  ₦{rentalPricing.wholesaleNaira.toLocaleString('en-NG')}
-                </span>
+            <div className="bg-[#F5F3FF] border border-[#DDD6FE] rounded-xl p-4 flex items-center justify-between gap-3">
+              <div>
+                <div className="text-sm font-bold text-slate-900">30-Day Total</div>
+                <div className="text-[11px] text-[#6D28D9] font-medium">
+                  Dedicated line · Instant activation
+                </div>
               </div>
-              <div className="flex items-center justify-between text-xs text-slate-600">
-                <span>Service Margin</span>
-                <span className="font-mono text-slate-900 font-semibold">
-                  +₦{rentalPricing.markupNaira.toLocaleString('en-NG')}
-                </span>
-              </div>
-              <div className="pt-2 border-t border-slate-200 flex items-center justify-between">
-                <span className="text-sm font-semibold text-slate-900">30-Day Total</span>
-                <span className="text-2xl font-bold font-mono text-emerald-600 tabular-nums">
-                  ₦{rentalPricing.totalNaira.toLocaleString('en-NG')}
-                </span>
-              </div>
+              <span className="text-2xl font-bold font-mono text-[#6D28D9] tabular-nums">
+                ₦{rentalPricing.totalNaira.toLocaleString('en-NG')}
+              </span>
             </div>
 
             {rentError && (
@@ -927,7 +918,7 @@ export function ActiveNumberInbox({
                   <button
                     type="button"
                     onClick={onOpenFund}
-                    className="px-2.5 py-1 bg-emerald-600 text-white font-bold rounded-lg shrink-0 cursor-pointer"
+                    className="px-2.5 py-1 bg-[#7C3AED] hover:bg-[#6D28D9] text-white font-bold rounded-lg shrink-0 cursor-pointer"
                   >
                     + Fund
                   </button>
@@ -939,7 +930,7 @@ export function ActiveNumberInbox({
               type="button"
               onClick={handleRentSubmit}
               disabled={isRenting}
-              className="w-full py-3.5 px-4 text-sm font-bold text-white bg-[#E11D74] hover:bg-pink-700 disabled:opacity-60 rounded-xl cursor-pointer transition-colors"
+              className="w-full py-3.5 px-4 text-sm font-bold text-white bg-[#7C3AED] hover:bg-[#6D28D9] disabled:opacity-60 rounded-xl cursor-pointer transition-colors"
             >
               {isRenting
                 ? 'Renting Number...'
@@ -951,27 +942,27 @@ export function ActiveNumberInbox({
         </div>
       ) : !activeChannel ? (
         <div className="bg-white border border-slate-200 shadow-xs rounded-2xl p-8 text-center space-y-4">
-          <MessageSquare className="w-8 h-8 text-emerald-600 mx-auto" />
+          <MessageSquare className="w-8 h-8 text-[#7C3AED] mx-auto" />
           <div className="space-y-1">
             <h1 className="text-lg font-bold text-slate-900 font-display">No Active Numbers</h1>
             <p className="text-xs text-slate-500 max-w-xs mx-auto">
-              Rent a 30-day SMS or Voice number here, or get a quick 15-minute OTP number from Home.
+              Rent a 30-day SMS or Voice number here, or get a quick 20-minute OTP number from Home.
             </p>
           </div>
           <div className="flex flex-wrap items-center justify-center gap-2.5">
             <button
               type="button"
               onClick={() => setSubTab('rent')}
-              className="px-4 py-2.5 text-xs font-bold text-white bg-[#E11D74] hover:bg-pink-700 rounded-xl cursor-pointer"
+              className="px-4 py-2.5 text-xs font-bold text-white bg-[#7C3AED] hover:bg-[#6D28D9] rounded-xl cursor-pointer transition-colors"
             >
               Rent 30-Day Number
             </button>
             <button
               type="button"
               onClick={onGoBuyNumber}
-              className="px-4 py-2.5 text-xs font-bold text-slate-800 bg-slate-100 hover:bg-slate-200 border border-slate-200 rounded-xl cursor-pointer"
+              className="px-4 py-2.5 text-xs font-bold text-[#6D28D9] bg-[#F5F3FF] hover:bg-purple-100 border border-[#DDD6FE] rounded-xl cursor-pointer transition-colors"
             >
-              Buy 15-Min OTP
+              Buy 20-Min OTP
             </button>
           </div>
         </div>
@@ -991,7 +982,7 @@ export function ActiveNumberInbox({
             <div
               className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border text-xs font-mono font-bold tabular-nums ${
                 activeOrder?.status === 'refunded'
-                  ? 'bg-red-50 border-red-200 text-red-700'
+                  ? 'bg-[#F5F3FF] border-[#DDD6FE] text-[#6D28D9]'
                   : is30DayRental
                     ? 'bg-emerald-50 border-emerald-200 text-emerald-700'
                     : latestOtpMessage?.extractedCode
@@ -1002,11 +993,11 @@ export function ActiveNumberInbox({
               <Clock className="w-3.5 h-3.5" />
               <span>
                 {activeOrder?.status === 'refunded'
-                  ? 'Refunded'
+                  ? 'Refunded to Wallet'
                   : is30DayRental
                     ? formatDaysRemaining(activeChannel.expiresAtMs, nowMs)
                     : latestOtpMessage?.extractedCode
-                      ? 'OTP Received'
+                      ? 'Successful'
                       : formatCountdown(remainingMs)}
               </span>
             </div>
@@ -1049,7 +1040,7 @@ export function ActiveNumberInbox({
                 onClick={() =>
                   handleCopy('num', activeChannel.address, 'Phone number copied to clipboard')
                 }
-                className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-bold text-white bg-[#E11D74] hover:bg-pink-700 rounded-xl cursor-pointer transition-colors"
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-bold text-white bg-[#7C3AED] hover:bg-[#6D28D9] rounded-xl cursor-pointer transition-colors"
               >
                 {copiedKey === 'num' ? (
                   <>
@@ -1143,7 +1134,7 @@ export function ActiveNumberInbox({
                   type="button"
                   onClick={handleSaveRouting}
                   disabled={isSavingRouting}
-                  className="px-3.5 py-2 text-xs font-bold text-white bg-[#E11D74] hover:bg-pink-700 rounded-xl cursor-pointer"
+                  className="px-3.5 py-2 text-xs font-bold text-white bg-[#7C3AED] hover:bg-[#6D28D9] rounded-xl cursor-pointer transition-colors"
                 >
                   {isSavingRouting ? 'Saving...' : 'Save Call Routing'}
                 </button>
@@ -1164,18 +1155,28 @@ export function ActiveNumberInbox({
           {/* SMS / Call Inbox Card */}
           <section className="bg-white border border-slate-200 shadow-xs rounded-2xl p-5 space-y-4">
             {activeOrder?.status === 'refunded' ? (
-              <div className="bg-red-50 border border-red-200 rounded-xl p-5 text-center space-y-3">
-                <div className="text-sm font-bold text-red-700">Order Cancelled &amp; Refunded</div>
+              <div className="bg-[#F5F3FF] border border-[#DDD6FE] rounded-xl p-5 text-center space-y-3">
+                <div className="text-sm font-bold text-[#6D28D9]">Refunded to Wallet</div>
                 <p className="text-xs text-slate-600">
-                  {formatNaira(activeOrder.costCents)} has been returned to your Naira wallet.
+                  {formatNaira(activeOrder.costCents)} has been automatically unlocked and returned to your Naira wallet.
                 </p>
-                <button
-                  type="button"
-                  onClick={onGoBuyNumber}
-                  className="px-4 py-2 text-xs font-bold text-white bg-[#E11D74] hover:bg-pink-700 rounded-xl cursor-pointer"
-                >
-                  Get Another Number
-                </button>
+                <div className="flex flex-wrap items-center justify-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setShowReceiptModal(true)}
+                    className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-bold text-[#6D28D9] bg-white hover:bg-purple-50 border border-[#DDD6FE] rounded-xl cursor-pointer transition-colors"
+                  >
+                    <ReceiptText className="w-3.5 h-3.5" />
+                    <span>View Receipt</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={onGoBuyNumber}
+                    className="px-4 py-2 text-xs font-bold text-white bg-[#7C3AED] hover:bg-[#6D28D9] rounded-xl cursor-pointer transition-colors"
+                  >
+                    Get Another Number
+                  </button>
+                </div>
               </div>
             ) : is30DayRental ? (
               <div className="space-y-4">
@@ -1189,7 +1190,7 @@ export function ActiveNumberInbox({
                         type="button"
                         onClick={handleCheckLive}
                         disabled={isCheckingLive}
-                        className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-bold text-white bg-[#E11D74] hover:bg-pink-700 disabled:opacity-60 rounded-xl cursor-pointer"
+                        className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-bold text-white bg-[#7C3AED] hover:bg-[#6D28D9] disabled:opacity-60 rounded-xl cursor-pointer transition-colors"
                       >
                         <RefreshCw className={`w-3.5 h-3.5 ${isCheckingLive ? 'animate-spin' : ''}`} />
                         <span>{isCheckingLive ? 'Checking...' : 'Check for SMS'}</span>
@@ -1199,7 +1200,7 @@ export function ActiveNumberInbox({
                         type="button"
                         onClick={() => handleSimulate('sms')}
                         disabled={isSimulating}
-                        className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-bold text-white bg-[#E11D74] hover:bg-pink-700 rounded-xl cursor-pointer"
+                        className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-bold text-white bg-[#7C3AED] hover:bg-[#6D28D9] rounded-xl cursor-pointer transition-colors"
                       >
                         <Sparkles className="w-3.5 h-3.5" />
                         <span>{isSimulating ? 'Receiving...' : 'Simulate Incoming SMS'}</span>
@@ -1287,7 +1288,7 @@ export function ActiveNumberInbox({
                         'Verification code copied!'
                       )
                     }
-                    className="inline-flex items-center gap-1.5 px-4 py-2.5 text-xs font-bold text-white bg-[#E11D74] hover:bg-pink-700 rounded-xl cursor-pointer"
+                    className="inline-flex items-center gap-1.5 px-4 py-2.5 text-xs font-bold text-white bg-[#7C3AED] hover:bg-[#6D28D9] rounded-xl cursor-pointer transition-colors"
                   >
                     {copiedKey === 'code' ? (
                       <>
@@ -1311,25 +1312,37 @@ export function ActiveNumberInbox({
                   <span className="text-[11px] text-slate-500">
                     Didn&apos;t use the first code or page reset?
                   </span>
-                  <button
-                    type="button"
-                    onClick={() => (isLiveChannel ? handleCheckLive() : handleSimulate('sms'))}
-                    disabled={isLiveChannel ? isCheckingLive : isSimulating}
-                    className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-bold text-[#E11D74] bg-pink-50 hover:bg-pink-100 border border-pink-200 disabled:opacity-60 rounded-xl cursor-pointer transition-colors"
-                  >
-                    <RefreshCw
-                      className={`w-3.5 h-3.5 ${(isLiveChannel ? isCheckingLive : isSimulating) ? 'animate-spin' : ''}`}
-                    />
-                    <span>
-                      {isLiveChannel
-                        ? isCheckingLive
-                          ? 'Checking...'
-                          : 'Check for Another SMS'
-                        : isSimulating
-                          ? 'Requesting...'
-                          : 'Get Another OTP'}
-                    </span>
-                  </button>
+                  <div className="flex items-center gap-2 flex-wrap">
+                    {activeOrder && (
+                      <button
+                        type="button"
+                        onClick={() => setShowReceiptModal(true)}
+                        className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-bold text-[#6D28D9] bg-white hover:bg-[#F5F3FF] border border-[#DDD6FE] rounded-xl cursor-pointer transition-colors"
+                      >
+                        <ReceiptText className="w-3.5 h-3.5" />
+                        <span>View Receipt</span>
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => (isLiveChannel ? handleCheckLive() : handleSimulate('sms'))}
+                      disabled={isLiveChannel ? isCheckingLive : isSimulating}
+                      className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-bold text-[#6D28D9] bg-[#F5F3FF] hover:bg-purple-100 border border-[#DDD6FE] disabled:opacity-60 rounded-xl cursor-pointer transition-colors"
+                    >
+                      <RefreshCw
+                        className={`w-3.5 h-3.5 ${(isLiveChannel ? isCheckingLive : isSimulating) ? 'animate-spin' : ''}`}
+                      />
+                      <span>
+                        {isLiveChannel
+                          ? isCheckingLive
+                            ? 'Checking...'
+                            : 'Check for Another SMS'
+                          : isSimulating
+                            ? 'Requesting...'
+                            : 'Get Another OTP'}
+                      </span>
+                    </button>
+                  </div>
                 </div>
 
                 {channelMessages.length > 1 && (
@@ -1361,7 +1374,7 @@ export function ActiveNumberInbox({
                                   'Verification code copied!'
                                 )
                               }
-                              className="text-[11px] font-semibold text-[#E11D74] cursor-pointer shrink-0"
+                              className="text-[11px] font-semibold text-[#7C3AED] hover:text-[#6D28D9] cursor-pointer shrink-0"
                             >
                               {copiedKey === `prev-${prevMsg.id}` ? 'Copied' : 'Copy'}
                             </button>
@@ -1384,7 +1397,7 @@ export function ActiveNumberInbox({
                     <span className="font-mono font-semibold text-slate-900">
                       {activeChannel.address}
                     </span>{' '}
-                    into {activeChannel.platformName}. Your code will appear automatically here.
+                    into {activeChannel.platformName}. Your code will appear automatically here. If no SMS arrives within 20 minutes, your wallet is automatically refunded.
                   </p>
                 </div>
 
@@ -1394,7 +1407,7 @@ export function ActiveNumberInbox({
                       type="button"
                       onClick={handleCheckLive}
                       disabled={isCheckingLive}
-                      className="inline-flex items-center justify-center gap-2 py-3 px-4 text-xs font-bold text-white bg-[#E11D74] hover:bg-pink-700 disabled:opacity-60 rounded-xl cursor-pointer transition-colors"
+                      className="inline-flex items-center justify-center gap-2 py-3 px-4 text-xs font-bold text-white bg-[#7C3AED] hover:bg-[#6D28D9] disabled:opacity-60 rounded-xl cursor-pointer transition-colors"
                     >
                       <RefreshCw className={`w-4 h-4 ${isCheckingLive ? 'animate-spin' : ''}`} />
                       <span>{isCheckingLive ? 'Checking SMS...' : 'Check for SMS'}</span>
@@ -1404,7 +1417,7 @@ export function ActiveNumberInbox({
                       type="button"
                       onClick={() => handleSimulate('sms')}
                       disabled={isSimulating}
-                      className="inline-flex items-center justify-center gap-2 py-3 px-4 text-xs font-bold text-white bg-[#E11D74] hover:bg-pink-700 disabled:opacity-60 rounded-xl cursor-pointer transition-colors"
+                      className="inline-flex items-center justify-center gap-2 py-3 px-4 text-xs font-bold text-white bg-[#7C3AED] hover:bg-[#6D28D9] disabled:opacity-60 rounded-xl cursor-pointer transition-colors"
                     >
                       <Sparkles className="w-4 h-4" />
                       <span>{isSimulating ? 'Receiving...' : 'OTP'}</span>
@@ -1427,6 +1440,15 @@ export function ActiveNumberInbox({
             )}
           </section>
         </div>
+      )}
+
+      {showReceiptModal && activeOrder && (
+        <OrderReceiptModal
+          order={activeOrder}
+          otpCode={latestOtpMessage?.extractedCode || null}
+          onClose={() => setShowReceiptModal(false)}
+          onCopyToast={onCopyToast}
+        />
       )}
     </div>
   );

@@ -3,6 +3,7 @@ import { signInWithCustomToken, type User } from 'firebase/auth';
 import { KeyRound, Loader2, LogOut, ShieldCheck, Smartphone } from 'lucide-react';
 import { auth } from '../firebase';
 import { AppBackground } from './AppBackground';
+import { AuthFooter } from './AuthFooter';
 import { OwnerTotpSetupModal } from './OwnerTotpSetupModal';
 
 export interface OwnerTotpStatusSnapshot {
@@ -232,11 +233,11 @@ export function OwnerTotpVerifyGate({
       >
         <AppBackground />
         <div className="relative z-10 flex flex-col items-center gap-5">
-          <div className="w-24 h-24 rounded-3xl overflow-hidden bg-[#5B21B6] shadow-xl shadow-purple-500/25">
+          <div className="w-24 h-24 rounded-[22px] overflow-hidden shadow-xl shadow-purple-500/25">
             <img
-              src="/assets/aistudio/IMG_6170_bc7a24d5.jpeg"
+              src="/email-logo.png"
               alt="Twele SMS logo"
-              className="w-full h-full object-cover object-[50%_46%] scale-[1.08]"
+              className="w-full h-full object-contain"
             />
           </div>
           <div
@@ -263,7 +264,8 @@ export function OwnerTotpVerifyGate({
   return (
     <div className="relative min-h-screen w-full max-w-full overflow-x-hidden flex flex-col justify-center px-4 py-10 text-slate-900">
       <AppBackground />
-      <div className="relative z-10 w-full max-w-md mx-auto bg-white/95 backdrop-blur-md border border-purple-100 rounded-3xl p-6 sm:p-7 shadow-xl shadow-purple-500/10 space-y-6">
+      <div className="relative z-10 w-full max-w-md mx-auto space-y-5">
+        <div className="bg-white/95 backdrop-blur-md border border-purple-100 rounded-3xl p-6 sm:p-7 shadow-xl shadow-purple-500/10 space-y-6">
         <div className="text-center space-y-2.5">
           <div className="w-12 h-12 rounded-xl bg-[#5b11ed]/10 text-[#5b11ed] mx-auto flex items-center justify-center">
             {useBackupMode ? (
@@ -351,7 +353,7 @@ export function OwnerTotpVerifyGate({
               isVerifying ||
               (useBackupMode ? backupInput.trim().length < 8 : digits.join('').length !== 6)
             }
-            className="w-full min-h-[46px] py-3 px-4 rounded-2xl bg-gradient-to-r from-[#7C3AED] to-[#E11D74] hover:opacity-95 disabled:opacity-50 text-white text-sm font-bold shadow-md shadow-pink-500/20 flex items-center justify-center gap-2 cursor-pointer transition-opacity"
+            className="w-full min-h-[46px] py-3 px-4 rounded-2xl bg-[#7C3AED] hover:bg-[#6D28D9] disabled:opacity-50 text-white text-sm font-bold shadow-md shadow-purple-500/20 flex items-center justify-center gap-2 cursor-pointer transition-colors"
           >
             {isVerifying ? (
               <>
@@ -391,7 +393,10 @@ export function OwnerTotpVerifyGate({
             <LogOut className="w-3.5 h-3.5" />
             <span>Sign out / Switch account</span>
           </button>
+          </div>
         </div>
+
+        <AuthFooter />
       </div>
     </div>
   );

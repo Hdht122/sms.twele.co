@@ -171,7 +171,7 @@ export function AdminSettingsModal({
             </button>
             <button
               type="submit"
-              className="px-5 py-2 text-xs font-bold text-white bg-[#E11D74] hover:bg-pink-700 rounded-xl cursor-pointer"
+              className="px-5 py-2 text-xs font-bold text-white bg-[#7C3AED] hover:bg-[#6D28D9] rounded-xl cursor-pointer transition-colors"
             >
               Save Settings
             </button>

@@ -216,7 +216,7 @@ export function BuyNumberHome({
             <button
               type="button"
               onClick={onOpenRent30Day}
-              className="inline-flex items-center gap-1.5 min-h-[40px] px-3 py-1.5 text-xs font-bold text-[#E11D74] bg-white/95 hover:bg-white rounded-xl shadow-xs cursor-pointer transition-colors"
+              className="inline-flex items-center gap-1.5 min-h-[40px] px-3 py-1.5 text-xs font-bold text-[#7C3AED] bg-white/95 hover:bg-[#F5F3FF] rounded-xl shadow-xs cursor-pointer transition-colors"
             >
               <CalendarClock className="w-3.5 h-3.5" />
               <span>Rent 30-Day Number</span>
@@ -239,7 +239,7 @@ export function BuyNumberHome({
             setIsCountryOpen((v) => !v);
             setIsServiceOpen(false);
           }}
-          className="w-full flex items-center justify-between gap-3 px-3.5 py-3 bg-slate-50 border border-slate-200 hover:border-[#E11D74] rounded-xl text-left cursor-pointer transition-colors"
+          className="w-full flex items-center justify-between gap-3 px-3.5 py-3 bg-slate-50 border border-slate-200 hover:border-[#7C3AED] rounded-xl text-left cursor-pointer transition-colors"
         >
           <span className="flex items-center gap-3 min-w-0">
             <span className="text-2xl leading-none shrink-0" aria-hidden="true">
@@ -270,7 +270,7 @@ export function BuyNumberHome({
                 value={countrySearch}
                 onChange={(e) => setCountrySearch(e.target.value)}
                 placeholder="Search USA, UK, Nigeria, +44, +234..."
-                className="w-full pl-8 pr-3 py-2 text-xs bg-slate-50 border border-slate-200 rounded-lg text-slate-900 placeholder:text-slate-400 focus:outline-none focus:border-[#E11D74]"
+                className="w-full pl-8 pr-3 py-2 text-xs bg-slate-50 border border-slate-200 rounded-lg text-slate-900 placeholder:text-slate-400 focus:outline-none focus:border-[#7C3AED]"
               />
             </div>
             <div className="max-h-56 overflow-y-auto divide-y divide-slate-100">
@@ -298,7 +298,7 @@ export function BuyNumberHome({
                           {c.dialCode}
                         </span>
                       </span>
-                      {selected && <Check className="w-4 h-4 text-[#E11D74] shrink-0" />}
+                      {selected && <Check className="w-4 h-4 text-[#7C3AED] shrink-0" />}
                     </button>
                   );
                 })
@@ -319,8 +319,8 @@ export function BuyNumberHome({
                   onClick={() => setSelectedCountryCode(c.code)}
                   className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium rounded-lg border transition-colors cursor-pointer ${
                     active
-                      ? 'bg-pink-50 border-[#E11D74] text-[#E11D74]'
-                      : 'bg-slate-50 border-slate-200 text-slate-700 hover:border-slate-300'
+                      ? 'bg-[#F5F3FF] border-[#7C3AED] text-[#6D28D9]'
+                      : 'bg-slate-50 border-slate-200 text-slate-700 hover:border-purple-200'
                   }`}
                 >
                   <span>{c.flag}</span>
@@ -347,10 +347,10 @@ export function BuyNumberHome({
             setIsServiceOpen((v) => !v);
             setIsCountryOpen(false);
           }}
-          className="w-full flex items-center justify-between gap-3 px-3.5 py-3 bg-slate-50 border border-slate-200 hover:border-[#E11D74] rounded-xl text-left cursor-pointer transition-colors"
+          className="w-full flex items-center justify-between gap-3 px-3.5 py-3 bg-slate-50 border border-slate-200 hover:border-[#7C3AED] rounded-xl text-left cursor-pointer transition-colors"
         >
           <span className="flex items-center gap-3 min-w-0">
-            <span className="w-9 h-9 rounded-lg bg-pink-50 border border-pink-200 text-[#E11D74] flex items-center justify-center shrink-0">
+            <span className="w-9 h-9 rounded-lg bg-[#F5F3FF] border border-[#DDD6FE] text-[#7C3AED] flex items-center justify-center shrink-0">
               <ActiveServiceIcon className="w-4 h-4" />
             </span>
             <span className="min-w-0">
@@ -376,7 +376,7 @@ export function BuyNumberHome({
                 value={serviceSearch}
                 onChange={(e) => setServiceSearch(e.target.value)}
                 placeholder={`Search ${SERVICE_OPTIONS.length.toLocaleString()} apps (WhatsApp, Cash App, Binance...)`}
-                className="w-full pl-8 pr-3 py-2 text-xs bg-slate-50 border border-slate-200 rounded-lg text-slate-900 placeholder:text-slate-400 focus:outline-none focus:border-[#E11D74]"
+                className="w-full pl-8 pr-3 py-2 text-xs bg-slate-50 border border-slate-200 rounded-lg text-slate-900 placeholder:text-slate-400 focus:outline-none focus:border-[#7C3AED]"
               />
             </div>
 
@@ -393,7 +393,7 @@ export function BuyNumberHome({
                       setSelectedServiceId('custom');
                       setIsServiceOpen(false);
                     }}
-                    className="px-3 py-1.5 text-xs font-bold text-[#E11D74] bg-pink-50 border border-pink-200 rounded-lg cursor-pointer"
+                    className="px-3 py-1.5 text-xs font-bold text-[#6D28D9] bg-[#F5F3FF] border border-[#DDD6FE] rounded-lg cursor-pointer"
                   >
                     Use &ldquo;{serviceSearch.trim() || 'Custom App'}&rdquo;
                   </button>
@@ -414,14 +414,14 @@ export function BuyNumberHome({
                         className="w-full flex items-center justify-between gap-3 px-2.5 py-2.5 hover:bg-slate-50 rounded-lg text-left cursor-pointer"
                       >
                         <span className="flex items-center gap-2.5 min-w-0">
-                          <Icon className="w-4 h-4 text-[#E11D74] shrink-0" />
+                          <Icon className="w-4 h-4 text-[#7C3AED] shrink-0" />
                           <span className="text-xs font-medium text-slate-900 truncate">
                             {s.name}
                           </span>
                         </span>
                         <span className="flex items-center gap-2 shrink-0">
                           <span className="text-[10px] text-slate-400">{s.category}</span>
-                          {selected && <Check className="w-4 h-4 text-[#E11D74]" />}
+                          {selected && <Check className="w-4 h-4 text-[#7C3AED]" />}
                         </span>
                       </button>
                     );
@@ -431,7 +431,7 @@ export function BuyNumberHome({
                     <button
                       type="button"
                       onClick={() => setShowAllServices(true)}
-                      className="w-full py-2.5 text-xs font-bold text-[#E11D74] hover:bg-pink-50 rounded-lg cursor-pointer text-center"
+                      className="w-full py-2.5 text-xs font-bold text-[#6D28D9] hover:bg-[#F5F3FF] rounded-lg cursor-pointer text-center"
                     >
                       Show all {filteredServices.length.toLocaleString()} apps
                     </button>
@@ -454,8 +454,8 @@ export function BuyNumberHome({
                 onClick={() => setSelectedServiceId(s.id)}
                 className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium rounded-lg border transition-colors cursor-pointer ${
                   active
-                    ? 'bg-pink-50 border-[#E11D74] text-[#E11D74]'
-                    : 'bg-slate-50 border-slate-200 text-slate-700 hover:border-slate-300'
+                    ? 'bg-[#F5F3FF] border-[#7C3AED] text-[#6D28D9]'
+                    : 'bg-slate-50 border-slate-200 text-slate-700 hover:border-purple-200'
                 }`}
               >
                 <Icon className="w-3.5 h-3.5" />
@@ -471,34 +471,25 @@ export function BuyNumberHome({
             value={customAppName}
             onChange={(e) => setCustomAppName(e.target.value)}
             placeholder="Enter app or website name (e.g. OPay, Kuda, Binance)"
-            className="w-full px-3.5 py-2.5 text-xs bg-slate-50 border border-slate-200 rounded-xl text-slate-900 placeholder:text-slate-400 focus:outline-none focus:border-[#E11D74]"
+            className="w-full px-3.5 py-2.5 text-xs bg-slate-50 border border-slate-200 rounded-xl text-slate-900 placeholder:text-slate-400 focus:outline-none focus:border-[#7C3AED]"
           />
         )}
       </section>
 
-      {/* Dynamic Price Card */}
+      {/* Clean Single Retail Price Card */}
       <section className="bg-white border border-slate-200 shadow-xs rounded-2xl p-4 space-y-4">
-        <div className="bg-slate-50 border border-slate-200 rounded-xl p-3.5 space-y-2 text-xs">
-          <div className="flex items-center justify-between text-slate-600">
-            <span>
-              Base Rate (${pricing.wholesaleUsd.toFixed(2)} × ₦{exchangeRateNgn.toLocaleString('en-NG')})
-            </span>
-            <span className="font-mono tabular-nums text-slate-900 font-semibold">
-              ₦{pricing.wholesaleNaira.toLocaleString('en-NG')}
-            </span>
+        <div className="bg-[#F5F3FF] border border-[#DDD6FE] rounded-xl p-4 flex items-center justify-between gap-3">
+          <div>
+            <div className="text-[11px] font-bold uppercase tracking-wider text-[#6D28D9]">
+              Total Price
+            </div>
+            <div className="text-xs text-slate-600 mt-0.5">
+              {activeCountry.flag} {activeCountry.name} · {activeService.name.split(' / ')[0]}
+            </div>
           </div>
-          <div className="flex items-center justify-between text-slate-600">
-            <span>Service Margin</span>
-            <span className="font-mono tabular-nums text-slate-900 font-semibold">
-              +₦{pricing.markupNaira.toLocaleString('en-NG')}
-            </span>
-          </div>
-          <div className="pt-2 border-t border-slate-200 flex items-center justify-between">
-            <span className="text-sm font-semibold text-slate-900">Total Price</span>
-            <span className="text-2xl font-bold font-mono tabular-nums text-[#E11D74]">
-              {formatNaira(pricing.totalKobo)}
-            </span>
-          </div>
+          <span className="text-2xl font-extrabold font-mono tabular-nums text-[#6D28D9]">
+            {formatNaira(pricing.totalKobo)}
+          </span>
         </div>
 
         {smsProviderDown && (
@@ -525,7 +516,7 @@ export function BuyNumberHome({
             type="button"
             onClick={handleGetNumber}
             disabled={isPurchasing || smsProviderDown}
-            className="w-full py-3.5 px-4 text-sm font-bold text-white bg-[#E11D74] hover:bg-pink-700 disabled:opacity-50 disabled:cursor-not-allowed rounded-xl transition-colors cursor-pointer"
+            className="w-full py-3.5 px-4 text-sm font-bold text-white bg-[#7C3AED] hover:bg-[#6D28D9] disabled:opacity-50 disabled:cursor-not-allowed rounded-xl transition-colors cursor-pointer"
           >
             {isPurchasing
               ? 'Buying Number...'
@@ -538,7 +529,7 @@ export function BuyNumberHome({
             type="button"
             onClick={onOpenFund}
             disabled={smsProviderDown}
-            className="w-full inline-flex items-center justify-center gap-2 py-3.5 px-4 text-sm font-bold text-white bg-[#E11D74] hover:bg-pink-700 disabled:opacity-50 disabled:cursor-not-allowed rounded-xl transition-colors cursor-pointer"
+            className="w-full inline-flex items-center justify-center gap-2 py-3.5 px-4 text-sm font-bold text-white bg-[#7C3AED] hover:bg-[#6D28D9] disabled:opacity-50 disabled:cursor-not-allowed rounded-xl transition-colors cursor-pointer"
           >
             <Wallet className="w-4 h-4" />
             <span>

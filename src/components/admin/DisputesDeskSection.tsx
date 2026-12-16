@@ -468,7 +468,7 @@ export function DisputesDeskSection({
         </div>
       ) : filteredDisputes.length === 0 ? (
         <div className="bg-white border border-slate-200/80 rounded-2xl p-8 text-center space-y-2">
-          <Gavel className="w-8 h-8 text-rose-400 mx-auto" />
+          <Gavel className="w-8 h-8 text-[#7C3AED] mx-auto" />
           <div className="text-sm font-bold text-slate-900">
             No customer disputes match this filter
           </div>
@@ -659,7 +659,7 @@ export function DisputesDeskSection({
                       }`}
                     >
                       <RotateCcw className="w-3.5 h-3.5" />
-                      <span>{isOwner ? 'Issue Refund' : 'Submit Refund Request to Owner'}</span>
+                      <span>{isOwner ? 'Issue Refund' : 'Request Owner Approval'}</span>
                     </button>
                   )}
 
@@ -713,7 +713,7 @@ export function DisputesDeskSection({
                       >
                         {isOwner
                           ? 'Authorize Audited Owner Refund (Credits Wallet & Logs to refund_logs)'
-                          : 'Submit Refund Request to Owner (Zero Wallet Credit Until Owner Approves)'}
+                          : 'Request Owner Approval (Staff Cannot Credit Wallets — Owner Review Required)'}
                       </span>
                       <button
                         type="button"
@@ -815,8 +815,8 @@ export function DisputesDeskSection({
                             ? 'Processing Refund...'
                             : 'Submitting Request...'
                           : isOwner
-                            ? 'Confirm Atomic Wallet Refund'
-                            : 'Submit Refund Request to Owner'}
+                            ? 'Approve Refund'
+                            : 'Request Owner Approval'}
                       </button>
                     </div>
                   </div>

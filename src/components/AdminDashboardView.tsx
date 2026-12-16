@@ -19,6 +19,8 @@ import {
   Clock,
   CreditCard,
   DollarSign,
+  Eye,
+  EyeOff,
   Gavel,
   Home,
   KeyRound,
@@ -72,6 +74,7 @@ import {
   type DisputeServiceType,
   type GatewayStatusSummary,
   type OrderFilter,
+  type OwnerProfitDashboardResponse,
   type PaymentFilter,
   type ProviderHealthEntry,
   type RefundAuditRecord,
@@ -182,12 +185,64 @@ export function AdminDashboardView({
   const isOwner = adminRole === 'owner';
   const adminHeaderName = formatAdminHeaderName(currentAdminName, currentAdminEmail);
 
-  const [activeSection, setActiveSection] = useState<AdminSection>('dashboard');
+  const [activeSection, setActiveSection] = useState<AdminSection>(() => {
+    try {
+      const cleanPath = window.location.pathname.replace(/\/+$/, '');
+      if (isOwner && cleanPath === '/admin/owner-dashboard') {
+        return 'profit';
+      }
+    } catch {
+      // Ignore path read errors
+    }
+    return 'dashboard';
+  });
+  const [hideOwnerProfit, setHideOwnerProfit] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem('twelesms_owner_profit_hidden_v1') === 'true';
+    } catch {
+      return false;
+    }
+  });
+  const [ownerProfitData, setOwnerProfitData] = useState<OwnerProfitDashboardResponse | null>(null);
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [dateRange, setDateRange] = useState<DateRangeKey>('7d');
   const [showNotifMenu, setShowNotifMenu] = useState(false);
   const [showSecurityMenu, setShowSecurityMenu] = useState(false);
   const [isUploadingAvatar, setIsUploadingAvatar] = useState(false);
+
+  const toggleHideOwnerProfit = useCallback(() => {
+    setHideOwnerProfit((prev) => {
+      const next = !prev;
+      try {
+        localStorage.setItem('twelesms_owner_profit_hidden_v1', String(next));
+      } catch {
+        // Ignore storage write errors
+      }
+      return next;
+    });
+  }, []);
+
+  // Enforce strict Owner-only route protection on /admin/owner-dashboard & handle browser history navigation
+  useEffect(() => {
+    const syncPath = () => {
+      try {
+        const cleanPath = window.location.pathname.replace(/\/+$/, '');
+        if (cleanPath === '/admin/owner-dashboard') {
+          if (isOwner) {
+            setActiveSection('profit');
+          } else {
+            window.history.replaceState({}, '', '/admin');
+            setActiveSection('dashboard');
+          }
+        }
+      } catch {
+        // Ignore history errors
+      }
+    };
+    syncPath();
+    window.addEventListener('popstate', syncPath);
+    return () => window.removeEventListener('popstate', syncPath);
+  }, [isOwner]);
 
   const [isLoading, setIsLoading] = useState(true);
   const [isSigningOut, setIsSigningOut] = useState(false);
@@ -378,6 +433,20 @@ export function AdminDashboardView({
     }
   }, [isOwner]);
 
+  const fetchOwnerProfitDashboard = useCallback(async () => {
+    if (!isOwner) return;
+    try {
+      const data = await adminApiFetch<OwnerProfitDashboardResponse>(
+        '/api/admin/owner/profit-dashboard'
+      );
+      if (data && data.summary) {
+        setOwnerProfitData(data);
+      }
+    } catch {
+      // Non-fatal; fallback metrics remain available from completed orders
+    }
+  }, [isOwner]);
+
   const loadData = useCallback(async () => {
     setIsLoading(true);
     setLoadError(null);
@@ -418,6 +487,7 @@ export function AdminDashboardView({
       void fetchProviderHealth(false);
       void fetchDisputesList();
       if (isOwner) {
+        void fetchOwnerProfitDashboard();
         void fetchStaffActivityLogs();
         void fetchRefundRequests();
       }
@@ -433,6 +503,7 @@ export function AdminDashboardView({
     }
   }, [
     fetchDisputesList,
+    fetchOwnerProfitDashboard,
     fetchProviderHealth,
     fetchRefundRequests,
     fetchStaffActivityLogs,
@@ -506,6 +577,7 @@ export function AdminDashboardView({
         } else if (section === 'staff-activity' && isOwner) {
           await fetchStaffActivityLogs();
         } else if (section === 'profit' && isOwner) {
+          await fetchOwnerProfitDashboard();
           const res = await adminApiFetch<AdminOverviewResponse>('/api/admin/overview');
           if (Array.isArray(res.orders)) setOrders(res.orders);
           if (Array.isArray(res.serviceOrders)) setServiceOrders(res.serviceOrders);
@@ -528,6 +600,7 @@ export function AdminDashboardView({
     },
     [
       fetchDisputesList,
+      fetchOwnerProfitDashboard,
       fetchProviderHealth,
       fetchRefundRequests,
       fetchStaffActivityLogs,
@@ -543,6 +616,18 @@ export function AdminDashboardView({
       setDrawerOpen(false);
       setShowNotifMenu(false);
       setShowSecurityMenu(false);
+      try {
+        const currentPath = window.location.pathname.replace(/\/+$/, '');
+        if (section === 'profit' && isOwner) {
+          if (currentPath !== '/admin/owner-dashboard') {
+            window.history.pushState({}, '', '/admin/owner-dashboard');
+          }
+        } else if (currentPath === '/admin/owner-dashboard') {
+          window.history.pushState({}, '', '/admin');
+        }
+      } catch {
+        // Ignore history pushState errors in restricted frames
+      }
       if (
         !isLoading &&
         !loadError &&
@@ -1531,7 +1616,7 @@ export function AdminDashboardView({
       { id: 'dashboard', label: 'Dashboard', icon: Home },
       {
         id: 'profit',
-        label: 'Profit & Gain',
+        label: 'Profit',
         icon: TrendingUp,
         ownerOnly: true,
       },
@@ -1578,7 +1663,7 @@ export function AdminDashboardView({
         label: 'Disputes & Support',
         icon: Gavel,
         badge: openDisputesCount,
-        badgeTone: 'bg-rose-50 text-rose-600',
+        badgeTone: 'bg-[#F5F3FF] text-[#6D28D9]',
       },
       {
         id: 'pricing',
@@ -1606,7 +1691,7 @@ export function AdminDashboardView({
         icon: ShieldAlert,
         ownerOnly: true,
         badge: staffActivityLogs.length,
-        badgeTone: 'bg-rose-50 text-rose-700',
+        badgeTone: 'bg-[#F5F3FF] text-[#6D28D9]',
       },
       {
         id: 'login-settings',
@@ -1642,11 +1727,11 @@ export function AdminDashboardView({
       {/* Brand Header with exact approved Twele SMS logo */}
       <div className="px-5 py-4 border-b border-purple-100/70 flex items-center justify-between gap-3">
         <div className="flex items-center gap-3 min-w-0">
-          <div className="w-11 h-11 rounded-2xl overflow-hidden bg-[#5B21B6] shadow-sm shrink-0">
+          <div className="w-11 h-11 rounded-[11px] overflow-hidden shadow-sm shrink-0">
             <img
-              src="/assets/aistudio/IMG_6170_bc7a24d5.jpeg"
+              src="/email-logo.png"
               alt="Twele SMS logo"
-              className="w-full h-full object-cover object-[50%_46%] scale-[1.08]"
+              className="w-full h-full object-contain"
             />
           </div>
           <div className="min-w-0">
@@ -1670,8 +1755,53 @@ export function AdminDashboardView({
         )}
       </div>
 
+      {/* Owner-Only Quick Summary Card directly beneath Brand Header (Hidden completely for Staff) */}
+      {isOwner && (
+        <div className="px-4 pt-3.5 pb-1">
+          <div
+            role="button"
+            tabIndex={0}
+            onClick={() => navigateTo('profit')}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter' || e.key === ' ') {
+                e.preventDefault();
+                navigateTo('profit');
+              }
+            }}
+            className="w-full rounded-2xl bg-gradient-to-br from-[#7C3AED] to-[#5B21B6] text-white p-3.5 shadow-md shadow-purple-700/15 hover:brightness-105 active:scale-[0.99] transition-all cursor-pointer select-none"
+          >
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-xs font-bold text-purple-100 tracking-wide">Profit</span>
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  toggleHideOwnerProfit();
+                }}
+                aria-label={hideOwnerProfit ? 'Show profit amount' : 'Hide profit amount'}
+                className="w-7 h-7 rounded-lg bg-white/15 hover:bg-white/25 text-white flex items-center justify-center transition-colors cursor-pointer"
+              >
+                {hideOwnerProfit ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
+              </button>
+            </div>
+            <div className="mt-1 flex items-center justify-between gap-2">
+              <div className="text-xl font-extrabold tracking-tight tabular-nums truncate">
+                {hideOwnerProfit
+                  ? '₦••••••'
+                  : formatNairaWhole(
+                      ownerProfitData?.summary?.allTimeProfitKobo ??
+                        rangedProfitSummary?.totalGainKobo ??
+                        0
+                    )}
+              </div>
+              <ChevronRight className="w-4 h-4 text-purple-200 shrink-0" />
+            </div>
+          </div>
+        </div>
+      )}
+
       {/* Navigation Links */}
-      <nav aria-label="Admin navigation" className="flex-1 overflow-y-auto px-3.5 py-4 space-y-1">
+      <nav aria-label="Admin navigation" className="flex-1 overflow-y-auto px-3.5 py-3 space-y-1">
         {navItems.map((item) => {
           const Icon = item.icon;
           const active = activeSection === item.id;
@@ -1729,8 +1859,14 @@ export function AdminDashboardView({
       return [
         {
           id: 'profit' as AdminSection,
-          title: 'Profit & Gain',
-          value: formatNairaWhole(rangedProfitSummary?.totalGainKobo ?? 0),
+          title: 'Profit',
+          value: hideOwnerProfit
+            ? '₦••••••'
+            : formatNairaWhole(
+                ownerProfitData?.summary?.allTimeProfitKobo ??
+                  rangedProfitSummary?.totalGainKobo ??
+                  0
+              ),
           icon: TrendingUp,
           borderClass: 'border-[#D3F3DF] hover:border-emerald-300',
           iconBgClass: 'bg-[#EEFBF3] text-[#15803D]',
@@ -1800,8 +1936,8 @@ export function AdminDashboardView({
         title: 'Disputes',
         value: `${openDisputesCount} Active`,
         icon: Gavel,
-        borderClass: 'border-[#FCD9DD] hover:border-rose-300',
-        iconBgClass: 'bg-[#FEF1F2] text-[#BE123C]',
+        borderClass: 'border-[#DDD6FE] hover:border-purple-300',
+        iconBgClass: 'bg-[#F5F3FF] text-[#6D28D9]',
       },
       {
         id: 'logs' as AdminSection,
@@ -1815,10 +1951,12 @@ export function AdminDashboardView({
   }, [
     actionLogs.length,
     activeProviderLabel,
+    hideOwnerProfit,
     isOwner,
     openDisputesCount,
     openTicketsCount,
     orders.length,
+    ownerProfitData?.summary?.allTimeProfitKobo,
     payments.length,
     platformSettings.exchangeRateNgn,
     rangedProfitSummary?.totalGainKobo,
@@ -1909,11 +2047,11 @@ export function AdminDashboardView({
                 onClick={() => navigateTo('dashboard')}
                 className="flex items-center gap-2.5 min-w-0 cursor-pointer text-left"
               >
-                <span className="w-9 h-9 rounded-xl overflow-hidden bg-[#5B21B6] shadow-xs shrink-0">
+                <span className="w-9 h-9 rounded-[9px] overflow-hidden shadow-xs shrink-0">
                   <img
-                    src="/assets/aistudio/IMG_6170_bc7a24d5.jpeg"
+                    src="/email-logo.png"
                     alt="Twele SMS logo"
-                    className="w-full h-full object-cover object-[50%_46%] scale-[1.08]"
+                    className="w-full h-full object-contain"
                   />
                 </span>
                 <span className="text-[17px] sm:text-[20px] font-extrabold text-[#6D28D9] tracking-tight truncate">
@@ -2034,10 +2172,10 @@ export function AdminDashboardView({
                     <button
                       type="button"
                       onClick={() => navigateTo('disputes')}
-                      className="w-full text-left p-2.5 rounded-xl bg-rose-50/70 hover:bg-rose-50 border border-rose-200/70 flex items-center justify-between cursor-pointer"
+                      className="w-full text-left p-2.5 rounded-xl bg-[#F5F3FF] hover:bg-purple-100/70 border border-[#DDD6FE] flex items-center justify-between cursor-pointer"
                     >
-                      <span className="text-xs font-bold text-rose-900">OTP Disputes</span>
-                      <span className="text-xs font-extrabold text-rose-700 tabular-nums">
+                      <span className="text-xs font-bold text-[#4C1D95]">OTP Disputes</span>
+                      <span className="text-xs font-extrabold text-[#6D28D9] tabular-nums">
                         {openDisputesCount}
                       </span>
                     </button>
@@ -2261,12 +2399,15 @@ export function AdminDashboardView({
                     </div>
                     <div className="text-[18px] sm:text-[22px] font-extrabold text-[#14532D] tabular-nums leading-tight mt-0.5 truncate">
                       {isOwner
-                        ? formatNairaWhole(rangedProfitSummary?.totalGrossKobo ?? rangedRevenueKobo)
+                        ? formatNairaWhole(rangedProfitSummary?.grossCustomerSalesKobo ?? rangedRevenueKobo)
                         : rangedOrders.length.toLocaleString()}
                     </div>
                     {isOwner && (
                       <div className="text-[10.5px] sm:text-[11.5px] font-bold text-[#15803D] tabular-nums truncate mt-0.5">
-                        Gain: {formatNairaWhole(rangedProfitSummary?.totalGainKobo ?? 0)}
+                        Profit:{' '}
+                        {hideOwnerProfit
+                          ? '₦••••••'
+                          : formatNairaWhole(rangedProfitSummary?.totalGainKobo ?? 0)}
                       </div>
                     )}
                   </div>
@@ -2320,16 +2461,16 @@ export function AdminDashboardView({
                 <button
                   type="button"
                   onClick={() => navigateTo('disputes')}
-                  className="text-left bg-[#FEF1F2] border border-[#FCD9DD] hover:border-rose-300 rounded-[20px] sm:rounded-[22px] p-3 sm:p-4 flex items-center gap-2.5 sm:gap-3 transition-all cursor-pointer active:scale-[0.99]"
+                  className="text-left bg-[#F5F3FF] border border-[#DDD6FE] hover:border-purple-300 rounded-[20px] sm:rounded-[22px] p-3 sm:p-4 flex items-center gap-2.5 sm:gap-3 transition-all cursor-pointer active:scale-[0.99]"
                 >
-                  <span className="w-10 h-10 sm:w-12 sm:h-12 rounded-xl sm:rounded-2xl bg-[#FCE0E4] text-[#BE123C] flex items-center justify-center shrink-0">
+                  <span className="w-10 h-10 sm:w-12 sm:h-12 rounded-xl sm:rounded-2xl bg-[#EDE9FE] text-[#7C3AED] flex items-center justify-center shrink-0">
                     <Gavel className="w-5 h-5" />
                   </span>
                   <div className="min-w-0">
-                    <div className="text-[11.5px] sm:text-[13px] font-semibold text-[#881337]/85 truncate">
+                    <div className="text-[11.5px] sm:text-[13px] font-semibold text-[#4C1D95]/85 truncate">
                       OTP Disputes
                     </div>
-                    <div className="text-[18px] sm:text-[22px] font-extrabold text-[#BE123C] tabular-nums leading-tight mt-0.5">
+                    <div className="text-[18px] sm:text-[22px] font-extrabold text-[#6D28D9] tabular-nums leading-tight mt-0.5">
                       {openDisputesCount.toLocaleString()}
                     </div>
                   </div>
@@ -2421,18 +2562,23 @@ export function AdminDashboardView({
             </>
           ) : activeSection === 'profit' && isOwner ? (
             <ProfitBreakdownSection
+              ownerProfitData={ownerProfitData}
               orders={orders}
               serviceOrders={serviceOrders}
               payments={payments}
               users={users}
               usersById={usersById}
               platformSettings={platformSettings}
-              dateRange={dateRange}
-              setDateRange={setDateRange}
+              smsBalance={smsBalance}
+              hideBalance={hideOwnerProfit}
+              onToggleHideBalance={toggleHideOwnerProfit}
               isLoading={isLoading}
-              onRefresh={() => void loadData()}
+              onRefresh={async () => {
+                await Promise.all([fetchOwnerProfitDashboard(), loadData()]);
+              }}
               onOpenPricing={() => navigateTo('pricing')}
               onBackToDashboard={() => navigateTo('dashboard')}
+              onCopyToast={onCopyToast}
             />
           ) : (
             <AdminWorkspaceViews

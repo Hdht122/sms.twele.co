@@ -567,7 +567,7 @@ export function FundWalletModal({
                       type="button"
                       disabled={!isValidNaira || isInitiatingPaystack}
                       onClick={() => void handlePaystackCheckout()}
-                      className="w-full min-h-[48px] py-3.5 px-4 text-sm font-bold text-white bg-gradient-to-r from-[#7C3AED] to-[#E11D74] hover:opacity-95 disabled:opacity-60 rounded-2xl shadow-md shadow-purple-500/20 flex items-center justify-center gap-2 cursor-pointer transition-opacity"
+                      className="w-full min-h-[48px] py-3.5 px-4 text-sm font-bold text-white bg-[#7C3AED] hover:bg-[#6D28D9] disabled:opacity-60 rounded-2xl shadow-md shadow-purple-500/20 flex items-center justify-center gap-2 cursor-pointer transition-colors"
                     >
                       {isInitiatingPaystack ? (
                         <>
@@ -599,12 +599,12 @@ export function FundWalletModal({
                           <h3 className="text-base font-bold text-slate-900 font-display leading-tight">
                             Moniepoint Bank
                           </h3>
-                          <p className="text-[11px] font-extrabold uppercase tracking-wider text-[#E11D74] mt-0.5">
+                          <p className="text-[11px] font-extrabold uppercase tracking-wider text-[#7C3AED] mt-0.5">
                             AUTOMATED FUNDING
                           </p>
                         </div>
                       </div>
-                      <div className="w-10 h-10 rounded-full bg-pink-50 text-[#E11D74] flex items-center justify-center shrink-0">
+                      <div className="w-10 h-10 rounded-full bg-[#F5F3FF] text-[#7C3AED] flex items-center justify-center shrink-0">
                         <Landmark className="w-4 h-4" />
                       </div>
                     </div>
@@ -616,7 +616,7 @@ export function FundWalletModal({
                       </div>
                     ) : moniepointAccount ? (
                       <div className="space-y-3">
-                        <div className="bg-gradient-to-br from-[#5B21B6] via-[#7C3AED] to-[#E11D74] rounded-2xl p-4 text-white space-y-3 shadow-md shadow-purple-500/20">
+                        <div className="bg-gradient-to-br from-[#4C1D95] via-[#6D28D9] to-[#7C3AED] rounded-2xl p-4 text-white space-y-3 shadow-md shadow-purple-500/20">
                           <div className="flex items-center justify-between gap-2">
                             <span className="text-[10px] font-bold uppercase tracking-wider text-purple-100">
                               {moniepointAccount.bankName}
@@ -669,7 +669,7 @@ export function FundWalletModal({
                             setAccountError(null);
                             setShowGenerateForm(true);
                           }}
-                          className="w-full py-3.5 px-4 rounded-2xl bg-gradient-to-r from-[#7C1D5F] to-[#9D174D] hover:opacity-95 text-white text-sm font-bold flex items-center justify-center gap-2 shadow-md shadow-pink-900/15 cursor-pointer transition-opacity"
+                          className="w-full py-3.5 px-4 rounded-2xl bg-[#7C3AED] hover:bg-[#6D28D9] text-white text-sm font-bold flex items-center justify-center gap-2 shadow-md shadow-purple-500/20 cursor-pointer transition-colors"
                         >
                           <Wand2 className="w-4 h-4" />
                           <span>Generate Account</span>
@@ -776,7 +776,7 @@ export function FundWalletModal({
                           <button
                             type="submit"
                             disabled={isGenerating}
-                            className="flex-1 py-3 px-4 rounded-xl bg-gradient-to-r from-[#7C1D5F] to-[#9D174D] hover:opacity-95 disabled:opacity-60 text-white text-xs font-bold flex items-center justify-center gap-2 cursor-pointer"
+                            className="flex-1 py-3 px-4 rounded-xl bg-[#7C3AED] hover:bg-[#6D28D9] disabled:opacity-60 text-white text-xs font-bold flex items-center justify-center gap-2 cursor-pointer transition-colors"
                           >
                             {isGenerating ? (
                               <>
@@ -798,7 +798,7 @@ export function FundWalletModal({
                   {/* How to Fund Your Wallet */}
                   <div className="space-y-2 pt-0.5">
                     <div className="flex items-center gap-2 px-1">
-                      <HelpCircle className="w-4 h-4 text-[#E11D74]" />
+                      <HelpCircle className="w-4 h-4 text-[#7C3AED]" />
                       <h4 className="text-sm font-bold text-slate-900 font-display">
                         How to Fund Your Wallet
                       </h4>
@@ -813,7 +813,7 @@ export function FundWalletModal({
                           key={step}
                           className="bg-white border border-purple-100/80 rounded-2xl px-3.5 py-2.5 flex items-start gap-3"
                         >
-                          <span className="w-6 h-6 rounded-lg bg-pink-50 text-[#E11D74] text-xs font-bold flex items-center justify-center shrink-0">
+                          <span className="w-6 h-6 rounded-lg bg-[#F5F3FF] text-[#6D28D9] text-xs font-bold flex items-center justify-center shrink-0">
                             {idx + 1}
                           </span>
                           <p className="text-xs text-slate-600 leading-relaxed">{step}</p>
@@ -906,7 +906,7 @@ export function FundWalletModal({
                           type="button"
                           disabled={!isValidNaira || isInitiatingPaystack}
                           onClick={() => void handlePaystackCheckout()}
-                          className="w-full py-3 px-4 text-xs font-bold text-white bg-gradient-to-r from-[#7C3AED] to-[#E11D74] hover:opacity-95 disabled:opacity-60 rounded-xl flex items-center justify-center gap-2 cursor-pointer"
+                          className="w-full py-3 px-4 text-xs font-bold text-white bg-[#7C3AED] hover:bg-[#6D28D9] disabled:opacity-60 rounded-xl flex items-center justify-center gap-2 cursor-pointer transition-colors"
                         >
                           {isInitiatingPaystack ? (
                             <>
@@ -1102,7 +1102,7 @@ export function FundWalletModal({
                 type="button"
                 disabled={!isValidUsd || isInitiatingCrypto}
                 onClick={() => void handleCryptoCheckout()}
-                className="w-full min-h-[48px] py-3.5 px-4 text-sm font-bold text-white bg-gradient-to-r from-[#7C3AED] to-[#E11D74] hover:opacity-95 disabled:opacity-60 rounded-2xl shadow-md shadow-purple-500/20 flex items-center justify-center gap-2 cursor-pointer transition-opacity"
+                className="w-full min-h-[48px] py-3.5 px-4 text-sm font-bold text-white bg-[#7C3AED] hover:bg-[#6D28D9] disabled:opacity-60 rounded-2xl shadow-md shadow-purple-500/20 flex items-center justify-center gap-2 cursor-pointer transition-colors"
               >
                 {isInitiatingCrypto ? (
                   <>
@@ -1215,7 +1215,7 @@ export function FundWalletModal({
                 type="button"
                 disabled={!isValidGhs || isInitiatingMomo}
                 onClick={() => void handleGhanaMomoCheckout()}
-                className="w-full py-3.5 px-4 text-sm font-bold text-white bg-gradient-to-r from-[#7C3AED] to-[#E11D74] hover:opacity-95 disabled:opacity-60 rounded-2xl shadow-md shadow-purple-500/20 flex items-center justify-center gap-2 cursor-pointer transition-opacity"
+                className="w-full py-3.5 px-4 text-sm font-bold text-white bg-[#7C3AED] hover:bg-[#6D28D9] disabled:opacity-60 rounded-2xl shadow-md shadow-purple-500/20 flex items-center justify-center gap-2 cursor-pointer transition-colors"
               >
                 {isInitiatingMomo ? (
                   <>

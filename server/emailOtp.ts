@@ -1,5 +1,5 @@
 import crypto from 'node:crypto';
-import { buildTweleEmailBrandHeader } from './threeTierAuth.ts';
+import { buildTweleEmailShell } from './threeTierAuth.ts';
 
 export interface EmailOtpConfigStatus {
   configured: boolean;
@@ -118,31 +118,29 @@ function buildVerificationEmailContent(code: string, recipientName: string): {
     'Rent or buy virtual numbers for instant OTP verification, buy airtime and mobile data, subscribe to cable TV, recharge prepaid electricity meters, and purchase gift cards with TweleSMS.',
   ].join('\n');
 
-  const html = `
-    <div style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; max-width: 520px; margin: 0 auto; padding: 24px; background: #f5f3ff; border-radius: 18px;">
-      <div style="background: #ffffff; border: 1px solid #e9d5ff; border-radius: 16px; padding: 28px; color: #1e293b;">
-        ${buildTweleEmailBrandHeader(18)}
-        <p style="font-size: 14px; line-height: 1.6; margin: 0 0 12px;">Dear ${safeName},</p>
-        <p style="font-size: 14px; line-height: 1.6; margin: 0 0 12px; font-weight: 600;">Welcome to TweleSMS!</p>
-        <p style="font-size: 14px; line-height: 1.6; margin: 0 0 12px;">Thank you for creating an account with us.</p>
-        <p style="font-size: 14px; line-height: 1.6; margin: 0 0 18px;">To complete your registration and verify your email address, please enter the six-digit verification code below:</p>
-        <div style="background: #fdf2f8; border: 1px solid #fbcfe8; border-radius: 12px; padding: 16px 20px; text-align: center; margin: 0 0 18px;">
-          <div style="font-size: 11px; font-weight: 700; letter-spacing: 1px; color: #64748b; margin-bottom: 8px;">YOUR VERIFICATION CODE:</div>
-          <div style="font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 32px; font-weight: 800; letter-spacing: 6px; color: #E11D74;">${safeCode}</div>
-        </div>
-        <p style="font-size: 13px; color: #334155; line-height: 1.6; margin: 0 0 12px;">This code expires in 15 minutes.</p>
-        <p style="font-size: 13px; color: #475569; line-height: 1.6; margin: 0 0 18px;">If you did not create a TweleSMS account, you can safely ignore this email.</p>
-        <p style="font-size: 14px; color: #1e293b; line-height: 1.6; margin: 0 0 18px;">
-          Thank you,<br />
-          <strong>TweleSMS Security Team</strong>
-        </p>
-        <hr style="border: none; border-top: 1px solid #e2e8f0; margin: 18px 0;" />
-        <p style="font-size: 12px; color: #64748b; line-height: 1.6; margin: 0;">
-          Rent or buy virtual numbers for instant OTP verification, buy airtime and mobile data, subscribe to cable TV, recharge prepaid electricity meters, and purchase gift cards with TweleSMS.
-        </p>
+  const html = buildTweleEmailShell({
+    bodyHtml: `
+      <p style="font-size: 14px; line-height: 1.6; color: #1e293b; margin: 0 0 12px;">Dear ${safeName},</p>
+      <p style="font-size: 15px; line-height: 1.5; color: #0f172a; margin: 0 0 10px; font-weight: 700;">Welcome to TweleSMS!</p>
+      <p style="font-size: 14px; line-height: 1.6; color: #334155; margin: 0 0 18px;">
+        Thank you for creating an account with us. To complete your registration and verify your email address, enter the six-digit verification code below:
+      </p>
+      <div style="background-color: #f8fafc; border: 1px solid #e2e8f0; border-radius: 12px; padding: 18px 20px; text-align: center; margin: 0 0 18px;">
+        <div style="font-size: 11px; font-weight: 700; letter-spacing: 0.08em; text-transform: uppercase; color: #64748b; margin-bottom: 8px;">Your Verification Code</div>
+        <div style="font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 32px; font-weight: 800; letter-spacing: 6px; color: #7C3AED;">${safeCode}</div>
       </div>
-    </div>
-  `.trim();
+      <p style="font-size: 13px; color: #475569; line-height: 1.6; margin: 0 0 10px;">This code expires in <strong>15 minutes</strong>.</p>
+      <p style="font-size: 13px; color: #64748b; line-height: 1.6; margin: 0 0 20px;">If you did not create a TweleSMS account, you can safely ignore this email.</p>
+      <p style="font-size: 13px; color: #1e293b; line-height: 1.6; margin: 0 0 18px;">
+        Thank you,<br />
+        <strong>TweleSMS Security Team</strong>
+      </p>
+      <hr style="border: none; border-top: 1px solid #f1f5f9; margin: 18px 0;" />
+      <p style="font-size: 12px; color: #64748b; line-height: 1.6; margin: 0;">
+        Rent or buy virtual numbers for instant OTP verification, buy airtime and mobile data, subscribe to cable TV, recharge prepaid electricity meters, and purchase gift cards with TweleSMS.
+      </p>
+    `.trim(),
+  });
 
   return { subject, text, html };
 }

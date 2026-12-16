@@ -319,7 +319,7 @@ export function StaffCodeVerifyModal({
                 <button
                   type="submit"
                   disabled={isVerifying || digits.some((d) => !d)}
-                  className="w-full min-h-[48px] py-3 px-4 rounded-2xl bg-gradient-to-r from-[#7C3AED] to-[#E11D74] hover:opacity-95 disabled:opacity-60 text-white text-sm font-bold flex items-center justify-center gap-2 cursor-pointer transition-opacity shadow-md shadow-purple-500/20"
+                  className="w-full min-h-[48px] py-3 px-4 rounded-2xl bg-[#7C3AED] hover:bg-[#6D28D9] disabled:opacity-60 text-white text-sm font-bold flex items-center justify-center gap-2 cursor-pointer transition-colors shadow-md shadow-purple-500/20"
                 >
                   {isVerifying ? (
                     <>

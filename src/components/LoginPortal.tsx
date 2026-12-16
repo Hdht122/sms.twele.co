@@ -3,7 +3,6 @@ import {
   browserLocalPersistence,
   browserSessionPersistence,
   createUserWithEmailAndPassword,
-  sendPasswordResetEmail,
   setPersistence,
   signInWithEmailAndPassword,
   updateProfile,
@@ -22,6 +21,8 @@ import {
   User as UserIcon,
 } from 'lucide-react';
 import { AppBackground } from './AppBackground';
+import { AuthFooter } from './AuthFooter';
+import { PasswordResetFlow } from './PasswordResetFlow';
 import { auth } from '../firebase';
 import {
   checkUsernameAvailable,
@@ -60,16 +61,6 @@ function getGreetingFirstName(name: string): string {
   return firstToken.slice(0, 24);
 }
 
-function getInitials(name: string): string {
-  const parts = name
-    .trim()
-    .split(/\s+/)
-    .filter(Boolean);
-  if (parts.length === 0) return 'T';
-  if (parts.length === 1) return parts[0].slice(0, 2).toUpperCase();
-  return `${parts[0][0]}${parts[1][0]}`.toUpperCase();
-}
-
 function formatAuthError(error: unknown): string {
   const msg =
     typeof error === 'string'
@@ -78,7 +69,7 @@ function formatAuthError(error: unknown): string {
         ? error.message
         : 'Unable to complete authentication.';
   if (msg.includes('auth/operation-not-allowed')) {
-    return 'Email/password sign-in is not enabled in Firebase Authentication.';
+    return 'Email and password sign-in is temporarily unavailable.';
   }
   if (msg.includes('auth/invalid-credential') || msg.includes('auth/wrong-password')) {
     return 'Incorrect email/username or password. Double-check your details or reset your password.';
@@ -135,6 +126,7 @@ export function LoginPortal({ sessionExpiredNotice, onDismissNotice }: LoginPort
 
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [isBiometricLoading, setIsBiometricLoading] = useState(false);
+  const [isResettingPassword, setIsResettingPassword] = useState(false);
   const [authError, setAuthError] = useState<string | null>(null);
   const [infoMessage, setInfoMessage] = useState<string | null>(null);
 
@@ -331,28 +323,10 @@ export function LoginPortal({ sessionExpiredNotice, onDismissNotice }: LoginPort
     }
   };
 
-  const handleForgotPassword = async () => {
+  const handleForgotPassword = () => {
     setAuthError(null);
     setInfoMessage(null);
-    const rawId = identifier.trim();
-    if (!rawId) {
-      setAuthError('Enter your email address or username first to receive a password reset link.');
-      return;
-    }
-    setIsSubmitting(true);
-    try {
-      const resolved = await resolveEmailFromIdentifier(rawId);
-      if (!resolved || !resolved.includes('@')) {
-        setAuthError('Enter your registered email address to reset your password.');
-        return;
-      }
-      await sendPasswordResetEmail(auth, resolved.trim().toLowerCase());
-      setInfoMessage(`Password reset link sent to ${resolved.trim().toLowerCase()}.`);
-    } catch (err) {
-      setAuthError(formatAuthError(err));
-    } finally {
-      setIsSubmitting(false);
-    }
+    setIsResettingPassword(true);
   };
 
   const switchToPasswordMode = () => {
@@ -372,11 +346,11 @@ export function LoginPortal({ sessionExpiredNotice, onDismissNotice }: LoginPort
       <div className="relative z-10 w-full max-w-md mx-auto space-y-6">
         {/* Brand Header */}
         <div className="text-center space-y-3">
-          <div className="w-20 h-20 rounded-2xl overflow-hidden bg-[#5B21B6] shadow-lg shadow-purple-500/25 mx-auto">
+          <div className="w-20 h-20 rounded-[18px] overflow-hidden shadow-lg shadow-purple-500/25 mx-auto">
             <img
-              src="/assets/aistudio/IMG_6170_bc7a24d5.jpeg"
+              src="/email-logo.png"
               alt="Twele SMS logo"
-              className="w-full h-full object-cover object-[50%_46%] scale-[1.08]"
+              className="w-full h-full object-contain"
             />
           </div>
           <div className="space-y-1">
@@ -410,20 +384,45 @@ export function LoginPortal({ sessionExpiredNotice, onDismissNotice }: LoginPort
             </div>
           )}
 
-          {showReturningUnlockScreen && enrolledProfile ? (
-            /* OPay-Style Returning User Face ID Unlock Screen */
+          {isResettingPassword ? (
+            <PasswordResetFlow
+              initialIdentifier={identifier}
+              onCancel={() => {
+                setIsResettingPassword(false);
+                setAuthError(null);
+              }}
+              onSuccess={(resetEmail) => {
+                setIsResettingPassword(false);
+                setUsePasswordMode(true);
+                setMode('signin');
+                setIdentifier(resetEmail);
+                setPassword('');
+                setAuthError(null);
+                setInfoMessage('Your password has been updated. Sign in with your new password.');
+              }}
+            />
+          ) : showReturningUnlockScreen && enrolledProfile ? (
+            /* Returning User Face ID Unlock Screen */
             <div className="space-y-5 text-center">
-              <div className="space-y-2 pt-1">
-                <div className="w-14 h-14 rounded-2xl bg-purple-50 border border-purple-100 text-[#6D28D9] font-display font-bold text-lg flex items-center justify-center mx-auto">
-                  {getInitials(enrolledProfile.displayName)}
+              <div className="space-y-1.5 pt-1">
+                <h2 className="text-xl font-bold tracking-tight font-display text-slate-900 text-balance">
+                  Welcome Back
+                </h2>
+                <div className="text-sm font-semibold text-slate-800">
+                  {enrolledProfile.username
+                    ? `@${enrolledProfile.username}`
+                    : getGreetingFirstName(enrolledProfile.displayName)}
                 </div>
-                <div className="space-y-1">
-                  <h2 className="text-xl font-bold tracking-tight font-display text-slate-900 text-balance">
-                    Welcome Back, {getGreetingFirstName(enrolledProfile.displayName)}
-                  </h2>
-                  <p className="text-xs text-slate-500">
-                    {maskEmailForUnlock(enrolledProfile.email)} · {enrolledProfile.deviceName}
-                  </p>
+                <div>
+                  <button
+                    type="button"
+                    disabled={isBiometricLoading}
+                    onClick={switchToPasswordMode}
+                    className="inline-flex items-center justify-center gap-1 text-xs font-medium text-[#7C3AED] hover:text-[#6D28D9] hover:underline cursor-pointer disabled:opacity-60"
+                  >
+                    <Mail className="w-3.5 h-3.5 shrink-0" />
+                    <span>{maskEmailForUnlock(enrolledProfile.email)}</span>
+                  </button>
                 </div>
               </div>
 
@@ -445,9 +444,11 @@ export function LoginPortal({ sessionExpiredNotice, onDismissNotice }: LoginPort
                   <div className="text-base font-bold text-slate-900 font-display">
                     {isBiometricLoading ? 'Verifying Face ID...' : 'Face ID Unlock'}
                   </div>
-                  {isBiometricLoading && (
-                    <p className="text-xs text-slate-500">Confirm biometrics on your device</p>
-                  )}
+                  <p className="text-xs text-slate-500">
+                    {isBiometricLoading
+                      ? 'Confirm biometrics on your device'
+                      : 'Tap to unlock your account'}
+                  </p>
                 </div>
               </button>
 
@@ -484,7 +485,7 @@ export function LoginPortal({ sessionExpiredNotice, onDismissNotice }: LoginPort
                   }}
                   className={`min-h-[42px] py-2 rounded-xl text-xs font-bold transition-all cursor-pointer whitespace-nowrap ${
                     mode === 'signin'
-                      ? 'bg-gradient-to-r from-[#7C3AED] to-[#E11D74] text-white shadow-sm'
+                      ? 'bg-[#7C3AED] text-white shadow-sm'
                       : 'text-slate-600 hover:text-slate-900'
                   }`}
                 >
@@ -500,7 +501,7 @@ export function LoginPortal({ sessionExpiredNotice, onDismissNotice }: LoginPort
                   }}
                   className={`min-h-[42px] py-2 rounded-xl text-xs font-bold transition-all cursor-pointer whitespace-nowrap ${
                     mode === 'signup'
-                      ? 'bg-gradient-to-r from-[#7C3AED] to-[#E11D74] text-white shadow-sm'
+                      ? 'bg-[#7C3AED] text-white shadow-sm'
                       : 'text-slate-600 hover:text-slate-900'
                   }`}
                 >
@@ -597,7 +598,7 @@ export function LoginPortal({ sessionExpiredNotice, onDismissNotice }: LoginPort
                     {mode === 'signin' && (
                       <button
                         type="button"
-                        onClick={() => void handleForgotPassword()}
+                        onClick={handleForgotPassword}
                         className="text-xs font-semibold text-[#7C3AED] hover:text-purple-800 cursor-pointer whitespace-nowrap"
                       >
                         Forgot password?
@@ -699,7 +700,7 @@ export function LoginPortal({ sessionExpiredNotice, onDismissNotice }: LoginPort
                 <button
                   type="submit"
                   disabled={isSubmitting}
-                  className="w-full min-h-[48px] py-3.5 px-4 rounded-2xl bg-gradient-to-r from-[#7C3AED] to-[#E11D74] hover:opacity-95 disabled:opacity-60 text-white text-sm font-bold shadow-md shadow-pink-500/20 flex items-center justify-center gap-2 cursor-pointer transition-opacity"
+                  className="w-full min-h-[48px] py-3.5 px-4 rounded-2xl bg-[#7C3AED] hover:bg-[#6D28D9] disabled:opacity-60 text-white text-sm font-bold shadow-md shadow-purple-500/20 flex items-center justify-center gap-2 cursor-pointer transition-colors"
                 >
                   {isSubmitting ? (
                     <>
@@ -734,6 +735,8 @@ export function LoginPortal({ sessionExpiredNotice, onDismissNotice }: LoginPort
             </>
           )}
         </div>
+
+        <AuthFooter />
       </div>
     </div>
   );

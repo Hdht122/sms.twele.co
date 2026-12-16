@@ -106,7 +106,8 @@ const DEFAULT_PLATFORM_SETTINGS: PlatformSettings = {
 
 function isAdminPath(): boolean {
   try {
-    return window.location.pathname.replace(/\/+$/, '') === '/admin';
+    const cleanPath = window.location.pathname.replace(/\/+$/, '');
+    return cleanPath === '/admin' || cleanPath === '/admin/owner-dashboard';
   } catch {
     return false;
   }
@@ -493,13 +494,16 @@ export default function App() {
       const onAdmin = isAdminPath();
       if (adminRole && !onAdmin) {
         window.history.replaceState({}, '', '/admin');
+      } else if (user && !adminRole && onAdmin && isProfileReady) {
+        setWantsAdminRoute(false);
+        window.history.replaceState({}, '', '/');
       } else if (!adminRole && onAdmin && !wantsAdminRoute) {
         window.history.replaceState({}, '', '/');
       }
     } catch {
       // Ignore history API restrictions
     }
-  }, [adminRole, wantsAdminRoute]);
+  }, [adminRole, isProfileReady, user, wantsAdminRoute]);
 
   const isOwnerEmailMatch =
     (user?.email || '').trim().toLowerCase() === BOOTSTRAP_ADMIN_EMAIL.toLowerCase();
@@ -1124,7 +1128,12 @@ export default function App() {
         if (delivered) {
           return;
         }
-        await cancelLiveProviderOrder(channel.provider, channel.providerOrderId);
+        try {
+          await cancelLiveProviderOrder(channel.provider, channel.providerOrderId);
+        } catch {
+          // If the 20-minute countdown expired, SMSPool already timed out the order at $0.00;
+          // proceed to unlock and return the customer's held funds to their wallet.
+        }
       }
       await refundOrderAndChannel(
         user.uid,
@@ -1134,10 +1143,39 @@ export default function App() {
         order.costCents
       );
       void refreshCustomerWorkspace();
-      showToast(`Refunded ${formatNaira(order.costCents)} to your wallet`);
+      showToast(`Refunded ${formatNaira(order.costCents)} to Wallet`);
     },
     [user, userProfile, showToast, handleCheckLiveOtp, refreshCustomerWorkspace]
   );
+
+  // Background 20-minute automatic refund sweep so expired OTP numbers refund even if user navigated away
+  const bgAutoRefundedRef = useRef<Set<string>>(new Set());
+  useEffect(() => {
+    if (!user || !userProfile) return;
+    const TWENTY_MIN_MS = 20 * 60 * 1000;
+
+    const sweepExpiredOrders = () => {
+      const now = Date.now();
+      for (const ord of orders) {
+        if (ord.status !== 'active' || ord.rentalMode === 'rental_30d') continue;
+        if (bgAutoRefundedRef.current.has(ord.id)) continue;
+        const ch = channels.find((c) => c.id === ord.channelId);
+        if (!ch || ch.status !== 'active' || ch.rentalMode === 'rental_30d') continue;
+        const hasOtp = messages.some((m) => m.channelId === ch.id && Boolean(m.extractedCode));
+        if (hasOtp) continue;
+        const createdMs = new Date(ch.createdAt || ord.createdAt).getTime();
+        if (!Number.isFinite(createdMs)) continue;
+        if (now - createdMs >= TWENTY_MIN_MS) {
+          bgAutoRefundedRef.current.add(ord.id);
+          void handleCancelAndRefund(ord, ch);
+        }
+      }
+    };
+
+    sweepExpiredOrders();
+    const timer = window.setInterval(sweepExpiredOrders, 15000);
+    return () => window.clearInterval(timer);
+  }, [user, userProfile, orders, channels, messages, handleCancelAndRefund]);
 
   const handleSavePlatformSettings = async (next: PlatformSettings) => {
     if (!user || adminRole !== 'owner') {
@@ -1257,11 +1295,11 @@ export default function App() {
       >
         <AppBackground />
         <div className="relative z-10 flex flex-col items-center gap-5">
-          <div className="w-24 h-24 rounded-3xl overflow-hidden bg-[#5B21B6] shadow-xl shadow-purple-500/25">
+          <div className="w-24 h-24 rounded-[22px] overflow-hidden shadow-xl shadow-purple-500/25">
             <img
-              src="/assets/aistudio/IMG_6170_bc7a24d5.jpeg"
+              src="/email-logo.png"
               alt="Twele SMS logo"
-              className="w-full h-full object-cover object-[50%_46%] scale-[1.08]"
+              className="w-full h-full object-contain"
             />
           </div>
           <div
@@ -1300,11 +1338,11 @@ export default function App() {
         <div className="relative min-h-screen w-full flex items-center justify-center px-6">
           <AppBackground />
           <div className="relative z-10 w-full max-w-sm bg-white/95 backdrop-blur-md border border-purple-100 rounded-3xl p-6 shadow-xl text-center space-y-4">
-            <div className="w-16 h-16 rounded-2xl overflow-hidden bg-[#5B21B6] shadow-md mx-auto">
+            <div className="w-16 h-16 rounded-2xl overflow-hidden shadow-md mx-auto">
               <img
-                src="/assets/aistudio/IMG_6170_bc7a24d5.jpeg"
+                src="/email-logo.png"
                 alt="Twele SMS logo"
-                className="w-full h-full object-cover object-[50%_46%] scale-[1.08]"
+                className="w-full h-full object-contain"
               />
             </div>
             <div className="space-y-1">
@@ -1325,7 +1363,7 @@ export default function App() {
                     setIsRetryingProfile(false);
                   }
                 }}
-                className="w-full py-3 px-4 rounded-xl bg-gradient-to-r from-[#7C3AED] to-[#E11D74] text-white text-sm font-bold disabled:opacity-60 cursor-pointer"
+                className="w-full py-3 px-4 rounded-xl bg-[#7C3AED] hover:bg-[#6D28D9] text-white text-sm font-bold disabled:opacity-60 cursor-pointer transition-colors"
               >
                 {isRetryingProfile ? 'Reconnecting...' : 'Retry Connection'}
               </button>
@@ -1350,11 +1388,11 @@ export default function App() {
       >
         <AppBackground />
         <div className="relative z-10 flex flex-col items-center gap-5">
-          <div className="w-24 h-24 rounded-3xl overflow-hidden bg-[#5B21B6] shadow-xl shadow-purple-500/25">
+          <div className="w-24 h-24 rounded-[22px] overflow-hidden shadow-xl shadow-purple-500/25">
             <img
-              src="/assets/aistudio/IMG_6170_bc7a24d5.jpeg"
+              src="/email-logo.png"
               alt="Twele SMS logo"
-              className="w-full h-full object-cover object-[50%_46%] scale-[1.08]"
+              className="w-full h-full object-contain"
             />
           </div>
           <div
@@ -1445,7 +1483,7 @@ export default function App() {
 
         {toastMessage && (
           <div className="fixed bottom-6 left-1/2 -translate-x-1/2 z-50 max-w-[calc(100vw-2rem)] px-4 py-2.5 bg-slate-900 text-white text-xs font-bold rounded-xl shadow-lg flex items-center gap-2">
-            <CheckCircle2 className="w-4 h-4 shrink-0 text-[#F42882]" />
+            <CheckCircle2 className="w-4 h-4 shrink-0 text-[#A78BFA]" />
             <span className="truncate">{toastMessage}</span>
           </div>
         )}
@@ -1530,7 +1568,11 @@ export default function App() {
   };
 
   const openDigitalService = (service: DigitalServiceKind) => {
-    setDigitalService(service);
+    if (service !== 'airtime-bills') {
+      showToast('This service is coming soon.');
+      return;
+    }
+    setDigitalService('airtime-bills');
     navigateHomeSection('services');
   };
 
@@ -1592,7 +1634,7 @@ export default function App() {
                   });
                 }}
                 aria-label="Open notifications"
-                className="w-8 h-8 rounded-full bg-[#FDF2F8] hover:bg-pink-100 text-[#E11D74] flex items-center justify-center relative cursor-pointer transition-colors"
+                className="w-8 h-8 rounded-full bg-[#F5F3FF] hover:bg-purple-100 text-[#7C3AED] flex items-center justify-center relative cursor-pointer transition-colors"
               >
                 <Bell className="w-4 h-4" />
                 {unreadNotificationsCount > 0 && (
@@ -1641,7 +1683,7 @@ export default function App() {
             >
               <div className="px-4 py-3 border-b border-slate-100 flex items-center justify-between">
                 <div className="flex items-center gap-2">
-                  <Bell className="w-4 h-4 text-[#E11D74]" />
+                  <Bell className="w-4 h-4 text-[#7C3AED]" />
                   <span className="text-xs font-bold text-slate-900">Notifications</span>
                 </div>
                 <button
@@ -1676,7 +1718,7 @@ export default function App() {
                           setActiveTab('history');
                         }
                       }}
-                      className="w-full px-4 py-3 text-left hover:bg-pink-50/60 active:bg-pink-50 transition-colors cursor-pointer flex items-center justify-between gap-2"
+                      className="w-full px-4 py-3 text-left hover:bg-[#F5F3FF] active:bg-purple-50 transition-colors cursor-pointer flex items-center justify-between gap-2"
                     >
                       <div className="min-w-0 space-y-0.5">
                         <div className="text-xs font-bold text-slate-900 truncate">
@@ -1904,7 +1946,7 @@ export default function App() {
                 <span className="relative">
                   <Icon className="w-5 h-5" />
                   {tab.badge !== undefined && tab.badge > 0 && (
-                    <span className="absolute -top-1.5 -right-2.5 min-w-[16px] h-[16px] px-1 bg-[#E11D74] text-white text-[9px] font-mono font-bold rounded-full flex items-center justify-center">
+                    <span className="absolute -top-1.5 -right-2.5 min-w-[16px] h-[16px] px-1 bg-[#7C3AED] text-white text-[9px] font-mono font-bold rounded-full flex items-center justify-center">
                       {tab.badge > 9 ? '9+' : tab.badge}
                     </span>
                   )}
@@ -1951,7 +1993,7 @@ export default function App() {
       {/* Toast Notification */}
       {toastMessage && (
         <div className="fixed bottom-20 left-1/2 -translate-x-1/2 z-50 max-w-[calc(100vw-2rem)] px-4 py-2.5 bg-slate-900 text-white text-xs font-bold rounded-xl shadow-lg flex items-center gap-2">
-          <CheckCircle2 className="w-4 h-4 shrink-0 text-[#F42882]" />
+          <CheckCircle2 className="w-4 h-4 shrink-0 text-[#A78BFA]" />
           <span className="truncate">{toastMessage}</span>
         </div>
       )}

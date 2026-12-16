@@ -66,11 +66,11 @@ export function GetAppModal({
       <div className="relative z-10 w-full max-w-md bg-white border border-purple-100 rounded-3xl shadow-2xl overflow-hidden">
         <div className="bg-gradient-to-br from-[#7C3AED] via-[#6D28D9] to-[#4C1D95] px-5 py-4 text-white flex items-center justify-between gap-3">
           <div className="flex items-center gap-3 min-w-0">
-            <div className="w-11 h-11 rounded-2xl overflow-hidden bg-[#5B21B6] border border-white/20 shrink-0 shadow-md">
+            <div className="w-11 h-11 rounded-[11px] overflow-hidden shrink-0 shadow-md">
               <img
-                src="/assets/aistudio/IMG_6170_bc7a24d5.jpeg"
+                src="/email-logo.png"
                 alt="TweleSMS app icon"
-                className="w-full h-full object-cover object-[50%_46%] scale-[1.08]"
+                className="w-full h-full object-contain"
               />
             </div>
             <div className="min-w-0">
@@ -116,7 +116,7 @@ export function GetAppModal({
                   type="button"
                   disabled={isPrompting}
                   onClick={() => void handleInstallClick()}
-                  className="w-full py-3 px-4 rounded-2xl bg-gradient-to-r from-[#7C3AED] to-[#E11D74] hover:opacity-95 text-white text-sm font-bold shadow-md shadow-purple-500/20 flex items-center justify-center gap-2 cursor-pointer disabled:opacity-60 transition-opacity"
+                  className="w-full py-3 px-4 rounded-2xl bg-[#7C3AED] hover:bg-[#6D28D9] text-white text-sm font-bold shadow-md shadow-purple-500/20 flex items-center justify-center gap-2 cursor-pointer disabled:opacity-60 transition-colors"
                 >
                   <Download className="w-4 h-4" />
                   <span>{isPrompting ? 'Opening Install Prompt...' : 'Install App Now'}</span>
@@ -147,7 +147,7 @@ export function GetAppModal({
               <div className="space-y-2.5">
                 <div className="flex items-center gap-2">
                   {selectedPlatform === 'ios' ? (
-                    <Share className="w-4 h-4 text-[#E11D74] shrink-0" />
+                    <Share className="w-4 h-4 text-[#7C3AED] shrink-0" />
                   ) : (
                     <Smartphone className="w-4 h-4 text-[#7C3AED] shrink-0" />
                   )}

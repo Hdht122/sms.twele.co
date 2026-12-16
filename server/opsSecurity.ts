@@ -5,7 +5,7 @@ import { getAdminDb, isAdminFirestoreConfigured } from './firebaseAdmin.ts';
 import { checkLiveOrderStatus, type LiveSmsProvider } from './smsProvider.ts';
 import {
   OWNER_EMAIL,
-  buildTweleEmailBrandHeader,
+  buildTweleEmailShell,
   sendTransactionalEmail,
 } from './threeTierAuth.ts';
 
@@ -259,26 +259,50 @@ export async function sendOwnerSecurityAlertEmail(input: {
     'TweleSMS Security Team',
   ].join('\n');
 
-  const html = `
-    <div style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; max-width: 580px; margin: 0 auto; padding: 24px; color: #0f172a; background: #ffffff; border: 1px solid #e2e8f0; border-radius: 16px;">
-      ${buildTweleEmailBrandHeader(16)}
-      <div style="font-size: 13px; font-weight: 800; color: #be123c; text-transform: uppercase; letter-spacing: 0.08em; margin-bottom: 6px;">TweleSMS Security Alert</div>
-      <h2 style="margin: 0 0 14px; font-size: 18px; color: #1e1b4b;">Staff Action: ${escapeHtml(input.actionType)} (${escapeHtml(amountText)})</h2>
-      <div style="background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 12px; padding: 14px 16px; font-size: 13px; line-height: 1.7;">
-        <div><strong>Staff Name:</strong> ${escapeHtml(input.staffName)}</div>
-        <div><strong>Staff Email:</strong> ${escapeHtml(input.staffEmail)}</div>
-        <div><strong>Customer Affected:</strong> ${escapeHtml(input.customerAffected)}</div>
-        <div><strong>Transaction Reference:</strong> <span style="font-family: monospace;">${escapeHtml(input.transactionRef)}</span></div>
-        <div><strong>Amount:</strong> ${escapeHtml(amountText)}</div>
-        <div><strong>Reason:</strong> ${escapeHtml(input.reason)}</div>
-        <div><strong>IP Address:</strong> ${escapeHtml(input.ipAddress)}</div>
-        <div><strong>Exact Timestamp:</strong> ${escapeHtml(exactTimestamp)}</div>
-      </div>
-      <p style="font-size: 12px; color: #64748b; margin-top: 16px;">
-        This event has been permanently appended to the immutable Owner Staff Activity Log on sms.twele.co.
+  const html = buildTweleEmailShell({
+    accentColor: '#be123c',
+    bodyHtml: `
+      <div style="font-size: 11px; font-weight: 700; color: #be123c; text-transform: uppercase; letter-spacing: 0.08em; margin-bottom: 6px;">Security Alert</div>
+      <h2 style="margin: 0 0 16px; font-size: 18px; font-weight: 700; color: #0f172a;">Staff Action: ${escapeHtml(input.actionType)} (${escapeHtml(amountText)})</h2>
+      <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="width: 100%; background-color: #f8fafc; border: 1px solid #e2e8f0; border-radius: 10px;">
+        <tr>
+          <td style="padding: 9px 14px; font-size: 12px; color: #64748b; border-bottom: 1px solid #e2e8f0; width: 38%;">Staff Name</td>
+          <td style="padding: 9px 14px; font-size: 13px; color: #0f172a; font-weight: 600; border-bottom: 1px solid #e2e8f0;">${escapeHtml(input.staffName)}</td>
+        </tr>
+        <tr>
+          <td style="padding: 9px 14px; font-size: 12px; color: #64748b; border-bottom: 1px solid #e2e8f0;">Staff Email</td>
+          <td style="padding: 9px 14px; font-size: 13px; color: #0f172a; border-bottom: 1px solid #e2e8f0;">${escapeHtml(input.staffEmail)}</td>
+        </tr>
+        <tr>
+          <td style="padding: 9px 14px; font-size: 12px; color: #64748b; border-bottom: 1px solid #e2e8f0;">Customer Affected</td>
+          <td style="padding: 9px 14px; font-size: 13px; color: #0f172a; border-bottom: 1px solid #e2e8f0;">${escapeHtml(input.customerAffected)}</td>
+        </tr>
+        <tr>
+          <td style="padding: 9px 14px; font-size: 12px; color: #64748b; border-bottom: 1px solid #e2e8f0;">Transaction Ref</td>
+          <td style="padding: 9px 14px; font-size: 12px; color: #0f172a; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; border-bottom: 1px solid #e2e8f0;">${escapeHtml(input.transactionRef)}</td>
+        </tr>
+        <tr>
+          <td style="padding: 9px 14px; font-size: 12px; color: #64748b; border-bottom: 1px solid #e2e8f0;">Amount</td>
+          <td style="padding: 9px 14px; font-size: 13px; color: #0f172a; font-weight: 700; border-bottom: 1px solid #e2e8f0;">${escapeHtml(amountText)}</td>
+        </tr>
+        <tr>
+          <td style="padding: 9px 14px; font-size: 12px; color: #64748b; border-bottom: 1px solid #e2e8f0;">Reason</td>
+          <td style="padding: 9px 14px; font-size: 13px; color: #0f172a; border-bottom: 1px solid #e2e8f0;">${escapeHtml(input.reason)}</td>
+        </tr>
+        <tr>
+          <td style="padding: 9px 14px; font-size: 12px; color: #64748b; border-bottom: 1px solid #e2e8f0;">IP Address</td>
+          <td style="padding: 9px 14px; font-size: 12px; color: #0f172a; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; border-bottom: 1px solid #e2e8f0;">${escapeHtml(input.ipAddress)}</td>
+        </tr>
+        <tr>
+          <td style="padding: 9px 14px; font-size: 12px; color: #64748b;">Timestamp</td>
+          <td style="padding: 9px 14px; font-size: 13px; color: #0f172a;">${escapeHtml(exactTimestamp)}</td>
+        </tr>
+      </table>
+      <p style="font-size: 12px; color: #64748b; line-height: 1.6; margin: 16px 0 0;">
+        This event has been permanently recorded in the Owner Staff Activity Log on sms.twele.co.
       </p>
-    </div>
-  `.trim();
+    `.trim(),
+  });
 
   await sendTransactionalEmail({
     to: OWNER_EMAIL,
@@ -352,24 +376,42 @@ export async function sendOwnerProviderStatusAlertEmail(input: {
     ? `${escapeHtml(input.label)} is back to OPERATIONAL`
     : `${escapeHtml(input.label)} is currently ${escapeHtml(statusUpper)}`;
 
-  const html = `
-    <div style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; max-width: 580px; margin: 0 auto; padding: 24px; color: #0f172a; background: #ffffff; border: 1px solid #e2e8f0; border-radius: 16px;">
-      ${buildTweleEmailBrandHeader(16)}
-      <div style="font-size: 12px; font-weight: 800; color: ${badgeColor}; text-transform: uppercase; letter-spacing: 0.08em; margin-bottom: 6px;">${headerLabel}</div>
-      <h2 style="margin: 0 0 14px; font-size: 18px; color: #1e1b4b;">${headline}</h2>
-      <div style="background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 12px; padding: 14px 16px; font-size: 13px; line-height: 1.7;">
-        <div><strong>Provider:</strong> ${escapeHtml(input.label)} (${escapeHtml(input.provider)})</div>
-        <div><strong>Status:</strong> <strong style="color: ${badgeColor};">${escapeHtml(statusUpper)}</strong></div>
-        <div><strong>Latency:</strong> ${escapeHtml(input.latencyMs !== null ? `${input.latencyMs} ms` : isRecovery ? 'Normal' : 'Unavailable')}</div>
+  const html = buildTweleEmailShell({
+    accentColor: badgeColor,
+    bodyHtml: `
+      <div style="font-size: 11px; font-weight: 700; color: ${badgeColor}; text-transform: uppercase; letter-spacing: 0.08em; margin-bottom: 6px;">${headerLabel}</div>
+      <h2 style="margin: 0 0 16px; font-size: 18px; font-weight: 700; color: #0f172a;">${headline}</h2>
+      <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="width: 100%; background-color: #f8fafc; border: 1px solid #e2e8f0; border-radius: 10px;">
+        <tr>
+          <td style="padding: 9px 14px; font-size: 12px; color: #64748b; border-bottom: 1px solid #e2e8f0; width: 38%;">Provider</td>
+          <td style="padding: 9px 14px; font-size: 13px; color: #0f172a; font-weight: 600; border-bottom: 1px solid #e2e8f0;">${escapeHtml(input.label)} <span style="color: #64748b; font-weight: 400;">(${escapeHtml(input.provider)})</span></td>
+        </tr>
+        <tr>
+          <td style="padding: 9px 14px; font-size: 12px; color: #64748b; border-bottom: 1px solid #e2e8f0;">Status</td>
+          <td style="padding: 9px 14px; font-size: 13px; font-weight: 700; color: ${badgeColor}; border-bottom: 1px solid #e2e8f0;">${escapeHtml(statusUpper)}</td>
+        </tr>
+        <tr>
+          <td style="padding: 9px 14px; font-size: 12px; color: #64748b; border-bottom: 1px solid #e2e8f0;">Latency</td>
+          <td style="padding: 9px 14px; font-size: 13px; color: #0f172a; border-bottom: 1px solid #e2e8f0;">${escapeHtml(input.latencyMs !== null ? `${input.latencyMs} ms` : isRecovery ? 'Normal' : 'Unavailable')}</td>
+        </tr>
         ${
           isRecovery
             ? ''
-            : `<div><strong>Consecutive Failures:</strong> ${escapeHtml(String(input.consecutiveFailures))}</div>
-        <div><strong>Error Detail:</strong> ${escapeHtml(input.errorMessage || 'High latency or endpoint timeout')}</div>`
+            : `<tr>
+          <td style="padding: 9px 14px; font-size: 12px; color: #64748b; border-bottom: 1px solid #e2e8f0;">Consecutive Failures</td>
+          <td style="padding: 9px 14px; font-size: 13px; color: #0f172a; border-bottom: 1px solid #e2e8f0;">${escapeHtml(String(input.consecutiveFailures))}</td>
+        </tr>
+        <tr>
+          <td style="padding: 9px 14px; font-size: 12px; color: #64748b; border-bottom: 1px solid #e2e8f0;">Error Detail</td>
+          <td style="padding: 9px 14px; font-size: 13px; color: #0f172a; border-bottom: 1px solid #e2e8f0;">${escapeHtml(input.errorMessage || 'High latency or endpoint timeout')}</td>
+        </tr>`
         }
-        <div><strong>Exact Timestamp:</strong> ${escapeHtml(exactTimestamp)}</div>
-      </div>
-      <p style="font-size: 12px; color: #64748b; margin-top: 16px;">
+        <tr>
+          <td style="padding: 9px 14px; font-size: 12px; color: #64748b;">Timestamp</td>
+          <td style="padding: 9px 14px; font-size: 13px; color: #0f172a;">${escapeHtml(exactTimestamp)}</td>
+        </tr>
+      </table>
+      <p style="font-size: 12px; color: #64748b; line-height: 1.6; margin: 16px 0 0;">
         ${
           isRecovery
             ? 'All customer services on this provider are active. Automated health checks continue every 30 minutes via sms.twele.co.'
@@ -378,8 +420,8 @@ export async function sendOwnerProviderStatusAlertEmail(input: {
               : 'Automated health checks continue every 30 minutes via sms.twele.co. You will receive one recovery email when it returns to operational.'
         }
       </p>
-    </div>
-  `.trim();
+    `.trim(),
+  });
 
   await sendTransactionalEmail({
     to: OWNER_EMAIL,
@@ -1328,33 +1370,57 @@ export async function sendOwnerRefundApprovalRequestEmail(input: {
     'TweleSMS Security Team',
   ].join('\n');
 
-  const html = `
-    <div style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; max-width: 580px; margin: 0 auto; padding: 24px; color: #0f172a; background: #ffffff; border: 1px solid #e2e8f0; border-radius: 16px;">
-      <div style="font-size: 12px; font-weight: 800; color: #b45309; text-transform: uppercase; letter-spacing: 0.08em; margin-bottom: 6px;">
+  const html = buildTweleEmailShell({
+    accentColor: '#b45309',
+    bodyHtml: `
+      <div style="font-size: 11px; font-weight: 700; color: #b45309; text-transform: uppercase; letter-spacing: 0.08em; margin-bottom: 6px;">
         Owner Financial Approval Required
       </div>
-      <h2 style="margin: 0 0 12px; font-size: 18px; color: #1e1b4b;">
+      <h2 style="margin: 0 0 10px; font-size: 18px; font-weight: 700; color: #0f172a;">
         Pending Refund Request: ${escapeHtml(amountText)}
       </h2>
       <p style="font-size: 13px; color: #475569; margin: 0 0 16px; line-height: 1.6;">
         A staff member requested a customer refund. <strong>Zero wallet credit has moved.</strong> Open <strong>Pending Approvals</strong> in your Owner Control Hub to approve or reject.
       </p>
-      <div style="background: #fffbeb; border: 1px solid #fde68a; border-radius: 12px; padding: 14px 16px; font-size: 13px; line-height: 1.7;">
-        <div><strong>Request ID:</strong> <span style="font-family: monospace;">${escapeHtml(input.requestId)}</span></div>
-        <div><strong>Staff Name:</strong> ${escapeHtml(input.staffName)}</div>
-        <div><strong>Staff Email:</strong> ${escapeHtml(input.staffEmail)}</div>
-        <div><strong>Customer Email:</strong> ${escapeHtml(input.customerEmail)}</div>
-        <div><strong>Order Reference:</strong> <span style="font-family: monospace;">${escapeHtml(input.orderRef)}</span> (${escapeHtml(input.serviceType)})</div>
-        <div><strong>Refund Amount:</strong> <strong style="color: #b45309;">${escapeHtml(amountText)}</strong></div>
-        <div><strong>Reason:</strong> ${escapeHtml(input.reason)}</div>
-        <div><strong>Staff Notes:</strong> ${escapeHtml(input.notes)}</div>
-        <div><strong>Submitted At:</strong> ${escapeHtml(exactTimestamp)}</div>
-      </div>
-      <p style="font-size: 12px; color: #64748b; margin-top: 16px;">
+      <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="width: 100%; background-color: #fffbeb; border: 1px solid #fde68a; border-radius: 10px;">
+        <tr>
+          <td style="padding: 9px 14px; font-size: 12px; color: #78350f; border-bottom: 1px solid #fde68a; width: 38%;">Request ID</td>
+          <td style="padding: 9px 14px; font-size: 12px; color: #0f172a; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; border-bottom: 1px solid #fde68a;">${escapeHtml(input.requestId)}</td>
+        </tr>
+        <tr>
+          <td style="padding: 9px 14px; font-size: 12px; color: #78350f; border-bottom: 1px solid #fde68a;">Staff Member</td>
+          <td style="padding: 9px 14px; font-size: 13px; color: #0f172a; border-bottom: 1px solid #fde68a;">${escapeHtml(input.staffName)} (${escapeHtml(input.staffEmail)})</td>
+        </tr>
+        <tr>
+          <td style="padding: 9px 14px; font-size: 12px; color: #78350f; border-bottom: 1px solid #fde68a;">Customer Email</td>
+          <td style="padding: 9px 14px; font-size: 13px; color: #0f172a; border-bottom: 1px solid #fde68a;">${escapeHtml(input.customerEmail)}</td>
+        </tr>
+        <tr>
+          <td style="padding: 9px 14px; font-size: 12px; color: #78350f; border-bottom: 1px solid #fde68a;">Order Reference</td>
+          <td style="padding: 9px 14px; font-size: 12px; color: #0f172a; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; border-bottom: 1px solid #fde68a;">${escapeHtml(input.orderRef)} (${escapeHtml(input.serviceType)})</td>
+        </tr>
+        <tr>
+          <td style="padding: 9px 14px; font-size: 12px; color: #78350f; border-bottom: 1px solid #fde68a;">Refund Amount</td>
+          <td style="padding: 9px 14px; font-size: 13px; font-weight: 700; color: #b45309; border-bottom: 1px solid #fde68a;">${escapeHtml(amountText)}</td>
+        </tr>
+        <tr>
+          <td style="padding: 9px 14px; font-size: 12px; color: #78350f; border-bottom: 1px solid #fde68a;">Reason</td>
+          <td style="padding: 9px 14px; font-size: 13px; color: #0f172a; border-bottom: 1px solid #fde68a;">${escapeHtml(input.reason)}</td>
+        </tr>
+        <tr>
+          <td style="padding: 9px 14px; font-size: 12px; color: #78350f; border-bottom: 1px solid #fde68a;">Staff Notes</td>
+          <td style="padding: 9px 14px; font-size: 13px; color: #0f172a; border-bottom: 1px solid #fde68a;">${escapeHtml(input.notes)}</td>
+        </tr>
+        <tr>
+          <td style="padding: 9px 14px; font-size: 12px; color: #78350f;">Submitted At</td>
+          <td style="padding: 9px 14px; font-size: 13px; color: #0f172a;">${escapeHtml(exactTimestamp)}</td>
+        </tr>
+      </table>
+      <p style="font-size: 12px; color: #64748b; line-height: 1.6; margin: 16px 0 0;">
         Only the Owner account on sms.twele.co can approve and credit customer refunds.
       </p>
-    </div>
-  `.trim();
+    `.trim(),
+  });
 
   await sendTransactionalEmail({
     to: OWNER_EMAIL,
