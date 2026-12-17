@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import { onAuthStateChanged, signOut, type User } from 'firebase/auth';
 import {
   collection,
@@ -28,6 +28,7 @@ import { DigitalServicesView, type DigitalServiceKind } from './components/Digit
 import { EmailOtpVerifyGate } from './components/EmailOtpVerifyGate';
 import { FundWalletModal } from './components/FundWalletModal';
 import { GetAppModal } from './components/GetAppModal';
+import { LaunchSplashScreen } from './components/LaunchSplashScreen';
 import { LoginPortal } from './components/LoginPortal';
 import { OfflineIndicator } from './components/OfflineIndicator';
 import { OrderHistoryView } from './components/OrderHistoryView';
@@ -54,6 +55,12 @@ import {
   requestNumberFromBackend,
 } from './lib/smsClient';
 import { buildDefaultUsername } from './lib/usernameAuth';
+import {
+  clearBiometricSessionUnlocked,
+  isBiometricSessionUnlockedForUid,
+  loadLocalBiometricProfile,
+  markBiometricSessionUnlocked,
+} from './lib/webauthnClient';
 import {
   BOOTSTRAP_ADMIN_EMAIL,
   completeOrder,
@@ -170,7 +177,12 @@ export default function App() {
   const [ownerTotpStatus, setOwnerTotpStatus] = useState<OwnerTotpStatusSnapshot | null>(null);
   const [isStaffOtpVerified, setIsStaffOtpVerified] = useState<boolean>(false);
   const [isOwnerTotpModalOpen, setIsOwnerTotpModalOpen] = useState<boolean>(false);
+  const [isBiometricLaunchLocked, setIsBiometricLaunchLocked] = useState<boolean>(false);
+  const [showLaunchSplash, setShowLaunchSplash] = useState<boolean>(true);
+  const [isSplashExiting, setIsSplashExiting] = useState<boolean>(false);
+  const [splashMinElapsed, setSplashMinElapsed] = useState<boolean>(false);
   const [sessionExpiredNotice, setSessionExpiredNotice] = useState<string | null>(null);
+  const appHiddenAtMsRef = useRef<number | null>(null);
   const [pendingStaffInvite, setPendingStaffInvite] = useState<{
     token: string;
     email: string;
@@ -199,6 +211,25 @@ export default function App() {
   useEffect(() => {
     ordersRef.current = orders;
   }, [orders]);
+
+  // Brief 1.2s branded purple launch splash timer on initial app open
+  useEffect(() => {
+    const timer = window.setTimeout(() => {
+      setSplashMinElapsed(true);
+    }, 1200);
+    return () => window.clearTimeout(timer);
+  }, []);
+
+  const isBootSettled = authReady && (!user || Boolean(userProfile) || Boolean(profileLoadError));
+
+  useEffect(() => {
+    if (!showLaunchSplash || !splashMinElapsed || !isBootSettled) return;
+    setIsSplashExiting(true);
+    const fadeTimer = window.setTimeout(() => {
+      setShowLaunchSplash(false);
+    }, 220);
+    return () => window.clearTimeout(fadeTimer);
+  }, [isBootSettled, showLaunchSplash, splashMinElapsed]);
 
   const showToast = useCallback((msg: string) => {
     setToastMessage(msg);
@@ -301,6 +332,7 @@ export default function App() {
         setOwnerTotpStatus(null);
         setIsStaffOtpVerified(false);
         setIsOwnerTotpModalOpen(false);
+        setIsBiometricLaunchLocked(false);
         setProfileLoadError(null);
         setActiveTab('home');
         setHomeSection('dashboard');
@@ -311,6 +343,14 @@ export default function App() {
         setAuthReady(true);
         return;
       }
+
+      // Raenest-style Home Screen Face ID lock: if this device has Face ID enrolled for this account
+      // and this fresh app launch hasn't unlocked yet, lock immediately so Face ID pops up on open.
+      const enrolledOnDevice = loadLocalBiometricProfile();
+      const shouldLockWithFaceId =
+        Boolean(enrolledOnDevice && enrolledOnDevice.uid === nextUser.uid) &&
+        !isBiometricSessionUnlockedForUid(nextUser.uid);
+      setIsBiometricLaunchLocked(shouldLockWithFaceId);
 
       setSessionExpiredNotice(null);
       try {
@@ -343,6 +383,32 @@ export default function App() {
     });
     return unsubscribe;
   }, [loadUserSession]);
+
+  // Re-lock with Face ID when returning to the Home Screen app after spending >= 45s in the background
+  useEffect(() => {
+    if (!user) return;
+    const handleVisibilityChange = () => {
+      if (document.visibilityState === 'hidden') {
+        appHiddenAtMsRef.current = Date.now();
+        return;
+      }
+      if (document.visibilityState === 'visible') {
+        const hiddenAt = appHiddenAtMsRef.current;
+        appHiddenAtMsRef.current = null;
+        if (hiddenAt && Date.now() - hiddenAt >= 45 * 1000) {
+          const enrolledOnDevice = loadLocalBiometricProfile();
+          if (enrolledOnDevice && enrolledOnDevice.uid === user.uid) {
+            clearBiometricSessionUnlocked();
+            setIsBiometricLaunchLocked(true);
+          }
+        }
+      }
+    };
+    document.addEventListener('visibilitychange', handleVisibilityChange);
+    return () => {
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
+    };
+  }, [user]);
 
   // Role-based Inactivity Auto-Logout Timers (Client + Server Heartbeat):
   // Regular User: 30 minutes | Staff Admin: 1 hour | Owner Admin: 2 hours
@@ -1223,6 +1289,8 @@ export default function App() {
   );
 
   const handleSignOut = async () => {
+    clearBiometricSessionUnlocked();
+    setIsBiometricLaunchLocked(false);
     try {
       sessionStorage.removeItem('twelesms_last_activity_v1');
     } catch {
@@ -1252,16 +1320,19 @@ export default function App() {
     setPendingStaffInvite(null);
   };
 
-  if (!authReady || (Boolean(user) && !userProfile && !profileLoadError)) {
-    return (
-      <div className="relative min-h-screen w-full flex items-center justify-center">
-        <AppBackground />
-      </div>
-    );
+  const withLaunchSplash = (content: ReactNode) => (
+    <>
+      {content}
+      {showLaunchSplash && <LaunchSplashScreen isExiting={isSplashExiting} />}
+    </>
+  );
+
+  if (!isBootSettled) {
+    return <LaunchSplashScreen isExiting={false} />;
   }
 
   if (pendingStaffInvite) {
-    return (
+    return withLaunchSplash(
       <StaffInvitePortal
         inviteToken={pendingStaffInvite.token}
         invitedEmail={pendingStaffInvite.email}
@@ -1282,7 +1353,7 @@ export default function App() {
   }
 
   if (user && !userProfile && profileLoadError) {
-    return (
+    return withLaunchSplash(
       <div className="relative min-h-screen w-full flex items-center justify-center px-6">
         <AppBackground />
         <div className="relative z-10 w-full max-w-sm bg-white/95 backdrop-blur-md border border-purple-100 rounded-3xl p-6 shadow-xl text-center space-y-4">
@@ -1329,10 +1400,32 @@ export default function App() {
   }
 
   if (!user || !userProfile) {
-    return (
+    return withLaunchSplash(
       <LoginPortal
+        deferAutoBiometric={showLaunchSplash}
         sessionExpiredNotice={sessionExpiredNotice}
         onDismissNotice={() => setSessionExpiredNotice(null)}
+      />
+    );
+  }
+
+  // Home Screen Launch / Return Biometric Gate: triggers native Face ID immediately after splash clears
+  if (isBiometricLaunchLocked) {
+    return withLaunchSplash(
+      <LoginPortal
+        biometricLockMode
+        deferAutoBiometric={showLaunchSplash}
+        lockedUserEmail={userProfile.email}
+        onBiometricUnlocked={(method) => {
+          markBiometricSessionUnlocked(user.uid);
+          if (method === 'biometric') {
+            setIsEmailVerified(true);
+            setIsOwnerTotpVerified(true);
+            setIsStaffOtpVerified(true);
+            setIsUserOtpVerified(true);
+          }
+          setIsBiometricLaunchLocked(false);
+        }}
       />
     );
   }
@@ -1342,7 +1435,7 @@ export default function App() {
 
   // TIER 1 OWNER: Mandatory 6-digit Authenticator TOTP on Email+Password (Face ID/Passkey bypasses directly)
   if (isOwnerAccount && !isOwnerTotpVerified) {
-    return (
+    return withLaunchSplash(
       <OwnerTotpVerifyGate
         user={user}
         initialStatus={ownerTotpStatus}
@@ -1354,7 +1447,7 @@ export default function App() {
 
   // TIER 2 SECOND ADMIN (STAFF): Mandatory 5-digit Email OTP on Email+Password (Face ID/Passkey bypasses directly)
   if (!isOwnerAccount && adminRole === 'staff' && !isStaffOtpVerified) {
-    return (
+    return withLaunchSplash(
       <EmailOtpVerifyGate
         user={user}
         role="staff"
@@ -1366,7 +1459,7 @@ export default function App() {
 
   // TIER 3 REGULAR USER: Mandatory 6-digit Email OTP on Email+Password (Face ID/Passkey bypasses directly)
   if (!isOwnerAccount && adminRole !== 'staff' && (!isUserOtpVerified || !isEmailVerified)) {
-    return (
+    return withLaunchSplash(
       <EmailOtpVerifyGate
         user={user}
         role="user"
@@ -1380,7 +1473,7 @@ export default function App() {
   // (No customer header, no side drawer, no notifications dropdown, no customer bottom bar)
   const resolvedAdminRole = isOwnerAccount ? 'owner' : adminRole;
   if (resolvedAdminRole === 'owner' || resolvedAdminRole === 'staff') {
-    return (
+    return withLaunchSplash(
       <div className="relative min-h-[100dvh] w-full max-w-full overflow-x-clip flex flex-col text-slate-900">
         <AppBackground />
         <main className="relative z-10 flex-1 w-full min-w-0">
@@ -1956,6 +2049,8 @@ export default function App() {
           onClose={() => setIsOwnerTotpModalOpen(false)}
         />
       )}
+
+      {showLaunchSplash && <LaunchSplashScreen isExiting={isSplashExiting} />}
     </div>
   );
 }

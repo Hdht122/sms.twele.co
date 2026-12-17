@@ -52,6 +52,7 @@ import type {
   UserProfile,
 } from '../types';
 import { AdminWorkspaceViews } from './admin/AdminWorkspaceViews';
+import { OwnerReceiveTopUpModal } from './admin/OwnerReceiveTopUpModal';
 import { ProfitBreakdownSection, summarizeProfitMetrics } from './admin/ProfitBreakdownSection';
 import { StaffCodeVerifyModal } from './admin/StaffCodeVerifyModal';
 import { BiometricPasskeyCard } from './BiometricPasskeyCard';
@@ -78,6 +79,7 @@ import {
   type OwnerProfitDashboardResponse,
   type PaymentFilter,
   type ProviderHealthEntry,
+  type ProviderLowFundsAlert,
   type RefundAuditRecord,
   type RefundRequestRecord,
   type SmsBalanceInfo,
@@ -207,6 +209,7 @@ export function AdminDashboardView({
   const [ownerProfitData, setOwnerProfitData] = useState<OwnerProfitDashboardResponse | null>(null);
   const [openOwnerWithdrawModal, setOpenOwnerWithdrawModal] = useState(false);
   const [isOwnerTopUpModalOpen, setIsOwnerTopUpModalOpen] = useState(false);
+  const [isOwnerPaystackTopUpOpen, setIsOwnerPaystackTopUpOpen] = useState(false);
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [dateRange, setDateRange] = useState<DateRangeKey>('7d');
   const [showNotifMenu, setShowNotifMenu] = useState(false);
@@ -269,6 +272,7 @@ export function AdminDashboardView({
 
   // Operational & Security systems state
   const [providerHealth, setProviderHealth] = useState<ProviderHealthEntry[]>([]);
+  const [lowFundsAlerts, setLowFundsAlerts] = useState<ProviderLowFundsAlert[]>([]);
   const [isCheckingHealth, setIsCheckingHealth] = useState(false);
   const [disputes, setDisputes] = useState<DisputeRecord[]>([]);
   const [busyDisputeId, setBusyDisputeId] = useState<string | null>(null);
@@ -387,18 +391,24 @@ export function AdminDashboardView({
     setIsCheckingHealth(true);
     try {
       const data = forceRefresh
-        ? await adminApiFetch<{ ok?: boolean; providers?: ProviderHealthEntry[] }>(
-            '/api/admin/providers/health/check',
-            { method: 'POST' }
-          )
-        : await adminApiFetch<{ ok?: boolean; providers?: ProviderHealthEntry[] }>(
-            '/api/admin/providers/health'
-          );
+        ? await adminApiFetch<{
+            ok?: boolean;
+            providers?: ProviderHealthEntry[];
+            lowFundsAlerts?: ProviderLowFundsAlert[];
+          }>('/api/admin/providers/health/check', { method: 'POST' })
+        : await adminApiFetch<{
+            ok?: boolean;
+            providers?: ProviderHealthEntry[];
+            lowFundsAlerts?: ProviderLowFundsAlert[];
+          }>('/api/admin/providers/health');
       if (Array.isArray(data.providers)) {
         setProviderHealth(data.providers);
       }
+      if (Array.isArray(data.lowFundsAlerts)) {
+        setLowFundsAlerts(data.lowFundsAlerts);
+      }
       if (forceRefresh) {
-        onCopyToastRef.current('Provider health check completed');
+        onCopyToastRef.current('Provider balances refreshed');
       }
     } catch (err) {
       if (forceRefresh) {
@@ -406,6 +416,26 @@ export function AdminDashboardView({
       }
     } finally {
       setIsCheckingHealth(false);
+    }
+  }, []);
+
+  const handleDismissLowFundsAlert = useCallback(async (provider: 'smspool' | 'clubkonnect') => {
+    try {
+      const data = await adminApiFetch<{
+        ok?: boolean;
+        lowFundsAlerts?: ProviderLowFundsAlert[];
+      }>('/api/admin/providers/low-funds-alerts/dismiss', {
+        method: 'POST',
+        body: JSON.stringify({ provider }),
+      });
+      if (Array.isArray(data.lowFundsAlerts)) {
+        setLowFundsAlerts(data.lowFundsAlerts);
+      } else {
+        setLowFundsAlerts((prev) => prev.filter((item) => item.provider !== provider));
+      }
+      onCopyToastRef.current('Low-funds alert dismissed');
+    } catch (err) {
+      onCopyToastRef.current(sanitizeAdminError(err, 'Unable to dismiss alert.'));
     }
   }, []);
 
@@ -787,7 +817,10 @@ export function AdminDashboardView({
     [refundRequests]
   );
   const unreadAlertsCount =
-    openTicketsCount + openDisputesCount + (isOwner ? pendingApprovalsCount : 0);
+    openTicketsCount +
+    openDisputesCount +
+    lowFundsAlerts.length +
+    (isOwner ? pendingApprovalsCount : 0);
 
   // Section filters
   const filteredTickets = useMemo(() => {
@@ -2058,7 +2091,7 @@ export function AdminDashboardView({
             type="button"
             aria-label="Close menu backdrop"
             onClick={() => setDrawerOpen(false)}
-            className="flex-1 bg-slate-900/35 backdrop-blur-[1.5px] cursor-pointer"
+            className="flex-1 bg-transparent cursor-pointer"
           />
         </div>
       )}
@@ -2181,6 +2214,36 @@ export function AdminDashboardView({
                         {unreadAlertsCount} pending
                       </span>
                     </div>
+                    {lowFundsAlerts.map((alert) => (
+                      <button
+                        key={alert.id}
+                        type="button"
+                        onClick={() => {
+                          setShowNotifMenu(false);
+                          if (isOwner) {
+                            handleOpenOwnerTopUpModal();
+                          }
+                        }}
+                        className="w-full text-left p-2.5 rounded-xl bg-rose-50 hover:bg-rose-100 border border-rose-200 space-y-1 cursor-pointer"
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="text-xs font-extrabold text-rose-900 truncate">
+                            Low Funds: {alert.label}
+                          </span>
+                          <span className="px-1.5 py-0.5 rounded-md bg-rose-600 text-white text-[10px] font-bold shrink-0 tabular-nums">
+                            {alert.occurrences}x
+                          </span>
+                        </div>
+                        <div className="text-[11px] text-rose-800 leading-snug line-clamp-2">
+                          {alert.serviceName} — {alert.errorMessage}
+                        </div>
+                        {isOwner && (
+                          <div className="text-[10px] font-bold text-rose-700">
+                            Tap to view balances &amp; top up &rarr;
+                          </div>
+                        )}
+                      </button>
+                    ))}
                     {isOwner && (
                       <button
                         type="button"
@@ -2736,8 +2799,35 @@ export function AdminDashboardView({
       </div>
 
       {isOwner && (
-        <FundWalletModal
+        <OwnerReceiveTopUpModal
           isOpen={isOwnerTopUpModalOpen}
+          ownerBalanceKobo={
+            ownerProfitData?.summary?.availableProfitBalanceKobo ??
+            ownerProfitData?.summary?.allTimeProfitKobo ??
+            rangedProfitSummary?.totalGainKobo ??
+            0
+          }
+          ownerName={currentAdminName || currentAdminEmail}
+          ownerEmail={currentAdminEmail}
+          bankNamePreference={platformSettings.bankName}
+          providers={providerHealth}
+          lowFundsAlerts={lowFundsAlerts}
+          isRefreshingProviders={isCheckingHealth}
+          recentPayouts={ownerProfitData?.payoutRequests || []}
+          onRefreshProviders={() => fetchProviderHealth(true)}
+          onDismissLowFundsAlert={handleDismissLowFundsAlert}
+          onOpenPaystackCryptoTopUp={() => {
+            setIsOwnerTopUpModalOpen(false);
+            setIsOwnerPaystackTopUpOpen(true);
+          }}
+          onCopyText={copyText}
+          onClose={() => setIsOwnerTopUpModalOpen(false)}
+        />
+      )}
+
+      {isOwner && (
+        <FundWalletModal
+          isOpen={isOwnerPaystackTopUpOpen}
           userName={currentAdminName || currentAdminEmail}
           currentBalanceKobo={
             ownerProfitData?.summary?.availableProfitBalanceKobo ??
@@ -2750,7 +2840,7 @@ export function AdminDashboardView({
           titleOverride="Receive / Top-up"
           balanceLabel="Owner Balance"
           ownerMode
-          onClose={() => setIsOwnerTopUpModalOpen(false)}
+          onClose={() => setIsOwnerPaystackTopUpOpen(false)}
         />
       )}
 

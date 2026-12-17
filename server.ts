@@ -73,9 +73,13 @@ import {
   verifyWebAuthnAuthentication,
 } from './server/webauthn.ts';
 import {
+  dismissProviderLowFundsAlert,
   getProviderHealthSnapshot,
+  getProviderLowFundsAlerts,
   getPublicServicesOperationalStatus,
+  isLowFundsProviderError,
   recordProviderFailure,
+  recordProviderLowFundsIncident,
   recordProviderSuccess,
   runProviderHealthChecks,
   startProviderHealthMonitor,
@@ -2834,6 +2838,7 @@ async function startServer() {
       res.json({
         ok: true,
         providers: getProviderHealthSnapshot(adminRole === 'owner'),
+        lowFundsAlerts: getProviderLowFundsAlerts(),
         services: getPublicServicesOperationalStatus(),
       });
     } catch (err) {
@@ -2849,12 +2854,31 @@ async function startServer() {
       res.json({
         ok: true,
         providers: getProviderHealthSnapshot(adminRole === 'owner'),
+        lowFundsAlerts: getProviderLowFundsAlerts(),
         services: getPublicServicesOperationalStatus(),
       });
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Unable to run provider health check.';
       res.status(500).json({ error: msg });
     }
+  });
+
+  app.post('/api/admin/providers/low-funds-alerts/dismiss', verifyAdmin, async (req, res) => {
+    const adminRole = res.locals.adminRole as 'owner' | 'staff';
+    if (adminRole !== 'owner') {
+      res.status(403).json({ error: 'Only the Owner can dismiss provider low-funds alerts.' });
+      return;
+    }
+    const provider = String(req.body?.provider || '').trim();
+    if (provider !== 'smspool' && provider !== 'clubkonnect') {
+      res.status(400).json({ error: 'Invalid provider identifier.' });
+      return;
+    }
+    dismissProviderLowFundsAlert(provider);
+    res.json({
+      ok: true,
+      lowFundsAlerts: getProviderLowFundsAlerts(),
+    });
   });
 
   app.get('/api/admin/disputes', verifyAdmin, async (_req, res) => {
@@ -4715,6 +4739,7 @@ async function startServer() {
     try {
       const order = await orderLiveNumber({ region, platformName, rentalMode });
       recordProviderSuccess('smspool', Date.now() - smsStartedAt);
+      dismissProviderLowFundsAlert('smspool');
       store.liveOrderOwners[`${order.provider}:${order.providerOrderId}`] = authUser.uid;
       saveStore(store);
       res.status(201).json({
@@ -4727,6 +4752,13 @@ async function startServer() {
     } catch (err) {
       const errMsg = err instanceof Error ? err.message : 'Unable to order live number right now.';
       recordProviderFailure('smspool', errMsg, Date.now() - smsStartedAt);
+      if (isLowFundsProviderError(errMsg)) {
+        recordProviderLowFundsIncident({
+          provider: 'smspool',
+          serviceName: `SMS Number (${platformName})`,
+          errorMessage: errMsg,
+        });
+      }
       res.status(502).json({
         error: errMsg,
       });
@@ -5174,6 +5206,7 @@ async function startServer() {
         amountNgn,
       });
       recordProviderSuccess('clubkonnect', Date.now() - vtuStartedAt);
+      dismissProviderLowFundsAlert('clubkonnect');
 
       try {
         await completeServiceOrder({
@@ -5216,6 +5249,13 @@ async function startServer() {
       const reason =
         err instanceof Error ? err.message : 'Bill payment could not be completed.';
       recordProviderFailure('clubkonnect', reason, Date.now() - vtuStartedAt);
+      if (isLowFundsProviderError(reason)) {
+        recordProviderLowFundsIncident({
+          provider: 'clubkonnect',
+          serviceName: title || mode,
+          errorMessage: reason,
+        });
+      }
       console.error(`[Clubkonnect] Order ${requestId} failed for user ${authUser.uid}:`, reason);
       let refunded = false;
       try {

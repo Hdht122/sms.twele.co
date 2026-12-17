@@ -16,9 +16,11 @@
     <meta name="mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
-    <meta name="apple-mobile-web-app-title" content="TweleSMS" />
+    <meta name="apple-mobile-web-app-title" content="Twele SMS" />
     <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
     <link rel="icon" type="image/png" sizes="192x192" href="/pwa-192x192.png" />
+    <link rel="preload" as="image" href="/assets/aistudio/IMG_6704_4867999e.jpeg" />
+    <link rel="preload" as="image" href="/pwa-512x512.png" />
     <link rel="manifest" href="/manifest.json" />
     <link rel="canonical" href="https://sms.twele.co/" />
     <link rel="preconnect" href="https://fonts.googleapis.com" />
@@ -29,8 +31,31 @@
       crossorigin="anonymous"
     />
   </head>
-  <body class="bg-[#F7F6FB] text-slate-900 antialiased overflow-x-clip selection:bg-purple-500/20 selection:text-slate-900">
-    <div id="root"></div>
+  <body class="bg-[#743DE3] text-slate-900 antialiased overflow-x-clip selection:bg-purple-500/20 selection:text-slate-900">
+    <div id="root">
+      <div class="fixed inset-0 z-50 h-[100dvh] w-full overflow-hidden flex flex-col items-center justify-between bg-[#743DE3] text-white select-none">
+        <img
+          src="/assets/aistudio/IMG_6704_4867999e.jpeg"
+          alt=""
+          aria-hidden="true"
+          class="absolute inset-0 h-full w-full object-cover pointer-events-none"
+        />
+        <div class="relative z-10 h-12 shrink-0"></div>
+        <div class="relative z-10 flex items-center justify-center">
+          <div class="w-28 h-28 sm:w-32 sm:h-32 rounded-[28px] overflow-hidden shadow-2xl ring-1 ring-white/20 bg-[#5B21B6]">
+            <img
+              src="/pwa-512x512.png"
+              alt="Twele SMS"
+              class="h-full w-full object-cover"
+            />
+          </div>
+        </div>
+        <div class="relative z-10 text-center px-6 pb-10">
+          <div class="text-2xl font-bold tracking-tight text-white">Twele SMS</div>
+          <div class="mt-1 text-sm font-medium text-white/90">Instant Virtual Numbers &amp; SMS Verification</div>
+        </div>
+      </div>
+    </div>
     <script type="module" crossorigin="anonymous" src="/src/main.tsx"></script>
   </body>
 </html>

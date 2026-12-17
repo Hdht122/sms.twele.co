@@ -52,6 +52,19 @@ export interface ProviderHealthEntry {
   lastError: string | null;
 }
 
+export interface ProviderLowFundsAlert {
+  id: string;
+  provider: 'smspool' | 'clubkonnect';
+  label: string;
+  serviceName: string;
+  errorMessage: string;
+  balanceFormatted: string | null;
+  occurrences: number;
+  firstDetectedAt: string;
+  lastDetectedAt: string;
+  emailSent: boolean;
+}
+
 export type DisputeStatus =
   | 'Open'
   | 'Under Investigation'

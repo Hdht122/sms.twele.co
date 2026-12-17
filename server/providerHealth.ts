@@ -1,11 +1,27 @@
 import { FieldValue } from 'firebase-admin/firestore';
 import { getClubkonnectConfigStatus, getClubkonnectWalletBalance } from './clubkonnect.ts';
 import { getAdminDb, isAdminFirestoreConfigured } from './firebaseAdmin.ts';
-import { sendOwnerProviderStatusAlertEmail } from './opsSecurity.ts';
+import {
+  sendOwnerProviderLowFundsAlertEmail,
+  sendOwnerProviderStatusAlertEmail,
+} from './opsSecurity.ts';
 import { getLiveSmsProviderBalance, getSmsProviderConfig } from './smsProvider.ts';
 
 export type MonitoredProviderId = 'smspool' | 'clubkonnect';
 export type ProviderHealthStatus = 'operational' | 'degraded' | 'down';
+
+export interface ProviderLowFundsAlert {
+  id: string;
+  provider: MonitoredProviderId;
+  label: string;
+  serviceName: string;
+  errorMessage: string;
+  balanceFormatted: string | null;
+  occurrences: number;
+  firstDetectedAt: string;
+  lastDetectedAt: string;
+  emailSent: boolean;
+}
 
 export interface ProviderHealthEntry {
   provider: MonitoredProviderId;
@@ -73,6 +89,13 @@ const providerAlertState: Record<MonitoredProviderId, ProviderAlertState> = {
   clubkonnect: { alertActive: false, lastAlertSentAtMs: 0, lastAlertedStatus: null },
 };
 
+const LOW_FUNDS_EMAIL_COOLDOWN_MS = 15 * 60 * 1000; // 15 minutes between urgent low-funds emails per provider
+const lowFundsAlerts: Partial<Record<MonitoredProviderId, ProviderLowFundsAlert>> = {};
+const lowFundsEmailLastSentMs: Record<MonitoredProviderId, number> = {
+  smspool: 0,
+  clubkonnect: 0,
+};
+
 let alertStateHydrated = false;
 let alertHydrationInFlight: Promise<void> | null = null;
 let monitorTimer: ReturnType<typeof setInterval> | null = null;
@@ -105,6 +128,44 @@ async function hydrateAlertStateFromFirestore(): Promise<void> {
             }
             if (savedStatus && !providerAlertState[key].lastAlertedStatus) {
               providerAlertState[key].lastAlertedStatus = savedStatus;
+            }
+          }
+        }
+        const lowSnap = await db.collection('system_status').doc('provider_low_funds_alerts').get();
+        if (lowSnap.exists) {
+          const lowData = (lowSnap.data() || {}) as Record<string, unknown>;
+          for (const key of ['smspool', 'clubkonnect'] as MonitoredProviderId[]) {
+            const raw = lowData[key] as Partial<ProviderLowFundsAlert> | null | undefined;
+            if (raw && typeof raw.errorMessage === 'string' && raw.errorMessage.trim()) {
+              lowFundsAlerts[key] = {
+                id: typeof raw.id === 'string' && raw.id ? raw.id : `low_funds_${key}`,
+                provider: key,
+                label:
+                  typeof raw.label === 'string' && raw.label
+                    ? raw.label
+                    : providerStates[key].label,
+                serviceName:
+                  typeof raw.serviceName === 'string' && raw.serviceName
+                    ? raw.serviceName
+                    : 'Customer Purchase',
+                errorMessage: raw.errorMessage.slice(0, 240),
+                balanceFormatted:
+                  typeof raw.balanceFormatted === 'string' ? raw.balanceFormatted : null,
+                occurrences: Math.max(1, Number(raw.occurrences || 1)),
+                firstDetectedAt:
+                  typeof raw.firstDetectedAt === 'string' && raw.firstDetectedAt
+                    ? raw.firstDetectedAt
+                    : new Date().toISOString(),
+                lastDetectedAt:
+                  typeof raw.lastDetectedAt === 'string' && raw.lastDetectedAt
+                    ? raw.lastDetectedAt
+                    : new Date().toISOString(),
+                emailSent: Boolean(raw.emailSent),
+              };
+            }
+            const lastSent = Number(lowData[`${key}LastEmailSentAtMs`] || 0);
+            if (Number.isFinite(lastSent) && lastSent > lowFundsEmailLastSentMs[key]) {
+              lowFundsEmailLastSentMs[key] = lastSent;
             }
           }
         }
@@ -392,6 +453,102 @@ export function getProviderHealthSnapshot(includeBalances: boolean): ProviderHea
       balanceFormatted: includeBalances ? entry.balanceFormatted : null,
     };
   });
+}
+
+function persistLowFundsAlerts(): void {
+  if (!isAdminFirestoreConfigured()) return;
+  try {
+    const db = getAdminDb();
+    void db
+      .collection('system_status')
+      .doc('provider_low_funds_alerts')
+      .set(
+        {
+          smspool: lowFundsAlerts.smspool ?? null,
+          clubkonnect: lowFundsAlerts.clubkonnect ?? null,
+          smspoolLastEmailSentAtMs: lowFundsEmailLastSentMs.smspool,
+          clubkonnectLastEmailSentAtMs: lowFundsEmailLastSentMs.clubkonnect,
+          updatedAt: FieldValue.serverTimestamp(),
+        },
+        { merge: true }
+      )
+      .catch(() => {});
+  } catch {
+    // Non-fatal persistence failure
+  }
+}
+
+export function isLowFundsProviderError(errorMessage: string): boolean {
+  const clean = (errorMessage || '').trim();
+  if (!clean) return false;
+  return /(insufficient|low\s*(balance|fund|wallet|credit)|no[_\s-]?balance|not\s+enough\s*(balance|fund|credit|money)|out\s+of\s+(funds|credit|balance)|wallet\s*(empty|low|insufficient)|top\s*up|account\s+balance\s+(too\s+)?low|exceeds\s+available\s+balance|balance\s+is\s+low|unable\s+to\s+complete.*balance)/i.test(
+    clean
+  );
+}
+
+export function recordProviderLowFundsIncident(input: {
+  provider: MonitoredProviderId;
+  serviceName: string;
+  errorMessage: string;
+}): ProviderLowFundsAlert {
+  const nowIso = new Date().toISOString();
+  const nowMs = Date.now();
+  const existing = lowFundsAlerts[input.provider];
+  const providerEntry = providerStates[input.provider];
+  const label = providerEntry.label;
+  const occurrences = (existing?.occurrences ?? 0) + 1;
+
+  const shouldSendEmail =
+    lowFundsEmailLastSentMs[input.provider] === 0 ||
+    nowMs - lowFundsEmailLastSentMs[input.provider] >= LOW_FUNDS_EMAIL_COOLDOWN_MS;
+
+  const alert: ProviderLowFundsAlert = {
+    id: `low_funds_${input.provider}`,
+    provider: input.provider,
+    label,
+    serviceName: input.serviceName.trim().slice(0, 120) || 'Customer Purchase',
+    errorMessage: input.errorMessage.trim().slice(0, 240) || 'Insufficient provider balance',
+    balanceFormatted: providerEntry.balanceFormatted,
+    occurrences,
+    firstDetectedAt: existing?.firstDetectedAt ?? nowIso,
+    lastDetectedAt: nowIso,
+    emailSent: shouldSendEmail ? true : Boolean(existing?.emailSent),
+  };
+
+  lowFundsAlerts[input.provider] = alert;
+
+  if (shouldSendEmail) {
+    lowFundsEmailLastSentMs[input.provider] = nowMs;
+    void sendOwnerProviderLowFundsAlertEmail({
+      provider: input.provider,
+      label,
+      serviceName: alert.serviceName,
+      balanceFormatted: alert.balanceFormatted,
+      errorMessage: alert.errorMessage,
+      occurrences,
+    }).catch((err) => {
+      const msg = err instanceof Error ? err.message : String(err);
+      console.error('[ProviderLowFundsAlert] Failed to send instant Owner email:', msg);
+    });
+  }
+
+  persistLowFundsAlerts();
+  return alert;
+}
+
+export function getProviderLowFundsAlerts(): ProviderLowFundsAlert[] {
+  return (['smspool', 'clubkonnect'] as MonitoredProviderId[])
+    .map((key) => lowFundsAlerts[key])
+    .filter((entry): entry is ProviderLowFundsAlert => Boolean(entry))
+    .sort((a, b) => Date.parse(b.lastDetectedAt) - Date.parse(a.lastDetectedAt));
+}
+
+export function dismissProviderLowFundsAlert(provider: MonitoredProviderId): boolean {
+  if (!lowFundsAlerts[provider]) return false;
+  delete lowFundsAlerts[provider];
+  lowFundsEmailLastSentMs[provider] = 0;
+  persistLowFundsAlerts();
+  return true;
 }
 
 export function getPublicServicesOperationalStatus(): {

@@ -1,7 +1,10 @@
 {
+  "id": "/",
   "name": "Twele SMS",
   "short_name": "TweleSMS",
+  "description": "Instant virtual numbers and real-time SMS verification inbox with virtual numbers, email aliases, and live webhook API.",
   "start_url": "/",
+  "scope": "/",
   "display": "standalone",
   "background_color": "#743DE3",
   "theme_color": "#743DE3",
@@ -9,12 +12,14 @@
     {
       "src": "/pwa-192x192.png",
       "sizes": "192x192",
-      "type": "image/png"
+      "type": "image/png",
+      "purpose": "any"
     },
     {
       "src": "/pwa-512x512.png",
       "sizes": "512x512",
-      "type": "image/png"
+      "type": "image/png",
+      "purpose": "any"
     },
     {
       "src": "/pwa-maskable-512x512.png",

@@ -432,6 +432,81 @@ export async function sendOwnerProviderStatusAlertEmail(input: {
   });
 }
 
+export async function sendOwnerProviderLowFundsAlertEmail(input: {
+  provider: string;
+  label: string;
+  serviceName: string;
+  balanceFormatted: string | null;
+  errorMessage: string;
+  occurrences: number;
+}): Promise<void> {
+  const exactTimestamp = formatWatTimestamp();
+  const subject = `[TweleSMS Urgent] ${input.label} Low Funds During Customer Purchase`;
+  const balanceLine = input.balanceFormatted || 'Unavailable / Depleted';
+
+  const text = [
+    'Dear Owner,',
+    '',
+    `URGENT: A customer purchase failed because your ${input.label} provider wallet has insufficient funds.`,
+    '',
+    `Provider: ${input.label} (${input.provider})`,
+    `Service Attempted: ${input.serviceName}`,
+    `Last Known Balance: ${balanceLine}`,
+    `Provider Response: ${input.errorMessage}`,
+    `Failed Attempts Recorded: ${input.occurrences}`,
+    `Exact Timestamp: ${exactTimestamp}`,
+    '',
+    'Please top up your provider account immediately from your TweleSMS Admin Dashboard (Receive / Top-up) so customer orders resume without interruption.',
+    '',
+    'Regards,',
+    'TweleSMS Operations Monitor',
+  ].join('\n');
+
+  const html = buildTweleEmailShell({
+    accentColor: '#be123c',
+    bodyHtml: `
+      <div style="font-size: 11px; font-weight: 700; color: #be123c; text-transform: uppercase; letter-spacing: 0.08em; margin-bottom: 6px;">Urgent Low Provider Funds</div>
+      <h2 style="margin: 0 0 14px; font-size: 18px; font-weight: 700; color: #0f172a;">${escapeHtml(input.label)} needs an immediate top-up</h2>
+      <p style="font-size: 13px; color: #334155; line-height: 1.6; margin: 0 0 16px;">
+        A live customer order could not be fulfilled because your <strong>${escapeHtml(input.label)}</strong> upstream wallet reported insufficient balance.
+      </p>
+      <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="width: 100%; background-color: #fff1f2; border: 1px solid #fecdd3; border-radius: 10px;">
+        <tr>
+          <td style="padding: 9px 14px; font-size: 12px; color: #881337; border-bottom: 1px solid #fecdd3; width: 38%;">Provider</td>
+          <td style="padding: 9px 14px; font-size: 13px; color: #0f172a; font-weight: 700; border-bottom: 1px solid #fecdd3;">${escapeHtml(input.label)}</td>
+        </tr>
+        <tr>
+          <td style="padding: 9px 14px; font-size: 12px; color: #881337; border-bottom: 1px solid #fecdd3;">Service Attempted</td>
+          <td style="padding: 9px 14px; font-size: 13px; color: #0f172a; font-weight: 600; border-bottom: 1px solid #fecdd3;">${escapeHtml(input.serviceName)}</td>
+        </tr>
+        <tr>
+          <td style="padding: 9px 14px; font-size: 12px; color: #881337; border-bottom: 1px solid #fecdd3;">Last Known Balance</td>
+          <td style="padding: 9px 14px; font-size: 13px; color: #be123c; font-weight: 700; border-bottom: 1px solid #fecdd3;">${escapeHtml(balanceLine)}</td>
+        </tr>
+        <tr>
+          <td style="padding: 9px 14px; font-size: 12px; color: #881337; border-bottom: 1px solid #fecdd3;">Provider Error</td>
+          <td style="padding: 9px 14px; font-size: 13px; color: #0f172a; border-bottom: 1px solid #fecdd3;">${escapeHtml(input.errorMessage)}</td>
+        </tr>
+        <tr>
+          <td style="padding: 9px 14px; font-size: 12px; color: #881337;">Timestamp</td>
+          <td style="padding: 9px 14px; font-size: 13px; color: #0f172a;">${escapeHtml(exactTimestamp)}</td>
+        </tr>
+      </table>
+      <p style="font-size: 12px; color: #64748b; line-height: 1.6; margin: 16px 0 0;">
+        Open <strong>TweleSMS Admin &rarr; Receive / Top-up</strong> to view live provider balances and fund your upstream provider wallet.
+      </p>
+    `.trim(),
+  });
+
+  await sendTransactionalEmail({
+    to: OWNER_EMAIL,
+    toName: 'TweleSMS Owner',
+    subject,
+    text,
+    html,
+  });
+}
+
 export async function recordSensitiveStaffActivity(input: {
   action: string;
   staffId: string;

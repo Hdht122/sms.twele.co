@@ -6,7 +6,11 @@ import {
   type PublicKeyCredentialCreationOptionsJSON,
   type PublicKeyCredentialRequestOptionsJSON,
 } from '@simplewebauthn/browser';
-import { signInWithCustomToken } from 'firebase/auth';
+import {
+  browserLocalPersistence,
+  setPersistence,
+  signInWithCustomToken,
+} from 'firebase/auth';
 import { auth } from '../firebase';
 
 export interface RegisteredPasskey {
@@ -314,13 +318,39 @@ export async function removeRegisteredPasskey(credentialId: string): Promise<voi
   }
 }
 
-export async function signInWithBiometricPasskey(email?: string): Promise<{
-  role: 'owner' | 'staff' | 'user';
-  email: string;
-  redirectTo: string;
-}> {
-  const cleanEmail = (email || '').trim().toLowerCase();
+const BIOMETRIC_SESSION_UNLOCK_KEY = 'twelesms_biometric_session_unlocked_v1';
 
+export function markBiometricSessionUnlocked(uid: string): void {
+  if (typeof window === 'undefined' || !uid) return;
+  try {
+    window.sessionStorage.setItem(BIOMETRIC_SESSION_UNLOCK_KEY, uid);
+  } catch {
+    // Ignore storage restrictions
+  }
+}
+
+export function isBiometricSessionUnlockedForUid(uid: string): boolean {
+  if (typeof window === 'undefined' || !uid) return false;
+  try {
+    return window.sessionStorage.getItem(BIOMETRIC_SESSION_UNLOCK_KEY) === uid;
+  } catch {
+    return false;
+  }
+}
+
+export function clearBiometricSessionUnlocked(): void {
+  if (typeof window === 'undefined') return;
+  try {
+    window.sessionStorage.removeItem(BIOMETRIC_SESSION_UNLOCK_KEY);
+  } catch {
+    // Ignore storage restrictions
+  }
+}
+
+export async function prefetchBiometricAuthOptions(
+  email?: string
+): Promise<PublicKeyCredentialRequestOptionsJSON> {
+  const cleanEmail = (email || '').trim().toLowerCase();
   const optionsRes = await fetch('/api/auth/webauthn/auth-options', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
@@ -335,6 +365,19 @@ export async function signInWithBiometricPasskey(email?: string): Promise<{
       ('error' in optionsData && optionsData.error) || 'Unable to start biometric sign-in.'
     );
   }
+  return optionsData;
+}
+
+export async function signInWithBiometricPasskey(
+  email?: string,
+  prefetchedOptions?: PublicKeyCredentialRequestOptionsJSON | null
+): Promise<{
+  role: 'owner' | 'staff' | 'user';
+  email: string;
+  redirectTo: string;
+}> {
+  const cleanEmail = (email || '').trim().toLowerCase();
+  const optionsData = prefetchedOptions ?? (await prefetchBiometricAuthOptions(cleanEmail));
 
   const assertionResponse = await startAuthentication({ optionsJSON: optionsData });
 
@@ -359,7 +402,16 @@ export async function signInWithBiometricPasskey(email?: string): Promise<{
     );
   }
 
-  await signInWithCustomToken(auth, verifyData.customToken);
+  try {
+    await setPersistence(auth, browserLocalPersistence);
+  } catch {
+    // Fallback safely to Firebase default persistence
+  }
+
+  const cred = await signInWithCustomToken(auth, verifyData.customToken);
+  if (cred.user?.uid) {
+    markBiometricSessionUnlocked(cred.user.uid);
+  }
 
   return {
     role: verifyData.role || 'user',
