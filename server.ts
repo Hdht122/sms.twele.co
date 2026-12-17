@@ -5,6 +5,7 @@ import path from 'path';
 import crypto from 'crypto';
 import dotenv from 'dotenv';
 import {
+  attachCryptoDepositDetails,
   clearChannelMessagesAdmin,
   completeOrderAdmin,
   completeServiceOrder,
@@ -4601,6 +4602,14 @@ async function startServer() {
         ipnCallbackUrl: `${baseUrl}/api/webhook/nowpayments`,
       });
 
+      await attachCryptoDepositDetails(orderId, {
+        paymentId: payment.paymentId,
+        payAmount: payment.payAmount,
+        payCurrency: payment.payCurrency || payCurrency,
+        network: payment.network,
+        payAddress: payment.payAddress,
+      });
+
       console.log(
         `[Crypto Initialize] Generated direct deposit address for ₦${creditAmountNaira} ($${amountUsd} / ${payCurrency.toUpperCase()}) for user ${authUser.uid} (order: ${orderId}, paymentId: ${payment.paymentId}).`
       );
@@ -4987,6 +4996,24 @@ async function startServer() {
     const smsHealth = providerSnap.find((p) => p.provider === 'smspool');
     const ckHealth = providerSnap.find((p) => p.provider === 'clubkonnect');
     const services = getPublicServicesOperationalStatus();
+    const clubkonnectConfigured =
+      Boolean(process.env.CLUBKONNECT_USER_ID && process.env.CLUBKONNECT_API_KEY) &&
+      getClubkonnectConfigStatus().configured;
+    const reloadlyStatus = getReloadlyConfigStatus();
+    const virtualCardConfigured = Boolean(
+      (process.env.VIRTUAL_CARD_API_KEY ||
+        process.env.SUDO_API_KEY ||
+        process.env.MAPLE_RAD_API_KEY ||
+        process.env.STROWALLET_API_KEY ||
+        '').trim()
+    );
+    const travelEsimConfigured = Boolean(
+      (process.env.ESIM_API_KEY ||
+        process.env.AIRALO_API_KEY ||
+        process.env.ESIM_ACCESS_KEY ||
+        '').trim()
+    );
+
     res.json({
       smspool: {
         configured: Boolean(smsHealth?.configured),
@@ -4996,15 +5023,22 @@ async function startServer() {
         lastChecked: smsHealth?.lastChecked ?? null,
       },
       clubkonnect: {
-        configured:
-          Boolean(process.env.CLUBKONNECT_USER_ID && process.env.CLUBKONNECT_API_KEY) &&
-          getClubkonnectConfigStatus().configured,
+        configured: clubkonnectConfigured,
         status: ckHealth?.status || 'operational',
         operational: services.airtime.operational,
         latencyMs: ckHealth?.latencyMs ?? null,
         lastChecked: ckHealth?.lastChecked ?? null,
       },
-      reloadly: getReloadlyConfigStatus(),
+      reloadly: reloadlyStatus,
+      virtualCard: { configured: virtualCardConfigured },
+      travelEsim: { configured: travelEsimConfigured },
+      serviceAvailability: {
+        'airtime-bills': clubkonnectConfigured,
+        'game-topup': Boolean(reloadlyStatus.configured),
+        'gift-card': Boolean(reloadlyStatus.configured),
+        'virtual-card': virtualCardConfigured,
+        'travel-esim': travelEsimConfigured,
+      },
       adminReady: isAdminFirestoreConfigured(),
       services,
     });

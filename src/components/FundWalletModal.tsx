@@ -25,6 +25,7 @@ import { auth } from '../firebase';
 import { formatNaira } from '../lib/catalog';
 import { authedFetchJson } from '../lib/authedFetch';
 import { toUserFriendlyError } from '../lib/errorFormat';
+import { playSuccessDing, primeNotificationAudio } from '../lib/soundEffects';
 
 interface FundWalletModalProps {
   isOpen: boolean;
@@ -37,6 +38,7 @@ interface FundWalletModalProps {
   ownerMode?: boolean;
   onClose: () => void;
   onGoSupport?: () => void;
+  onDepositActivity?: () => void;
 }
 
 interface MoniepointAccount {
@@ -80,6 +82,7 @@ export function FundWalletModal({
   ownerMode = false,
   onClose,
   onGoSupport,
+  onDepositActivity,
 }: FundWalletModalProps) {
   const [method, setMethod] = useState<FundingMethod>('select');
 
@@ -414,6 +417,7 @@ export function FundWalletModal({
         credited: false,
         expiresAt: data.expiresAt ?? null,
       });
+      onDepositActivity?.();
     } catch (err) {
       setCryptoError(
         toUserFriendlyError(err, 'Unable to connect to NOWPayments gateway right now.')
@@ -475,6 +479,8 @@ export function FundWalletModal({
 
   const handleCheckCryptoStatus = async () => {
     if (!generatedDeposit || isCheckingCryptoStatus) return;
+    primeNotificationAudio();
+    const wasCredited = Boolean(generatedDeposit.credited);
     setIsCheckingCryptoStatus(true);
     setCryptoError(null);
     try {
@@ -485,6 +491,10 @@ export function FundWalletModal({
       }>(`/api/crypto/payment/${encodeURIComponent(generatedDeposit.paymentId)}`);
       if (!res.ok) {
         throw new Error(data?.error || 'Unable to check payment status right now.');
+      }
+      if (!wasCredited && data.credited) {
+        playSuccessDing();
+        onDepositActivity?.();
       }
       setGeneratedDeposit((prev) =>
         prev

@@ -4,6 +4,7 @@ import { CheckCircle2, Loader2, LogOut, Mail, RefreshCw, ShieldCheck } from 'luc
 import { auth } from '../firebase';
 import { AppBackground } from './AppBackground';
 import { AuthFooter } from './AuthFooter';
+import { OtpCodeInput } from './OtpCodeInput';
 
 interface EmailOtpVerifyGateProps {
   user: User;
@@ -32,19 +33,17 @@ export function EmailOtpVerifyGate({
   const email = (user.email || '').trim().toLowerCase();
   const maskedEmail = maskEmailAddress(email);
 
-  const [digits, setDigits] = useState<string[]>(() => Array(codeLength).fill(''));
+  const [codeValue, setCodeValue] = useState('');
   const [isSending, setIsSending] = useState(true);
   const [isVerifying, setIsVerifying] = useState(false);
   const [cooldown, setCooldown] = useState(0);
   const [infoMessage, setInfoMessage] = useState<string | null>(null);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
-  const inputRefs = useRef<Array<HTMLInputElement | null>>([]);
   const hasAutoSentRef = useRef(false);
 
   useEffect(() => {
-    setDigits(Array(codeLength).fill(''));
-    window.setTimeout(() => inputRefs.current[0]?.focus(), 80);
+    setCodeValue('');
   }, [codeLength]);
 
   useEffect(() => {
@@ -97,7 +96,6 @@ export function EmailOtpVerifyGate({
           if (isResend) {
             setErrorMessage('Unable to send verification code right now. Please try again shortly.');
           }
-          window.setTimeout(() => inputRefs.current[0]?.focus(), 80);
           return;
         }
 
@@ -107,7 +105,6 @@ export function EmailOtpVerifyGate({
             setCooldown(Number(waitMatch[1]));
             if (!isResend && res.status === 429) {
               setInfoMessage(null);
-              window.setTimeout(() => inputRefs.current[0]?.focus(), 80);
               return;
             }
           }
@@ -120,14 +117,13 @@ export function EmailOtpVerifyGate({
 
         setCooldown(Number(data.cooldownSeconds ?? 60));
         if (isResend) {
-          setDigits(Array(codeLength).fill(''));
+          setCodeValue('');
           setInfoMessage(
             isStaff
               ? 'A new 5-digit security code has been sent to your email.'
               : `A new 6-digit verification code has been sent to ${maskedEmail}.`
           );
         }
-        window.setTimeout(() => inputRefs.current[0]?.focus(), 80);
       } catch {
         setErrorMessage('Network error while sending verification email. Please try again.');
       } finally {
@@ -145,7 +141,7 @@ export function EmailOtpVerifyGate({
 
   const handleVerify = useCallback(
     async (overrideCode?: string) => {
-      const code = (overrideCode ?? digits.join('')).trim();
+      const code = (overrideCode ?? codeValue).trim();
       if (!new RegExp(`^\\d{${codeLength}}$`).test(code)) {
         setErrorMessage(`Please enter all ${codeLength} digits from your email.`);
         return;
@@ -186,72 +182,8 @@ export function EmailOtpVerifyGate({
         setIsVerifying(false);
       }
     },
-    [digits, codeLength, user, onVerified, role]
+    [codeValue, codeLength, user, onVerified, role]
   );
-
-  const handleDigitChange = (index: number, raw: string) => {
-    const cleaned = raw.replace(/\D/g, '');
-    if (!cleaned) {
-      const next = [...digits];
-      next[index] = '';
-      setDigits(next);
-      setErrorMessage(null);
-      return;
-    }
-
-    if (cleaned.length > 1) {
-      const next = [...digits];
-      for (let i = 0; i < codeLength; i += 1) {
-        if (cleaned[i]) next[i] = cleaned[i];
-      }
-      setDigits(next);
-      setErrorMessage(null);
-      inputRefs.current[Math.min(cleaned.length, codeLength - 1)]?.focus();
-      return;
-    }
-
-    const next = [...digits];
-    next[index] = cleaned;
-    setDigits(next);
-    setErrorMessage(null);
-    if (index < codeLength - 1) {
-      inputRefs.current[index + 1]?.focus();
-    }
-  };
-
-  const handleKeyDown = (index: number, e: React.KeyboardEvent<HTMLInputElement>) => {
-    if (e.key === 'Backspace') {
-      if (digits[index]) {
-        const next = [...digits];
-        next[index] = '';
-        setDigits(next);
-        e.preventDefault();
-      } else if (index > 0) {
-        const next = [...digits];
-        next[index - 1] = '';
-        setDigits(next);
-        inputRefs.current[index - 1]?.focus();
-        e.preventDefault();
-      }
-    } else if (e.key === 'ArrowLeft' && index > 0) {
-      inputRefs.current[index - 1]?.focus();
-    } else if (e.key === 'ArrowRight' && index < codeLength - 1) {
-      inputRefs.current[index + 1]?.focus();
-    }
-  };
-
-  const handlePaste = (e: React.ClipboardEvent<HTMLInputElement>) => {
-    const pasted = e.clipboardData.getData('text').replace(/\D/g, '').slice(0, codeLength);
-    if (!pasted) return;
-    e.preventDefault();
-    const next = Array(codeLength).fill('');
-    for (let i = 0; i < pasted.length; i += 1) {
-      next[i] = pasted[i];
-    }
-    setDigits(next);
-    setErrorMessage(null);
-    inputRefs.current[Math.min(pasted.length, codeLength - 1)]?.focus();
-  };
 
   return (
     <div className="relative min-h-screen w-full max-w-full overflow-x-hidden text-slate-900 flex flex-col justify-center px-4 py-10">
@@ -306,35 +238,26 @@ export function EmailOtpVerifyGate({
                   {isStaff ? 'Enter your 5-digit security code.' : 'Enter verification code'}
                 </label>
 
-                <div className="flex items-center justify-center gap-2 sm:gap-2.5">
-                  {digits.map((digit, idx) => (
-                    <input
-                      key={idx}
-                      id={idx === 0 ? 'otp-digit-0' : undefined}
-                      ref={(el) => {
-                        inputRefs.current[idx] = el;
-                      }}
-                      type="text"
-                      inputMode="numeric"
-                      pattern="[0-9]*"
-                      maxLength={codeLength}
-                      autoComplete={idx === 0 ? 'one-time-code' : 'off'}
-                      aria-label={`Verification digit ${idx + 1}`}
-                      value={digit}
-                      disabled={isVerifying}
-                      onChange={(e) => handleDigitChange(idx, e.target.value)}
-                      onKeyDown={(e) => handleKeyDown(idx, e)}
-                      onPaste={handlePaste}
-                      onFocus={(e) => e.currentTarget.select()}
-                      className={`${
-                        isStaff ? 'w-12 h-14' : 'w-11 h-14'
-                      } rounded-2xl border-2 border-slate-200 focus:border-[#7C3AED] focus:ring-4 focus:ring-purple-500/15 bg-slate-50 focus:bg-white text-center text-xl font-mono font-bold text-slate-900 outline-none transition-all disabled:opacity-50`}
-                    />
-                  ))}
-                </div>
+                <OtpCodeInput
+                  id="otp-digit-0"
+                  length={codeLength}
+                  value={codeValue}
+                  disabled={isVerifying}
+                  onChange={(next) => {
+                    setCodeValue(next);
+                    setErrorMessage(null);
+                  }}
+                  onComplete={(completed) => {
+                    if (!isVerifying) {
+                      void handleVerify(completed);
+                    }
+                  }}
+                />
 
                 <p className="text-center text-xs text-slate-500">
-                  {isStaff ? 'Code expires in 15 minutes.' : 'Your code expires in 15 minutes.'}
+                  {isStaff
+                    ? 'Swipe down on your notification or tap the code above your keyboard. Expires in 15 minutes.'
+                    : 'Check your notification banner or tap the code above your keyboard. Expires in 15 minutes.'}
                 </p>
               </div>
 
@@ -360,7 +283,7 @@ export function EmailOtpVerifyGate({
 
               <button
                 type="submit"
-                disabled={isVerifying || digits.join('').length !== codeLength}
+                disabled={isVerifying || codeValue.length !== codeLength}
                 className="w-full min-h-[46px] py-3 px-4 rounded-2xl bg-[#7C3AED] hover:bg-[#6D28D9] disabled:opacity-50 text-white text-sm font-bold shadow-md shadow-purple-500/20 flex items-center justify-center gap-2 cursor-pointer transition-colors"
               >
                 {isVerifying ? (

@@ -3,6 +3,7 @@ import { type User } from 'firebase/auth';
 import { CheckCircle2, Loader2, LogOut, Mail, RefreshCw, ShieldCheck } from 'lucide-react';
 import { AppBackground } from './AppBackground';
 import { AuthFooter } from './AuthFooter';
+import { OtpCodeInput } from './OtpCodeInput';
 
 interface EmailVerificationGateProps {
   user: User;
@@ -22,14 +23,13 @@ export function EmailVerificationGate({
   onVerified,
   onSignOut,
 }: EmailVerificationGateProps) {
-  const [digits, setDigits] = useState<string[]>(['', '', '', '', '', '']);
+  const [codeValue, setCodeValue] = useState('');
   const [cooldown, setCooldown] = useState<number>(0);
   const [isSending, setIsSending] = useState(false);
   const [isVerifying, setIsVerifying] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [infoMessage, setInfoMessage] = useState<string | null>(null);
 
-  const inputRefs = useRef<Array<HTMLInputElement | null>>([null, null, null, null, null, null]);
   const hasInitializedRef = useRef(false);
 
   const emailAddress = (user.email || '').trim().toLowerCase();
@@ -70,9 +70,6 @@ export function EmailVerificationGate({
           if (!isInitial) {
             setErrorMessage('Could not send verification code right now. Please try again shortly.');
           }
-          window.setTimeout(() => {
-            inputRefs.current[0]?.focus();
-          }, 60);
           return;
         }
 
@@ -89,12 +86,9 @@ export function EmailVerificationGate({
 
         setCooldown(typeof data.cooldownSeconds === 'number' ? data.cooldownSeconds : 60);
         if (!isInitial) {
-          setDigits(['', '', '', '', '', '']);
+          setCodeValue('');
           setInfoMessage(`A new 6-digit verification code has been sent to ${maskedEmail}.`);
         }
-        window.setTimeout(() => {
-          inputRefs.current[0]?.focus();
-        }, 60);
       } catch {
         setErrorMessage('Network error while sending code. Check your connection and tap Resend.');
       } finally {
@@ -112,7 +106,7 @@ export function EmailVerificationGate({
 
   const handleVerifyCode = useCallback(
     async (codeOverride?: string) => {
-      const code = (codeOverride ?? digits.join('')).trim();
+      const code = (codeOverride ?? codeValue).trim();
       if (!/^\d{6}$/.test(code)) {
         setErrorMessage('Please enter all 6 digits from your email.');
         return;
@@ -150,74 +144,10 @@ export function EmailVerificationGate({
         setIsVerifying(false);
       }
     },
-    [digits, user, onVerified]
+    [codeValue, user, onVerified]
   );
 
-  const handleDigitChange = (index: number, rawValue: string) => {
-    const cleaned = rawValue.replace(/\D/g, '');
-    if (!cleaned) {
-      const updated = [...digits];
-      updated[index] = '';
-      setDigits(updated);
-      setErrorMessage(null);
-      return;
-    }
-
-    if (cleaned.length > 1) {
-      const next = [...digits];
-      for (let i = 0; i < 6; i += 1) {
-        if (cleaned[i]) next[i] = cleaned[i];
-      }
-      setDigits(next);
-      setErrorMessage(null);
-      inputRefs.current[Math.min(cleaned.length, 5)]?.focus();
-      return;
-    }
-
-    const updated = [...digits];
-    updated[index] = cleaned;
-    setDigits(updated);
-    setErrorMessage(null);
-    if (index < 5) {
-      inputRefs.current[index + 1]?.focus();
-    }
-  };
-
-  const handleDigitKeyDown = (index: number, e: React.KeyboardEvent<HTMLInputElement>) => {
-    if (e.key === 'Backspace') {
-      if (digits[index]) {
-        const updated = [...digits];
-        updated[index] = '';
-        setDigits(updated);
-        e.preventDefault();
-      } else if (index > 0) {
-        const updated = [...digits];
-        updated[index - 1] = '';
-        setDigits(updated);
-        inputRefs.current[index - 1]?.focus();
-        e.preventDefault();
-      }
-    } else if (e.key === 'ArrowLeft' && index > 0) {
-      inputRefs.current[index - 1]?.focus();
-    } else if (e.key === 'ArrowRight' && index < 5) {
-      inputRefs.current[index + 1]?.focus();
-    }
-  };
-
-  const handlePaste = (e: React.ClipboardEvent<HTMLInputElement>) => {
-    const pasted = e.clipboardData.getData('text').replace(/\D/g, '').slice(0, 6);
-    if (!pasted) return;
-    e.preventDefault();
-    const next = ['', '', '', '', '', ''];
-    for (let i = 0; i < pasted.length; i += 1) {
-      next[i] = pasted[i];
-    }
-    setDigits(next);
-    setErrorMessage(null);
-    inputRefs.current[Math.min(pasted.length, 5)]?.focus();
-  };
-
-  const fullCode = digits.join('');
+  const fullCode = codeValue;
 
   return (
     <div className="relative min-h-screen w-full max-w-full overflow-x-hidden text-slate-900 flex flex-col justify-center px-4 py-10">
@@ -268,33 +198,24 @@ export function EmailVerificationGate({
                   Enter verification code
                 </label>
 
-                <div className="flex items-center justify-center gap-2 sm:gap-2.5">
-                  {digits.map((digit, index) => (
-                    <input
-                      key={index}
-                      id={index === 0 ? 'verify-digit-0' : undefined}
-                      ref={(el) => {
-                        inputRefs.current[index] = el;
-                      }}
-                      type="text"
-                      inputMode="numeric"
-                      pattern="[0-9]*"
-                      maxLength={6}
-                      autoComplete={index === 0 ? 'one-time-code' : 'off'}
-                      aria-label={`Verification digit ${index + 1}`}
-                      value={digit}
-                      disabled={isVerifying}
-                      onChange={(e) => handleDigitChange(index, e.target.value)}
-                      onKeyDown={(e) => handleDigitKeyDown(index, e)}
-                      onPaste={handlePaste}
-                      onFocus={(e) => e.currentTarget.select()}
-                      className="w-11 h-14 rounded-2xl border-2 border-slate-200 focus:border-[#7C3AED] focus:ring-4 focus:ring-purple-500/15 bg-slate-50 focus:bg-white text-center text-xl font-mono font-bold text-slate-900 outline-none transition-all disabled:opacity-60"
-                    />
-                  ))}
-                </div>
+                <OtpCodeInput
+                  id="verify-digit-0"
+                  length={6}
+                  value={codeValue}
+                  disabled={isVerifying}
+                  onChange={(next) => {
+                    setCodeValue(next);
+                    setErrorMessage(null);
+                  }}
+                  onComplete={(completed) => {
+                    if (!isVerifying) {
+                      void handleVerifyCode(completed);
+                    }
+                  }}
+                />
 
                 <p className="text-center text-xs text-slate-500">
-                  Your code expires in 15 minutes.
+                  Check your notification banner or tap the code above your keyboard. Expires in 15 minutes.
                 </p>
               </div>
 

@@ -54,6 +54,11 @@ import {
   pollLiveOrderMessages,
   requestNumberFromBackend,
 } from './lib/smsClient';
+import {
+  playOtpArrivalDing,
+  playSuccessDing,
+  primeNotificationAudio,
+} from './lib/soundEffects';
 import { buildDefaultUsername } from './lib/usernameAuth';
 import {
   clearBiometricSessionUnlocked,
@@ -148,6 +153,9 @@ export default function App() {
   const [activeTab, setActiveTab] = useState<BottomTab>('home');
   const [homeSection, setHomeSection] = useState<HomeSection>('dashboard');
   const [digitalService, setDigitalService] = useState<DigitalServiceKind>('airtime-bills');
+  const [serviceAvailability, setServiceAvailability] = useState<
+    Partial<Record<DigitalServiceKind, boolean>>
+  >({ 'airtime-bills': true });
   const [inboxInitialSubTab, setInboxInitialSubTab] = useState<'active' | 'rent'>('active');
   const [selectedChannelId, setSelectedChannelId] = useState<string | 'all'>('all');
   const [openedFromHistory, setOpenedFromHistory] = useState(false);
@@ -680,6 +688,40 @@ export default function App() {
 
     void refreshCustomerWorkspace();
 
+    let alive = true;
+    fetch('/api/services/status')
+      .then((r) => (r.ok ? r.json() : null))
+      .then(
+        (
+          data: {
+            serviceAvailability?: Partial<Record<DigitalServiceKind, boolean>>;
+            reloadly?: { configured?: boolean };
+            virtualCard?: { configured?: boolean };
+            travelEsim?: { configured?: boolean };
+          } | null
+        ) => {
+          if (!alive || !data) return;
+          setServiceAvailability({
+            'airtime-bills': true,
+            'game-topup': Boolean(
+              data.serviceAvailability?.['game-topup'] ?? data.reloadly?.configured
+            ),
+            'gift-card': Boolean(
+              data.serviceAvailability?.['gift-card'] ?? data.reloadly?.configured
+            ),
+            'virtual-card': Boolean(
+              data.serviceAvailability?.['virtual-card'] ?? data.virtualCard?.configured
+            ),
+            'travel-esim': Boolean(
+              data.serviceAvailability?.['travel-esim'] ?? data.travelEsim?.configured
+            ),
+          });
+        }
+      )
+      .catch(() => {
+        // Non-fatal
+      });
+
     const userUnsub = onSnapshot(
       doc(db, 'users', uid),
       (snap) => {
@@ -691,15 +733,21 @@ export default function App() {
             typeof d.username === 'string' && d.username.trim()
               ? d.username.trim()
               : buildDefaultUsername(displayName, email, uid);
-          setUserProfile({
-            uid: String(d.uid),
-            email,
-            displayName,
-            username,
-            photoURL: typeof d.photoURL === 'string' ? d.photoURL : null,
-            balanceCents: Number(d.balanceCents ?? 0),
-            createdAt: tsToIso(d.createdAt),
-            updatedAt: tsToIso(d.updatedAt),
+          const nextBalanceCents = Number(d.balanceCents ?? 0);
+          setUserProfile((prev) => {
+            if (prev && prev.uid === String(d.uid) && nextBalanceCents > prev.balanceCents) {
+              playSuccessDing();
+            }
+            return {
+              uid: String(d.uid),
+              email,
+              displayName,
+              username,
+              photoURL: typeof d.photoURL === 'string' ? d.photoURL : null,
+              balanceCents: nextBalanceCents,
+              createdAt: tsToIso(d.createdAt),
+              updatedAt: tsToIso(d.updatedAt),
+            };
           });
         }
       },
@@ -790,6 +838,7 @@ export default function App() {
     );
 
     return () => {
+      alive = false;
       userUnsub();
       channelsUnsub();
       messagesUnsub();
@@ -841,6 +890,7 @@ export default function App() {
             rawPayload: incoming.rawPayload,
           });
           void refreshCustomerWorkspace();
+          playOtpArrivalDing();
           showToast(`New OTP arrived for ${matchedChannel.platformName}`);
         }
       } catch {
@@ -867,6 +917,7 @@ export default function App() {
     forwardingNumber?: string;
   }) => {
     if (!user || !userProfile) return;
+    primeNotificationAudio();
 
     let addressOverride: string | undefined;
     let provider: '5sim' | 'sms-activate' | 'daisysms' | 'smspool' | 'simulation' = 'smspool';
@@ -922,6 +973,7 @@ export default function App() {
     setActiveTab('home');
     setHomeSection('inbox');
     void refreshCustomerWorkspace();
+    playSuccessDing();
     showToast(
       input.rentalMode === 'rental_30d'
         ? `Number rented: ${result.address}`
@@ -973,6 +1025,7 @@ export default function App() {
             void finishLiveProviderOrder(channel.provider, channel.providerOrderId);
           }
           void refreshCustomerWorkspace();
+          playOtpArrivalDing();
           showToast(firstCode ? `OTP ${firstCode} received!` : 'New SMS received!');
           return true;
         }
@@ -1034,6 +1087,7 @@ export default function App() {
       wholesaleKobo,
     });
     void refreshCustomerWorkspace();
+    playSuccessDing();
     showToast(`${channel.address} renewed for 30 days`);
   };
 
@@ -1582,11 +1636,12 @@ export default function App() {
   };
 
   const openDigitalService = (service: DigitalServiceKind) => {
-    if (service !== 'airtime-bills') {
+    const isUnlocked = service === 'airtime-bills' || Boolean(serviceAvailability[service]);
+    if (!isUnlocked) {
       showToast('This service is coming soon.');
       return;
     }
-    setDigitalService('airtime-bills');
+    setDigitalService(service);
     navigateHomeSection('services');
   };
 
@@ -1604,8 +1659,8 @@ export default function App() {
   return (
     <div className="relative min-h-screen w-full max-w-full overflow-x-clip flex flex-col text-slate-900">
       <AppBackground />
-      {/* Top Header */}
-      <header className="sticky top-0 z-30 pt-[env(safe-area-inset-top)] bg-white/85 backdrop-blur-md border-b border-purple-100/70">
+      {/* Permanent Locked Top Header (fixed so it never scrolls away on iOS Safari / PWA) */}
+      <header className="fixed top-0 left-0 right-0 z-30 pt-[env(safe-area-inset-top)] bg-white/92 backdrop-blur-md border-b border-purple-100/80 shadow-[0_1px_10px_rgba(124,58,237,0.05)]">
         <div className="max-w-xl mx-auto px-4 py-3 relative">
           <div className="flex items-center justify-between gap-2">
             <button
@@ -1758,6 +1813,11 @@ export default function App() {
         </div>
       )}
 
+      {/* Safe-area + fixed header spacer so scrollable content starts cleanly underneath */}
+      <div aria-hidden="true" className="shrink-0 pt-[env(safe-area-inset-top)]">
+        <div className="h-[64px]" />
+      </div>
+
       {/* Main Content */}
       <main className="relative z-10 flex-1 w-full min-w-0 overflow-x-hidden">
 
@@ -1766,6 +1826,7 @@ export default function App() {
             userProfile={userProfile}
             activeChannels={activeChannelsList}
             showGetApp={!isPwaInstalled}
+            serviceAvailability={serviceAvailability}
             onOpenFund={() => setIsFundModalOpen(true)}
             onGoBuyNumber={() => setActiveTab('buy-numbers')}
             onOpenRent30Day={() => {
@@ -1773,7 +1834,10 @@ export default function App() {
               setInboxInitialSubTab('rent');
               navigateHomeSection('inbox');
             }}
-            onGoHistory={() => setActiveTab('history')}
+            onGoHistory={() => {
+              void refreshCustomerWorkspace();
+              setActiveTab('history');
+            }}
             onOpenActiveInbox={(channelId) => {
               setOpenedFromHistory(false);
               if (channelId) {
@@ -1797,6 +1861,8 @@ export default function App() {
             onOpenFund={() => setIsFundModalOpen(true)}
             onBackHome={() => navigateHomeSection('dashboard')}
             onCopyToast={showToast}
+            onReportIssue={() => setActiveTab('support')}
+            onOrderCompleted={() => void refreshCustomerWorkspace()}
           />
         )}
 
@@ -1857,6 +1923,7 @@ export default function App() {
             onCopyToast={showToast}
             onGoBuyNumber={() => setActiveTab('buy-numbers')}
             onBackHome={() => navigateHomeSection('dashboard')}
+            onReportIssue={() => setActiveTab('support')}
           />
         )}
 
@@ -1950,6 +2017,9 @@ export default function App() {
                     setHomeSection('dashboard');
                     setActiveTab('home');
                   } else {
+                    if (tab.id === 'history') {
+                      void refreshCustomerWorkspace();
+                    }
                     setActiveTab(tab.id);
                   }
                 }}
@@ -1983,6 +2053,7 @@ export default function App() {
         isOpen={isDrawerOpen}
         activeNumbersCount={activeNumbersCount}
         showGetApp={!isPwaInstalled}
+        serviceAvailability={serviceAvailability}
         onClose={() => setIsDrawerOpen(false)}
         onGoHome={() => navigateHomeSection('dashboard')}
         onGoBuyNumber={() => setActiveTab('buy-numbers')}
@@ -1996,7 +2067,10 @@ export default function App() {
           setInboxInitialSubTab('active');
           navigateHomeSection('inbox');
         }}
-        onGoHistory={() => setActiveTab('history')}
+        onGoHistory={() => {
+          void refreshCustomerWorkspace();
+          setActiveTab('history');
+        }}
         onGoTutorial={() => setActiveTab('tutorial')}
         onGoSupport={() => setActiveTab('support')}
         onGoProfile={() => setActiveTab('profile')}
@@ -2020,6 +2094,7 @@ export default function App() {
         exchangeRateNgn={platformSettings.exchangeRateNgn}
         onClose={() => setIsFundModalOpen(false)}
         onGoSupport={() => setActiveTab('support')}
+        onDepositActivity={() => void refreshCustomerWorkspace()}
       />
 
       <GetAppModal

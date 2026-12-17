@@ -153,6 +153,7 @@ export function buildTweleEmailBrandHeader(marginBottomPx = 22): string {
 
 export function buildTweleEmailShell(params: {
   bodyHtml: string;
+  preheader?: string;
   accentColor?: string;
   footerHtml?: string;
 }): string {
@@ -161,8 +162,12 @@ export function buildTweleEmailShell(params: {
   const footer =
     params.footerHtml ||
     `&copy; ${year} TweleSMS &middot; <a href="https://sms.twele.co" style="color: #64748b; text-decoration: none;">sms.twele.co</a>`;
+  const preheaderHtml = params.preheader
+    ? `<div style="display:none;max-height:0;max-width:0;opacity:0;overflow:hidden;mso-hide:all;font-size:1px;line-height:1px;color:#f8fafc;">${escapeHtml(params.preheader)}${'&nbsp;&zwnj;'.repeat(28)}</div>`
+    : '';
 
   return `
+    ${preheaderHtml}
     <div style="margin: 0; padding: 28px 14px; background-color: #f8fafc; font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; color: #0f172a;">
       <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="max-width: 560px; margin: 0 auto;">
         <tr>
@@ -230,20 +235,16 @@ function buildUserVerificationEmail(params: {
   const safeName = escapeHtml(userName);
   const safeCode = escapeHtml(params.code);
 
-  const subject = 'TweleSMS – Your Account Verification Code';
+  const subject = `${params.code} is your Twele SMS verification code`;
   const text = [
+    `Your Twele SMS verification code is ${params.code}.`,
+    '',
     `Dear ${userName},`,
     '',
     'Welcome to TweleSMS!',
     '',
-    'Thank you for creating an account with us.',
-    '',
-    'To complete your registration and verify your email address, please enter the six-digit verification code below:',
-    '',
-    'YOUR VERIFICATION CODE:',
+    'Enter this 6-digit verification code to confirm your account (expires in 15 minutes):',
     params.code,
-    '',
-    'This code expires in 15 minutes.',
     '',
     'If you did not create a TweleSMS account, you can safely ignore this email.',
     '',
@@ -254,6 +255,7 @@ function buildUserVerificationEmail(params: {
   ].join('\n');
 
   const html = buildTweleEmailShell({
+    preheader: `${params.code} is your Twele SMS verification code. Expires in 15 minutes.`,
     bodyHtml: `
       <p style="font-size: 14px; line-height: 1.6; color: #1e293b; margin: 0 0 12px;">Dear ${safeName},</p>
       <p style="font-size: 15px; line-height: 1.5; color: #0f172a; margin: 0 0 10px; font-weight: 700;">Welcome to TweleSMS!</p>
@@ -285,13 +287,13 @@ function buildStaffVerificationEmail(params: {
 }): { subject: string; text: string; html: string } {
   const safeCode = escapeHtml(params.code);
 
-  const subject = 'TweleSMS – Login Verification';
+  const subject = `${params.code} is your Twele SMS login code`;
   const text = [
+    `Your Twele SMS login verification code is ${params.code}.`,
+    '',
     'Dear Administrator,',
     '',
-    'Enter the 5-digit code below to sign in to your TweleSMS dashboard. It expires in 15 minutes.',
-    '',
-    'YOUR VERIFICATION CODE:',
+    'Enter this 5-digit code to sign in to your TweleSMS dashboard. It expires in 15 minutes:',
     params.code,
     '',
     'If you did not attempt to sign in, please secure your account immediately.',
@@ -301,6 +303,7 @@ function buildStaffVerificationEmail(params: {
   ].join('\n');
 
   const html = buildTweleEmailShell({
+    preheader: `${params.code} is your Twele SMS login verification code. Expires in 15 minutes.`,
     bodyHtml: `
       <p style="font-size: 14px; line-height: 1.6; color: #1e293b; margin: 0 0 12px;">Dear Administrator,</p>
       <p style="font-size: 14px; line-height: 1.6; color: #334155; margin: 0 0 18px;">
@@ -1363,15 +1366,15 @@ function buildPasswordResetEmail(params: {
   const safeName = escapeHtml(personName);
   const safeCode = escapeHtml(params.code);
 
-  const subject = 'TweleSMS – Password Reset Code';
+  const subject = `${params.code} is your Twele SMS password reset code`;
   const text = [
+    `Your Twele SMS password reset code is ${params.code}.`,
+    '',
     `Hello ${personName},`,
     '',
     'We received a request to reset your TweleSMS account password.',
     '',
-    'Enter the 6-digit verification code below inside TweleSMS to choose a new password:',
-    '',
-    'YOUR PASSWORD RESET CODE:',
+    'Enter this 6-digit verification code inside TweleSMS to choose a new password:',
     params.code,
     '',
     'This code expires in 15 minutes.',
@@ -1383,6 +1386,7 @@ function buildPasswordResetEmail(params: {
   ].join('\n');
 
   const html = buildTweleEmailShell({
+    preheader: `${params.code} is your Twele SMS password reset code. Expires in 15 minutes.`,
     bodyHtml: `
       <p style="font-size: 14px; line-height: 1.6; color: #1e293b; margin: 0 0 12px;">Hello ${safeName},</p>
       <p style="font-size: 14px; line-height: 1.6; color: #334155; margin: 0 0 18px;">

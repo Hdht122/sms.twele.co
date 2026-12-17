@@ -1963,12 +1963,43 @@ export async function createPendingCryptoTransaction(input: PendingCryptoTxInput
     amountUsd: input.amountUsd,
     creditAmountNaira: Math.round(input.creditAmountNaira),
     creditAmountKobo: Math.round(input.creditAmountNaira) * 100,
-    ...(input.payCurrency ? { requestedPayCurrency: input.payCurrency } : {}),
+    ...(input.payCurrency ? { requestedPayCurrency: input.payCurrency, payCurrency: input.payCurrency } : {}),
     provider: 'nowpayments',
     status: 'pending',
     createdAt: FieldValue.serverTimestamp(),
     updatedAt: FieldValue.serverTimestamp(),
   });
+}
+
+export async function attachCryptoDepositDetails(
+  orderId: string,
+  details: {
+    paymentId?: string;
+    payAmount?: number;
+    payCurrency?: string;
+    network?: string;
+    payAddress?: string;
+  }
+): Promise<void> {
+  if (!isAdminFirestoreConfigured() || !orderId) return;
+  try {
+    const db = getAdminDb();
+    await db.collection('cryptoTransactions').doc(orderId).set(
+      {
+        ...(details.paymentId ? { paymentId: details.paymentId } : {}),
+        ...(typeof details.payAmount === 'number' && Number.isFinite(details.payAmount)
+          ? { payAmount: details.payAmount }
+          : {}),
+        ...(details.payCurrency ? { payCurrency: details.payCurrency } : {}),
+        ...(details.network ? { network: details.network } : {}),
+        ...(details.payAddress ? { payAddress: details.payAddress } : {}),
+        updatedAt: FieldValue.serverTimestamp(),
+      },
+      { merge: true }
+    );
+  } catch (err) {
+    console.warn('[Crypto] Failed to attach deposit invoice details:', err);
+  }
 }
 
 export async function markCryptoTransactionFailed(orderId: string, reason: string): Promise<void> {
@@ -2638,6 +2669,13 @@ export async function getUserWorkspaceAdmin(uid: string): Promise<{
     status: string;
     fulfillmentLabel?: string | null;
     fulfillmentCode?: string | null;
+    coinSymbol?: string | null;
+    coinNetwork?: string | null;
+    cryptoAmount?: number | null;
+    amountUsd?: number | null;
+    payAddress?: string | null;
+    paymentChannel?: string | null;
+    serviceCategory?: string | null;
     createdAt: string;
   }>;
   platformSettings: {
@@ -2823,30 +2861,161 @@ export async function getUserWorkspaceAdmin(uid: string): Promise<{
     status: string;
     fulfillmentLabel?: string | null;
     fulfillmentCode?: string | null;
+    coinSymbol?: string | null;
+    coinNetwork?: string | null;
+    cryptoAmount?: number | null;
+    amountUsd?: number | null;
+    payAddress?: string | null;
+    paymentChannel?: string | null;
+    serviceCategory?: string | null;
     createdAt: string;
   }> = [];
 
-  for (const p of mapPaymentsFromSnapshots(paystackSnap, monnifySnap, cryptoSnap)) {
-    const providerLabel =
-      p.provider === 'monnify'
-        ? 'Moniepoint Transfer'
-        : p.provider === 'nowpayments'
-          ? 'Crypto Deposit (NOWPayments)'
-          : p.provider === 'paystack_ghana_momo'
-            ? 'Paystack Mobile Money'
-            : 'Paystack Instant Deposit';
-    walletTransactions.push({
-      id: `dep-${p.provider}-${p.id}`,
-      reference: p.reference,
-      kind: 'deposit',
-      direction: 'credit',
-      title: 'Wallet Funding',
-      subtitle: providerLabel,
-      provider: p.provider,
-      amountKobo: p.amountKobo,
-      status: p.status,
-      createdAt: p.createdAt,
-    });
+  const parseCryptoCoinAndNetwork = (
+    rawCurrency: string,
+    rawNetwork?: string | null
+  ): { coinSymbol: string; coinNetwork: string } => {
+    const code = rawCurrency.trim().toLowerCase();
+    const explicitNet = (rawNetwork || '').trim();
+    const resolveNetwork = (fallback: string): string => {
+      if (!explicitNet) return fallback;
+      const lower = explicitNet.toLowerCase();
+      if (lower.includes('trc') || lower === 'trx') return 'TRC20';
+      if (lower.includes('bsc') || lower.includes('bep')) return 'BEP20';
+      if (lower.includes('sol')) return 'Solana';
+      if (lower.includes('erc') || lower === 'eth') return 'ERC20';
+      if (lower.includes('ltc')) return 'Litecoin';
+      return explicitNet.toUpperCase();
+    };
+
+    if (code.startsWith('usdt')) {
+      const inferred = code.includes('trc')
+        ? 'TRC20'
+        : code.includes('bsc') || code.includes('bep')
+          ? 'BEP20'
+          : code.includes('sol')
+            ? 'Solana'
+            : code.includes('erc')
+              ? 'ERC20'
+              : 'TRC20';
+      return { coinSymbol: 'USDT', coinNetwork: resolveNetwork(inferred) };
+    }
+    if (code.startsWith('usdc')) {
+      const inferred = code.includes('sol')
+        ? 'Solana'
+        : code.includes('bsc') || code.includes('bep')
+          ? 'BEP20'
+          : code.includes('erc')
+            ? 'ERC20'
+            : 'BEP20';
+      return { coinSymbol: 'USDC', coinNetwork: resolveNetwork(inferred) };
+    }
+    if (code === 'ltc' || code.includes('litecoin')) {
+      return { coinSymbol: 'LTC', coinNetwork: resolveNetwork('Litecoin') };
+    }
+    if (code === 'btc' || code.includes('bitcoin')) {
+      return { coinSymbol: 'BTC', coinNetwork: resolveNetwork('Bitcoin') };
+    }
+    return {
+      coinSymbol: (rawCurrency || 'USDT').trim().toUpperCase(),
+      coinNetwork: resolveNetwork('Crypto'),
+    };
+  };
+
+  if (paystackSnap) {
+    for (const docSnap of paystackSnap.docs) {
+      const d = docSnap.data() || {};
+      const isMomo = d.provider === 'paystack_ghana_momo';
+      const amountNaira = Number(d.creditAmountNaira ?? d.amountNaira ?? 0) || 0;
+      const amountKobo =
+        Number(d.creditAmountKobo ?? d.amountKobo ?? Math.round(amountNaira * 100)) || 0;
+      const reference = String(d.reference || docSnap.id);
+      const status = String(d.status || 'pending');
+      const createdAt = tsToIsoAdmin(d.creditedAt || d.createdAt);
+      walletTransactions.push({
+        id: `dep-${isMomo ? 'momo' : 'paystack'}-${docSnap.id}`,
+        reference,
+        kind: 'deposit',
+        direction: 'credit',
+        title: isMomo ? 'Ghana Mobile Money' : 'Paystack Deposit',
+        subtitle: isMomo
+          ? d.amountGhs
+            ? `GH₵${Number(d.amountGhs).toLocaleString()} · Mobile Money`
+            : 'Paystack Mobile Money'
+          : 'Paystack Instant Deposit',
+        provider: isMomo ? 'paystack_ghana_momo' : 'paystack',
+        amountKobo,
+        status,
+        paymentChannel: isMomo ? 'Ghana Mobile Money' : 'Paystack',
+        createdAt,
+      });
+    }
+  }
+
+  if (monnifySnap) {
+    for (const docSnap of monnifySnap.docs) {
+      const d = docSnap.data() || {};
+      const amountNaira = Number(d.amountNaira ?? 0) || 0;
+      const amountKobo = Number(d.amountKobo ?? Math.round(amountNaira * 100)) || 0;
+      const reference = String(d.transactionReference || d.paymentReference || docSnap.id);
+      const status = String(d.status || 'success');
+      const createdAt = tsToIsoAdmin(d.creditedAt || d.createdAt);
+      walletTransactions.push({
+        id: `dep-monnify-${docSnap.id}`,
+        reference,
+        kind: 'deposit',
+        direction: 'credit',
+        title: 'Moniepoint Transfer',
+        subtitle: 'Bank Transfer Deposit',
+        provider: 'monnify',
+        amountKobo,
+        status,
+        paymentChannel: 'Moniepoint Transfer',
+        createdAt,
+      });
+    }
+  }
+
+  if (cryptoSnap) {
+    for (const docSnap of cryptoSnap.docs) {
+      const d = docSnap.data() || {};
+      const amountNaira = Number(d.creditAmountNaira ?? 0) || 0;
+      const amountKobo = Number(d.creditAmountKobo ?? Math.round(amountNaira * 100)) || 0;
+      const rawCurrency = String(d.payCurrency || d.requestedPayCurrency || 'usdttrc20');
+      const rawNetwork = typeof d.network === 'string' ? d.network : null;
+      const { coinSymbol, coinNetwork } = parseCryptoCoinAndNetwork(rawCurrency, rawNetwork);
+      const rawCryptoAmt = Number(d.actuallyPaid ?? d.payAmount ?? d.amountUsd ?? 0);
+      const cryptoAmount = Number.isFinite(rawCryptoAmt) && rawCryptoAmt > 0 ? rawCryptoAmt : null;
+      const rawUsd = Number(d.amountUsd ?? d.priceAmountUsd ?? 0);
+      const amountUsd = Number.isFinite(rawUsd) && rawUsd > 0 ? rawUsd : null;
+      const payAddress = typeof d.payAddress === 'string' && d.payAddress.trim() ? d.payAddress.trim() : null;
+      const reference = String(d.orderId || docSnap.id);
+      const status = String(d.status || 'pending');
+      const createdAt = tsToIsoAdmin(d.creditedAt || d.createdAt);
+
+      const cryptoAmtLabel = cryptoAmount
+        ? `${Number(cryptoAmount.toFixed(4))} ${coinSymbol}`
+        : coinSymbol;
+
+      walletTransactions.push({
+        id: `dep-crypto-${docSnap.id}`,
+        reference,
+        kind: 'deposit',
+        direction: 'credit',
+        title: `${coinSymbol} Deposit`,
+        subtitle: `${cryptoAmtLabel} · ${coinNetwork}`,
+        provider: 'nowpayments',
+        amountKobo,
+        status,
+        coinSymbol,
+        coinNetwork,
+        cryptoAmount,
+        amountUsd,
+        payAddress,
+        paymentChannel: `${coinSymbol} (${coinNetwork})`,
+        createdAt,
+      });
+    }
   }
 
   if (serviceOrdersSnap) {
@@ -2864,6 +3033,7 @@ export async function getUserWorkspaceAdmin(uid: string): Promise<{
         status: String(d.status || 'processing'),
         fulfillmentLabel: d.fulfillmentLabel ? String(d.fulfillmentLabel) : null,
         fulfillmentCode: d.fulfillmentCode ? String(d.fulfillmentCode) : null,
+        serviceCategory: d.kind ? String(d.kind) : null,
         createdAt: tsToIsoAdmin(d.createdAt),
       });
     }

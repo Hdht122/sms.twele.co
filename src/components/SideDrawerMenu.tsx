@@ -1,10 +1,14 @@
 import {
   CalendarClock,
+  CreditCard,
   Download,
   FileText,
+  Gamepad2,
+  Gift,
   Headphones,
   LayoutGrid,
   MessageSquareText,
+  Plane,
   PlaySquare,
   Receipt,
   Smartphone,
@@ -17,6 +21,7 @@ interface SideDrawerMenuProps {
   isOpen: boolean;
   activeNumbersCount: number;
   showGetApp?: boolean;
+  serviceAvailability?: Partial<Record<DigitalServiceKind, boolean>>;
   onClose: () => void;
   onGoHome: () => void;
   onGoBuyNumber: () => void;
@@ -34,6 +39,7 @@ export function SideDrawerMenu({
   isOpen,
   activeNumbersCount,
   showGetApp = false,
+  serviceAvailability,
   onClose,
   onGoHome,
   onGoBuyNumber,
@@ -136,7 +142,15 @@ export function SideDrawerMenu({
             {navItem('Rent 30-Day Number', CalendarClock, onOpenRent30Day)}
             {navItem('Active Inbox', Smartphone, onOpenActiveInbox, activeNumbersCount)}
             {navItem('Airtime, Data & Bills', Receipt, () => onOpenDigitalService('airtime-bills'))}
-            {navItem('Number History', FileText, onGoHistory)}
+            {serviceAvailability?.['virtual-card'] &&
+              navItem('Virtual Cards', CreditCard, () => onOpenDigitalService('virtual-card'))}
+            {serviceAvailability?.['game-topup'] &&
+              navItem('Game Top-Up', Gamepad2, () => onOpenDigitalService('game-topup'))}
+            {serviceAvailability?.['gift-card'] &&
+              navItem('Gift Cards', Gift, () => onOpenDigitalService('gift-card'))}
+            {serviceAvailability?.['travel-esim'] &&
+              navItem('Travel eSIM', Plane, () => onOpenDigitalService('travel-esim'))}
+            {navItem('History', FileText, onGoHistory)}
             {navItem('Tutorial', PlaySquare, onGoTutorial)}
             {navItem('Support', Headphones, onGoSupport)}
             {navItem('Profile', User, onGoProfile)}

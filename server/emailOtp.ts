@@ -95,20 +95,16 @@ function buildVerificationEmailContent(code: string, recipientName: string): {
   const safeName = escapeHtml(userName);
   const safeCode = escapeHtml(code);
 
-  const subject = 'TweleSMS – Your Account Verification Code';
+  const subject = `${code} is your Twele SMS verification code`;
   const text = [
+    `Your Twele SMS verification code is ${code}.`,
+    '',
     `Dear ${userName},`,
     '',
     'Welcome to TweleSMS!',
     '',
-    'Thank you for creating an account with us.',
-    '',
-    'To complete your registration and verify your email address, please enter the six-digit verification code below:',
-    '',
-    'YOUR VERIFICATION CODE:',
+    'Enter this 6-digit verification code to verify your email address (expires in 15 minutes):',
     code,
-    '',
-    'This code expires in 15 minutes.',
     '',
     'If you did not create a TweleSMS account, you can safely ignore this email.',
     '',
@@ -119,6 +115,7 @@ function buildVerificationEmailContent(code: string, recipientName: string): {
   ].join('\n');
 
   const html = buildTweleEmailShell({
+    preheader: `${code} is your Twele SMS verification code. Expires in 15 minutes.`,
     bodyHtml: `
       <p style="font-size: 14px; line-height: 1.6; color: #1e293b; margin: 0 0 12px;">Dear ${safeName},</p>
       <p style="font-size: 15px; line-height: 1.5; color: #0f172a; margin: 0 0 10px; font-weight: 700;">Welcome to TweleSMS!</p>

@@ -86,6 +86,13 @@ export interface WalletTransactionRecord {
   status: string;
   fulfillmentLabel?: string | null;
   fulfillmentCode?: string | null;
+  coinSymbol?: string | null;
+  coinNetwork?: string | null;
+  cryptoAmount?: number | null;
+  amountUsd?: number | null;
+  payAddress?: string | null;
+  paymentChannel?: string | null;
+  serviceCategory?: string | null;
   createdAt: string;
 }
 

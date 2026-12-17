@@ -1,32 +1,19 @@
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 import {
   AlertTriangle,
   ArrowDownLeft,
-  Check,
-  Copy,
   CreditCard,
   ExternalLink,
-  Landmark,
-  Loader2,
   RefreshCw,
   Server,
-  Wallet,
   X,
 } from 'lucide-react';
-import { authedFetchJson } from '../../lib/authedFetch';
 import { formatNaira } from '../../lib/catalog';
 import type {
   OwnerPayoutRequestRecord,
   ProviderHealthEntry,
   ProviderLowFundsAlert,
 } from './adminTypes';
-
-interface MoniepointAccountInfo {
-  accountNumber: string;
-  accountName: string;
-  bankName: string;
-  accountReference: string;
-}
 
 interface OwnerReceiveTopUpModalProps {
   isOpen: boolean;
@@ -75,64 +62,17 @@ function formatShortTime(iso: string | null): string {
 export function OwnerReceiveTopUpModal({
   isOpen,
   ownerBalanceKobo,
-  ownerName,
-  ownerEmail,
-  bankNamePreference,
   providers,
   lowFundsAlerts,
   isRefreshingProviders,
-  recentPayouts = [],
   onRefreshProviders,
   onDismissLowFundsAlert,
   onOpenPaystackCryptoTopUp,
-  onCopyText,
   onClose,
 }: OwnerReceiveTopUpModalProps) {
-  const [receiveAccount, setReceiveAccount] = useState<MoniepointAccountInfo | null>(null);
-  const [monnifyConfigured, setMonnifyConfigured] = useState(true);
-  const [isLoadingBank, setIsLoadingBank] = useState(false);
-  const [copiedKey, setCopiedKey] = useState<string | null>(null);
   const [dismissingProvider, setDismissingProvider] = useState<string | null>(null);
 
-  useEffect(() => {
-    if (!isOpen) return;
-    let active = true;
-    setIsLoadingBank(true);
-    void authedFetchJson<{
-      configured?: boolean;
-      account?: MoniepointAccountInfo | null;
-    }>('/api/monnify/account')
-      .then(({ res, data }) => {
-        if (!active) return;
-        if (res.ok) {
-          setMonnifyConfigured(data.configured !== false);
-          setReceiveAccount(data.account || null);
-        }
-      })
-      .catch(() => {
-        if (active) setReceiveAccount(null);
-      })
-      .finally(() => {
-        if (active) setIsLoadingBank(false);
-      });
-    return () => {
-      active = false;
-    };
-  }, [isOpen]);
-
   if (!isOpen) return null;
-
-  const latestPayoutBank = recentPayouts.find(
-    (p) => p.accountNumber && p.bankName && p.accountName
-  );
-
-  const handleCopy = (key: string, value: string, label: string) => {
-    onCopyText(value, label);
-    setCopiedKey(key);
-    window.setTimeout(() => {
-      setCopiedKey((prev) => (prev === key ? null : prev));
-    }, 1800);
-  };
 
   return (
     <div
@@ -177,7 +117,7 @@ export function OwnerReceiveTopUpModal({
           </button>
         </div>
 
-        <div className="p-4 sm:p-5 space-y-5">
+        <div className="p-4 sm:p-5 space-y-4 pb-[max(1.5rem,env(safe-area-inset-bottom))]">
           {/* Active Low-Funds Urgent Banners */}
           {lowFundsAlerts.length > 0 && (
             <section className="space-y-2.5">
@@ -220,7 +160,7 @@ export function OwnerReceiveTopUpModal({
             </section>
           )}
 
-          {/* SECTION 1: Live Upstream Provider Balances */}
+          {/* Live Upstream Provider Balances */}
           <section className="bg-white border border-purple-100/90 rounded-3xl p-4 shadow-xs space-y-3.5">
             <div className="flex items-center justify-between gap-2">
               <div className="flex items-center gap-2 min-w-0">
@@ -325,157 +265,15 @@ export function OwnerReceiveTopUpModal({
             </div>
           </section>
 
-          {/* SECTION 2: Owner Bank Receive Details */}
-          <section className="bg-white border border-purple-100/90 rounded-3xl p-4 shadow-xs space-y-3.5">
-            <div className="flex items-center justify-between gap-2">
-              <div className="flex items-center gap-2 min-w-0">
-                <Landmark className="w-4 h-4 text-[#7C3AED] shrink-0" />
-                <h3 className="text-sm font-extrabold text-slate-900 font-display truncate">
-                  Owner Bank Receive Details
-                </h3>
-              </div>
-              <span className="px-2 py-0.5 rounded-lg bg-purple-50 text-[#6D28D9] text-[10px] font-bold">
-                {bankNamePreference}
-              </span>
-            </div>
-
-            {isLoadingBank ? (
-              <div className="py-5 flex items-center justify-center gap-2 text-xs text-slate-500">
-                <Loader2 className="w-4 h-4 animate-spin text-[#7C3AED]" />
-                <span>Loading Owner bank receive account...</span>
-              </div>
-            ) : receiveAccount ? (
-              <div className="rounded-2xl bg-[#F8F7FD] border border-purple-200/80 p-3.5 space-y-2.5">
-                <div className="flex items-center justify-between gap-2">
-                  <div>
-                    <div className="text-[10px] font-bold uppercase tracking-wider text-slate-500">
-                      Dedicated Bank
-                    </div>
-                    <div className="text-sm font-extrabold text-slate-900">
-                      {receiveAccount.bankName}
-                    </div>
-                  </div>
-                  <span className="px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800 text-[10px] font-bold">
-                    Auto-Credit
-                  </span>
-                </div>
-
-                <div className="flex items-center justify-between gap-2 bg-white border border-purple-100 rounded-xl px-3 py-2.5">
-                  <div className="min-w-0">
-                    <div className="text-[10px] font-semibold text-slate-500">Account Number</div>
-                    <div className="text-base font-extrabold font-mono tracking-wider text-[#6D28D9] tabular-nums">
-                      {receiveAccount.accountNumber}
-                    </div>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() =>
-                      handleCopy('monnify-acct', receiveAccount.accountNumber, 'Account number')
-                    }
-                    className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-[#7C3AED] hover:bg-[#6D28D9] text-white text-xs font-bold shrink-0 cursor-pointer"
-                  >
-                    {copiedKey === 'monnify-acct' ? (
-                      <>
-                        <Check className="w-3.5 h-3.5" />
-                        <span>Copied</span>
-                      </>
-                    ) : (
-                      <>
-                        <Copy className="w-3.5 h-3.5" />
-                        <span>Copy</span>
-                      </>
-                    )}
-                  </button>
-                </div>
-
-                <div className="flex items-center justify-between gap-2 text-xs">
-                  <span className="text-slate-500">Account Name</span>
-                  <span className="font-bold text-slate-900 truncate">
-                    {receiveAccount.accountName || ownerName}
-                  </span>
-                </div>
-              </div>
-            ) : latestPayoutBank ? (
-              <div className="rounded-2xl bg-[#F8F7FD] border border-purple-200/80 p-3.5 space-y-2.5">
-                <div className="flex items-center justify-between gap-2">
-                  <div>
-                    <div className="text-[10px] font-bold uppercase tracking-wider text-slate-500">
-                      Owner Linked Bank
-                    </div>
-                    <div className="text-sm font-extrabold text-slate-900">
-                      {latestPayoutBank.bankName}
-                    </div>
-                  </div>
-                  <span className="px-2 py-0.5 rounded-full bg-purple-100 text-[#6D28D9] text-[10px] font-bold">
-                    Verified
-                  </span>
-                </div>
-
-                <div className="flex items-center justify-between gap-2 bg-white border border-purple-100 rounded-xl px-3 py-2.5">
-                  <div className="min-w-0">
-                    <div className="text-[10px] font-semibold text-slate-500">Account Number</div>
-                    <div className="text-base font-extrabold font-mono tracking-wider text-[#6D28D9] tabular-nums">
-                      {latestPayoutBank.accountNumber}
-                    </div>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() =>
-                      handleCopy(
-                        'payout-acct',
-                        latestPayoutBank.accountNumber,
-                        'Owner account number'
-                      )
-                    }
-                    className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-[#7C3AED] hover:bg-[#6D28D9] text-white text-xs font-bold shrink-0 cursor-pointer"
-                  >
-                    {copiedKey === 'payout-acct' ? (
-                      <>
-                        <Check className="w-3.5 h-3.5" />
-                        <span>Copied</span>
-                      </>
-                    ) : (
-                      <>
-                        <Copy className="w-3.5 h-3.5" />
-                        <span>Copy</span>
-                      </>
-                    )}
-                  </button>
-                </div>
-
-                <div className="flex items-center justify-between gap-2 text-xs">
-                  <span className="text-slate-500">Account Name</span>
-                  <span className="font-bold text-slate-900 truncate">
-                    {latestPayoutBank.accountName}
-                  </span>
-                </div>
-              </div>
-            ) : (
-              <div className="rounded-2xl bg-slate-50 border border-slate-200/80 p-3.5 space-y-2">
-                <div className="flex items-center gap-2 text-xs font-bold text-slate-800">
-                  <Wallet className="w-4 h-4 text-[#7C3AED]" />
-                  <span>
-                    {monnifyConfigured
-                      ? 'No dedicated bank account generated yet'
-                      : 'Moniepoint virtual account not yet configured on host'}
-                  </span>
-                </div>
-                <p className="text-[11px] text-slate-500 leading-relaxed">
-                  Owner account ({ownerEmail}) can receive instant NGN deposits via Paystack or
-                  Crypto below, or generate a Moniepoint bank account once Monnify keys are live.
-                </p>
-              </div>
-            )}
-
-            <button
-              type="button"
-              onClick={onOpenPaystackCryptoTopUp}
-              className="w-full min-h-[44px] py-2.5 px-4 rounded-2xl bg-[#7C3AED] hover:bg-[#6D28D9] text-white text-xs sm:text-sm font-bold shadow-sm flex items-center justify-center gap-2 cursor-pointer"
-            >
-              <CreditCard className="w-4 h-4" />
-              <span>Deposit via Paystack or Crypto</span>
-            </button>
-          </section>
+          {/* Direct Paystack / Crypto Deposit CTA (Owner Bank Receive box removed per user request) */}
+          <button
+            type="button"
+            onClick={onOpenPaystackCryptoTopUp}
+            className="w-full min-h-[48px] py-3 px-4 rounded-2xl bg-[#7C3AED] hover:bg-[#6D28D9] text-white text-sm font-bold shadow-sm flex items-center justify-center gap-2 cursor-pointer"
+          >
+            <CreditCard className="w-4 h-4" />
+            <span>Deposit via Paystack or Crypto</span>
+          </button>
         </div>
       </div>
     </div>

@@ -7,13 +7,14 @@ import {
   Copy,
   History,
   Receipt,
-  Smartphone,
-  Wallet,
-  Zap,
 } from 'lucide-react';
 import { COUNTRY_OPTIONS, formatNaira } from '../lib/catalog';
 import { formatRelativeTime } from '../lib/codeExtractor';
-import { OrderReceiptModal, ServiceBrandLogo } from './OrderReceiptModal';
+import {
+  OrderReceiptModal,
+  ServiceBrandLogo,
+  WalletTransactionReceiptModal,
+} from './OrderReceiptModal';
 import type { OrderRecord, VerificationMessage, WalletTransactionRecord } from '../types';
 
 type HistoryFilter = 'all' | 'sms' | 'deposits' | 'bills';
@@ -26,6 +27,7 @@ interface OrderHistoryViewProps {
   onCopyToast: (msg: string) => void;
   onGoBuyNumber: () => void;
   onBackHome?: () => void;
+  onReportIssue?: () => void;
 }
 
 type UnifiedHistoryItem =
@@ -40,9 +42,11 @@ export function OrderHistoryView({
   onCopyToast,
   onGoBuyNumber,
   onBackHome,
+  onReportIssue,
 }: OrderHistoryViewProps) {
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [receiptOrder, setReceiptOrder] = useState<OrderRecord | null>(null);
+  const [receiptWalletTx, setReceiptWalletTx] = useState<WalletTransactionRecord | null>(null);
   const [filter, setFilter] = useState<HistoryFilter>('all');
 
   const handleCopy = (e: React.MouseEvent, id: string, text: string, label: string) => {
@@ -188,47 +192,53 @@ export function OrderHistoryView({
               const isSuccess =
                 normStatus === 'success' ||
                 normStatus === 'completed' ||
-                normStatus === 'credited';
-              const isRefunded = normStatus === 'refunded' || normStatus === 'failed';
+                normStatus === 'credited' ||
+                normStatus === 'finished' ||
+                normStatus === 'confirmed';
+              const isFailed = normStatus === 'failed' || normStatus === 'expired';
+              const isRefunded = normStatus === 'refunded';
               const statusLabel = isSuccess
                 ? isCredit
                   ? 'Credited'
                   : 'Successful'
-                : normStatus === 'refunded'
+                : isRefunded
                   ? 'Refunded'
-                  : normStatus === 'failed'
-                    ? 'Failed'
-                    : 'Pending';
+                  : isFailed
+                    ? normStatus === 'expired'
+                      ? 'Expired'
+                      : 'Failed'
+                    : normStatus === 'confirming' || normStatus === 'sending'
+                      ? 'Confirming'
+                      : 'Pending';
               const statusClass = isSuccess
                 ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
                 : isRefunded
                   ? 'bg-[#F5F3FF] text-[#6D28D9] border-[#DDD6FE]'
-                  : 'bg-amber-50 text-amber-800 border-amber-200';
+                  : isFailed
+                    ? 'bg-rose-50 text-rose-700 border-rose-200'
+                    : 'bg-amber-50 text-amber-800 border-amber-200';
 
               return (
                 <div
                   key={tx.id}
-                  className="bg-white border border-slate-200 shadow-xs rounded-2xl p-4 space-y-3"
+                  onClick={() => setReceiptWalletTx(tx)}
+                  role="button"
+                  tabIndex={0}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' || e.key === ' ') {
+                      e.preventDefault();
+                      setReceiptWalletTx(tx);
+                    }
+                  }}
+                  className="bg-white/95 backdrop-blur-xs hover:border-[#7C3AED] border border-purple-100/80 shadow-xs rounded-2xl p-4 space-y-3 transition-colors cursor-pointer"
                 >
                   <div className="flex items-start justify-between gap-3">
                     <div className="flex items-start gap-3 min-w-0">
-                      <div
-                        className={`w-10 h-10 rounded-xl flex items-center justify-center shrink-0 ${
-                          isCredit
-                            ? 'bg-emerald-50 text-emerald-600'
-                            : 'bg-[#F5F3FF] text-[#7C3AED]'
-                        }`}
-                      >
-                        {isCredit ? (
-                          <ArrowDownLeft className="w-5 h-5" />
-                        ) : tx.title.toLowerCase().includes('electr') ? (
-                          <Zap className="w-5 h-5" />
-                        ) : tx.kind === 'bill' ? (
-                          <Smartphone className="w-5 h-5" />
-                        ) : (
-                          <Wallet className="w-5 h-5" />
-                        )}
-                      </div>
+                      <ServiceBrandLogo
+                        serviceName={`${tx.coinSymbol || ''} ${tx.paymentChannel || ''} ${tx.title} ${tx.subtitle} ${tx.serviceCategory || ''}`.trim()}
+                        size={40}
+                        shape="circle"
+                      />
                       <div className="min-w-0">
                         <div className="text-sm font-bold text-slate-900 truncate">{tx.title}</div>
                         <div className="text-xs text-slate-500 truncate">{tx.subtitle}</div>
@@ -461,6 +471,16 @@ export function OrderHistoryView({
           otpMessage={activeReceiptMessage}
           onClose={() => setReceiptOrder(null)}
           onCopyToast={onCopyToast}
+          onReportIssue={onReportIssue}
+        />
+      )}
+
+      {receiptWalletTx && (
+        <WalletTransactionReceiptModal
+          transaction={receiptWalletTx}
+          onClose={() => setReceiptWalletTx(null)}
+          onCopyToast={onCopyToast}
+          onReportIssue={onReportIssue}
         />
       )}
     </div>

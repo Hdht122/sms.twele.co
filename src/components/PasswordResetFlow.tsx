@@ -11,6 +11,7 @@ import {
   RefreshCw,
 } from 'lucide-react';
 import { resolveEmailFromIdentifier } from '../lib/usernameAuth';
+import { OtpCodeInput } from './OtpCodeInput';
 
 interface PasswordResetFlowProps {
   initialIdentifier?: string;
@@ -42,7 +43,7 @@ export function PasswordResetFlow({
     lockedEmail ? lockedEmail.trim().toLowerCase() : ''
   );
 
-  const [digits, setDigits] = useState<string[]>(['', '', '', '', '', '']);
+  const [codeValue, setCodeValue] = useState('');
   const [newPassword, setNewPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
   const [showNewPassword, setShowNewPassword] = useState(false);
@@ -54,7 +55,6 @@ export function PasswordResetFlow({
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [infoMessage, setInfoMessage] = useState<string | null>(null);
 
-  const inputRefs = useRef<Array<HTMLInputElement | null>>([null, null, null, null, null, null]);
   const hasAutoSentRef = useRef(false);
 
   useEffect(() => {
@@ -107,12 +107,11 @@ export function PasswordResetFlow({
         setStep('verify');
         setCooldown(typeof data.cooldownSeconds === 'number' ? data.cooldownSeconds : 60);
         if (isResend) {
-          setDigits(['', '', '', '', '', '']);
+          setCodeValue('');
           setInfoMessage(`A new 6-digit reset code has been sent to ${maskEmailAddress(cleanEmail)}.`);
         } else {
           setInfoMessage(`We sent a 6-digit reset code to ${maskEmailAddress(cleanEmail)}.`);
         }
-        window.setTimeout(() => inputRefs.current[0]?.focus(), 80);
         return true;
       } catch {
         setErrorMessage('Network error while sending reset code. Please check your connection.');
@@ -155,74 +154,10 @@ export function PasswordResetFlow({
     }
   };
 
-  const handleDigitChange = (index: number, raw: string) => {
-    const cleaned = raw.replace(/\D/g, '');
-    if (!cleaned) {
-      const next = [...digits];
-      next[index] = '';
-      setDigits(next);
-      setErrorMessage(null);
-      return;
-    }
-
-    if (cleaned.length > 1) {
-      const next = [...digits];
-      for (let i = 0; i < 6; i += 1) {
-        if (cleaned[i]) next[i] = cleaned[i];
-      }
-      setDigits(next);
-      setErrorMessage(null);
-      inputRefs.current[Math.min(cleaned.length, 5)]?.focus();
-      return;
-    }
-
-    const next = [...digits];
-    next[index] = cleaned;
-    setDigits(next);
-    setErrorMessage(null);
-    if (index < 5) {
-      inputRefs.current[index + 1]?.focus();
-    }
-  };
-
-  const handleDigitKeyDown = (index: number, e: React.KeyboardEvent<HTMLInputElement>) => {
-    if (e.key === 'Backspace') {
-      if (digits[index]) {
-        const next = [...digits];
-        next[index] = '';
-        setDigits(next);
-        e.preventDefault();
-      } else if (index > 0) {
-        const next = [...digits];
-        next[index - 1] = '';
-        setDigits(next);
-        inputRefs.current[index - 1]?.focus();
-        e.preventDefault();
-      }
-    } else if (e.key === 'ArrowLeft' && index > 0) {
-      inputRefs.current[index - 1]?.focus();
-    } else if (e.key === 'ArrowRight' && index < 5) {
-      inputRefs.current[index + 1]?.focus();
-    }
-  };
-
-  const handlePaste = (e: React.ClipboardEvent<HTMLInputElement>) => {
-    const pasted = e.clipboardData.getData('text').replace(/\D/g, '').slice(0, 6);
-    if (!pasted) return;
-    e.preventDefault();
-    const next = ['', '', '', '', '', ''];
-    for (let i = 0; i < pasted.length; i += 1) {
-      next[i] = pasted[i];
-    }
-    setDigits(next);
-    setErrorMessage(null);
-    inputRefs.current[Math.min(pasted.length, 5)]?.focus();
-  };
-
   const handleConfirmSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setErrorMessage(null);
-    const fullCode = digits.join('');
+    const fullCode = codeValue.trim();
 
     if (!/^\d{6}$/.test(fullCode)) {
       setErrorMessage('Please enter all 6 digits from your email.');
@@ -364,32 +299,18 @@ export function PasswordResetFlow({
           >
             Verification Code
           </label>
-          <div className="flex items-center justify-center gap-2">
-            {digits.map((digit, index) => (
-              <input
-                key={index}
-                id={index === 0 ? 'reset-otp-0' : undefined}
-                ref={(el) => {
-                  inputRefs.current[index] = el;
-                }}
-                type="text"
-                inputMode="numeric"
-                pattern="[0-9]*"
-                maxLength={6}
-                autoComplete={index === 0 ? 'one-time-code' : 'off'}
-                aria-label={`Reset code digit ${index + 1}`}
-                value={digit}
-                disabled={isConfirming}
-                onChange={(e) => handleDigitChange(index, e.target.value)}
-                onKeyDown={(e) => handleDigitKeyDown(index, e)}
-                onPaste={handlePaste}
-                onFocus={(e) => e.currentTarget.select()}
-                className="w-11 h-13 rounded-2xl border-2 border-slate-200 focus:border-[#7C3AED] focus:ring-4 focus:ring-purple-500/15 bg-slate-50 focus:bg-white text-center text-lg font-mono font-bold text-slate-900 outline-none transition-all disabled:opacity-50"
-              />
-            ))}
-          </div>
+          <OtpCodeInput
+            id="reset-otp-0"
+            length={6}
+            value={codeValue}
+            disabled={isConfirming}
+            onChange={(next) => {
+              setCodeValue(next);
+              setErrorMessage(null);
+            }}
+          />
           <p className="text-center text-[11px] text-slate-500">
-            Code expires in 15 minutes.
+            Check your notification banner or tap the code above your keyboard. Expires in 15 minutes.
           </p>
         </div>
 
@@ -482,7 +403,7 @@ export function PasswordResetFlow({
 
         <button
           type="submit"
-          disabled={isConfirming || digits.join('').length !== 6}
+          disabled={isConfirming || codeValue.length !== 6}
           className="w-full min-h-[46px] py-3 px-4 rounded-2xl bg-[#7C3AED] hover:bg-[#6D28D9] disabled:opacity-50 text-white text-sm font-bold shadow-md shadow-purple-500/20 flex items-center justify-center gap-2 cursor-pointer transition-colors"
         >
           {isConfirming ? (

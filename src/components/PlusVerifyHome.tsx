@@ -25,6 +25,7 @@ interface PlusVerifyHomeProps {
   userProfile: UserProfile;
   activeChannels: Channel[];
   showGetApp?: boolean;
+  serviceAvailability?: Partial<Record<DigitalServiceKind, boolean>>;
   onOpenFund: () => void;
   onGoBuyNumber: () => void;
   onOpenRent30Day: () => void;
@@ -38,6 +39,7 @@ export function PlusVerifyHome({
   userProfile,
   activeChannels,
   showGetApp = true,
+  serviceAvailability,
   onOpenFund,
   onGoBuyNumber,
   onOpenRent30Day,
@@ -183,65 +185,70 @@ export function PlusVerifyHome({
             </span>
           </button>
 
-          <div
-            aria-disabled="true"
-            className="relative flex flex-col items-center text-center gap-2 p-2.5 rounded-2xl opacity-50 grayscale cursor-not-allowed select-none"
-          >
-            <span className="absolute top-1 right-1 px-1.5 py-0.5 rounded-md text-[8px] font-bold uppercase tracking-wide bg-slate-200 text-slate-600">
-              Coming Soon
-            </span>
-            <div className="w-12 h-12 rounded-2xl bg-slate-100 text-slate-400 flex items-center justify-center">
-              <CreditCard className="w-5 h-5" />
-            </div>
-            <span className="text-[11px] font-semibold text-slate-500 leading-tight">
-              Virtual Cards
-            </span>
-          </div>
-
-          <div
-            aria-disabled="true"
-            className="relative flex flex-col items-center text-center gap-2 p-2.5 rounded-2xl opacity-50 grayscale cursor-not-allowed select-none"
-          >
-            <span className="absolute top-1 right-1 px-1.5 py-0.5 rounded-md text-[8px] font-bold uppercase tracking-wide bg-slate-200 text-slate-600">
-              Coming Soon
-            </span>
-            <div className="w-12 h-12 rounded-2xl bg-slate-100 text-slate-400 flex items-center justify-center">
-              <Gamepad2 className="w-5 h-5" />
-            </div>
-            <span className="text-[11px] font-semibold text-slate-500 leading-tight">
-              Game Top-Up
-            </span>
-          </div>
-
-          <div
-            aria-disabled="true"
-            className="relative flex flex-col items-center text-center gap-2 p-2.5 rounded-2xl opacity-50 grayscale cursor-not-allowed select-none"
-          >
-            <span className="absolute top-1 right-1 px-1.5 py-0.5 rounded-md text-[8px] font-bold uppercase tracking-wide bg-slate-200 text-slate-600">
-              Coming Soon
-            </span>
-            <div className="w-12 h-12 rounded-2xl bg-slate-100 text-slate-400 flex items-center justify-center">
-              <Gift className="w-5 h-5" />
-            </div>
-            <span className="text-[11px] font-semibold text-slate-500 leading-tight">
-              Gift Cards
-            </span>
-          </div>
-
-          <div
-            aria-disabled="true"
-            className="relative flex flex-col items-center text-center gap-2 p-2.5 rounded-2xl opacity-50 grayscale cursor-not-allowed select-none"
-          >
-            <span className="absolute top-1 right-1 px-1.5 py-0.5 rounded-md text-[8px] font-bold uppercase tracking-wide bg-slate-200 text-slate-600">
-              Coming Soon
-            </span>
-            <div className="w-12 h-12 rounded-2xl bg-slate-100 text-slate-400 flex items-center justify-center">
-              <Plane className="w-5 h-5" />
-            </div>
-            <span className="text-[11px] font-semibold text-slate-500 leading-tight">
-              eSIM
-            </span>
-          </div>
+          {(
+            [
+              {
+                id: 'virtual-card' as const,
+                label: 'Virtual Cards',
+                Icon: CreditCard,
+                tint: 'bg-[#EFF6FF] text-[#2563EB]',
+              },
+              {
+                id: 'game-topup' as const,
+                label: 'Game Top-Up',
+                Icon: Gamepad2,
+                tint: 'bg-[#FEF2F2] text-[#DC2626]',
+              },
+              {
+                id: 'gift-card' as const,
+                label: 'Gift Cards',
+                Icon: Gift,
+                tint: 'bg-[#FDF4FF] text-[#C026D3]',
+              },
+              {
+                id: 'travel-esim' as const,
+                label: 'eSIM',
+                Icon: Plane,
+                tint: 'bg-[#ECFEFF] text-[#0891B2]',
+              },
+            ] as const
+          ).map(({ id, label, Icon, tint }) => {
+            const isUnlocked = Boolean(serviceAvailability?.[id]);
+            if (isUnlocked) {
+              return (
+                <button
+                  key={id}
+                  type="button"
+                  onClick={() => onOpenDigitalService(id)}
+                  className="flex flex-col items-center text-center gap-2 p-2.5 rounded-2xl hover:bg-slate-50 active:bg-slate-100 transition-colors cursor-pointer"
+                >
+                  <div className={`w-12 h-12 rounded-2xl ${tint} flex items-center justify-center`}>
+                    <Icon className="w-5 h-5" />
+                  </div>
+                  <span className="text-[11px] font-semibold text-slate-800 leading-tight">
+                    {label}
+                  </span>
+                </button>
+              );
+            }
+            return (
+              <div
+                key={id}
+                aria-disabled="true"
+                className="relative flex flex-col items-center text-center gap-2 p-2.5 rounded-2xl opacity-50 grayscale cursor-not-allowed select-none"
+              >
+                <span className="absolute top-1 right-1 px-1.5 py-0.5 rounded-md text-[8px] font-bold uppercase tracking-wide bg-slate-200 text-slate-600">
+                  Coming Soon
+                </span>
+                <div className="w-12 h-12 rounded-2xl bg-slate-100 text-slate-400 flex items-center justify-center">
+                  <Icon className="w-5 h-5" />
+                </div>
+                <span className="text-[11px] font-semibold text-slate-500 leading-tight">
+                  {label}
+                </span>
+              </div>
+            );
+          })}
 
           {showGetApp && (
             <button

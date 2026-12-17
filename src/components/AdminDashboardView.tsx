@@ -580,7 +580,8 @@ export function AdminDashboardView({
   const handleOpenOwnerTopUpModal = useCallback(() => {
     setDrawerOpen(false);
     setIsOwnerTopUpModalOpen(true);
-  }, []);
+    void fetchProviderHealth(true);
+  }, [fetchProviderHealth]);
 
   const handleRefreshProfitSection = useCallback(async () => {
     await Promise.all([fetchOwnerProfitDashboard(), loadData()]);
@@ -2102,8 +2103,8 @@ export function AdminDashboardView({
           isDashboardLocked ? 'h-[100dvh] overflow-hidden' : 'min-h-[100dvh]'
         }`}
       >
-        {/* Top Admin Header with Twele SMS logo and translucent SMS glass bar */}
-        <header className="sticky top-0 z-30 shrink-0 pt-[env(safe-area-inset-top)] bg-white/85 backdrop-blur-md border-b border-purple-100/75">
+        {/* Permanently Fixed Top Admin Header with Twele SMS logo and translucent glass bar */}
+        <header className="fixed top-0 left-0 lg:left-[264px] right-0 z-30 pt-[env(safe-area-inset-top)] bg-white/92 backdrop-blur-md border-b border-purple-100/80 shadow-[0_1px_10px_rgba(124,58,237,0.05)]">
           <div className="max-w-5xl mx-auto px-4 sm:px-6 h-14 sm:h-16 flex items-center justify-between gap-3">
             <div className="flex items-center gap-2.5 sm:gap-3 min-w-0">
               <button
@@ -2335,7 +2336,12 @@ export function AdminDashboardView({
           </div>
         </header>
 
-        {/* Main Area (fixed single screen on Dashboard overview, scrollable on detail workspaces) */}
+        {/* Exact height spacer so scrollable dashboard content starts cleanly beneath the fixed header */}
+        <div aria-hidden="true" className="shrink-0 pt-[env(safe-area-inset-top)]">
+          <div className="h-14 sm:h-16" />
+        </div>
+
+        {/* Main Area (fixed header above, scrollable workspace below) */}
         <main
           className={
             isDashboardLocked
@@ -2401,17 +2407,22 @@ export function AdminDashboardView({
 
                   <button
                     type="button"
-                    onClick={() => void loadData()}
-                    disabled={isLoading}
+                    onClick={() => {
+                      void loadData();
+                      void fetchProviderHealth(true);
+                    }}
+                    disabled={isLoading || isCheckingHealth}
                     aria-label="Refresh admin dashboard"
                     className="w-9 h-9 sm:w-10 sm:h-10 rounded-xl sm:rounded-2xl bg-white border border-slate-200 hover:bg-slate-50 text-slate-700 flex items-center justify-center shadow-2xs cursor-pointer disabled:opacity-60 transition-colors shrink-0"
                   >
-                    <RefreshCw className={`w-3.5 h-3.5 sm:w-4 sm:h-4 ${isLoading ? 'animate-spin' : ''}`} />
+                    <RefreshCw
+                      className={`w-3.5 h-3.5 sm:w-4 sm:h-4 ${isLoading || isCheckingHealth ? 'animate-spin' : ''}`}
+                    />
                   </button>
                 </div>
               </div>
 
-              {/* Slim Live Provider Health Status Bar (SMSPool & Clubkonnect) */}
+              {/* Slim Live Provider Health Status Bar (SMSPool & Clubkonnect + Owner Live Balances) */}
               {providerHealth.length > 0 && (
                 <div
                   aria-label="Live provider health status"
@@ -2436,6 +2447,12 @@ export function AdminDashboardView({
                             ? 'text-amber-700'
                             : 'text-emerald-700';
                       const latencyLabel = formatProviderLatency(p.latencyMs);
+                      const ownerInlineBalance = isOwner
+                        ? p.balanceFormatted ||
+                          (p.provider === 'smspool' && smsBalance?.available
+                            ? smsBalance.formatted
+                            : null)
+                        : null;
                       return (
                         <div
                           key={p.provider}
@@ -2443,9 +2460,15 @@ export function AdminDashboardView({
                         >
                           <span className={`w-2 h-2 rounded-full shrink-0 ${dotClass}`} />
                           <span className="font-bold text-slate-800">{p.label}</span>
-                          <span className={`font-bold capitalize ${textClass}`}>
-                            {p.status}
-                          </span>
+                          {ownerInlineBalance ? (
+                            <span className="font-mono font-extrabold text-[#6D28D9] tabular-nums">
+                              {ownerInlineBalance}
+                            </span>
+                          ) : (
+                            <span className={`font-bold capitalize ${textClass}`}>
+                              {p.status}
+                            </span>
+                          )}
                           {latencyLabel && (
                             <span className="font-mono text-[10px] text-slate-400 tabular-nums">
                               {latencyLabel}
@@ -2578,30 +2601,61 @@ export function AdminDashboardView({
                   </div>
                 </button>
 
-                {/* Card 5: Provider Balance (Owner) / Wholesale Leads (Staff) */}
-                <button
-                  type="button"
-                  onClick={() => navigateTo(isOwner ? 'providers' : 'tickets')}
-                  className="text-left bg-[#FEFBE8] border border-[#F9EEB6] hover:border-yellow-300 rounded-[20px] sm:rounded-[22px] p-3 sm:p-4 flex items-center gap-2.5 sm:gap-3 transition-all cursor-pointer active:scale-[0.99]"
-                >
-                  <span className="w-10 h-10 sm:w-12 sm:h-12 rounded-xl sm:rounded-2xl bg-[#FAF1C2] text-[#A16207] flex items-center justify-center shrink-0">
-                    <Wallet className="w-5 h-5" />
-                  </span>
-                  <div className="min-w-0">
-                    <div className="text-[11.5px] sm:text-[13px] font-semibold text-[#713F12]/85 truncate">
-                      {isOwner ? `${activeProviderLabel} Balance` : 'Wholesale Queue'}
-                    </div>
-                    <div className="text-[18px] sm:text-[22px] font-extrabold text-[#854D0E] tabular-nums leading-tight mt-0.5 truncate">
-                      {isOwner
-                        ? smsBalance?.available
-                          ? smsBalance.formatted
-                          : '—'
-                        : tickets
-                            .filter((t) => t.ticketType === 'wholesale' && t.status !== 'resolved')
-                            .length.toLocaleString()}
-                    </div>
-                  </div>
-                </button>
+                {/* Card 5: Both Provider Balances (Owner: SMSPool + Clubkonnect) / Wholesale Queue (Staff) */}
+                {(() => {
+                  const smsEntry = providerHealth.find((p) => p.provider === 'smspool');
+                  const ckEntry = providerHealth.find((p) => p.provider === 'clubkonnect');
+                  const smsBal =
+                    smsEntry?.balanceFormatted ||
+                    (smsBalance?.available ? smsBalance.formatted : smsEntry?.configured ? '—' : 'Unlinked');
+                  const ckBal =
+                    ckEntry?.balanceFormatted || (ckEntry?.configured ? '—' : 'Unlinked');
+
+                  return (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (isOwner) {
+                          handleOpenOwnerTopUpModal();
+                        } else {
+                          navigateTo('tickets');
+                        }
+                      }}
+                      className="text-left bg-[#FEFBE8] border border-[#F9EEB6] hover:border-yellow-300 rounded-[20px] sm:rounded-[22px] p-3 sm:p-4 flex items-center gap-2.5 sm:gap-3 transition-all cursor-pointer active:scale-[0.99]"
+                    >
+                      <span className="w-10 h-10 sm:w-12 sm:h-12 rounded-xl sm:rounded-2xl bg-[#FAF1C2] text-[#A16207] flex items-center justify-center shrink-0">
+                        <Wallet className="w-5 h-5" />
+                      </span>
+                      <div className="min-w-0 flex-1">
+                        <div className="text-[11.5px] sm:text-[13px] font-semibold text-[#713F12]/85 truncate">
+                          {isOwner ? 'Provider Balances' : 'Wholesale Queue'}
+                        </div>
+                        {isOwner ? (
+                          <div className="mt-0.5 space-y-0.5">
+                            <div className="flex items-baseline justify-between gap-1.5 text-[11px] sm:text-[12px] leading-tight">
+                              <span className="font-semibold text-[#713F12]/75 truncate">SMSPool</span>
+                              <span className="font-mono font-extrabold text-[#854D0E] tabular-nums shrink-0">
+                                {smsBal}
+                              </span>
+                            </div>
+                            <div className="flex items-baseline justify-between gap-1.5 text-[11px] sm:text-[12px] leading-tight">
+                              <span className="font-semibold text-[#713F12]/75 truncate">Clubkonnect</span>
+                              <span className="font-mono font-extrabold text-[#854D0E] tabular-nums shrink-0">
+                                {ckBal}
+                              </span>
+                            </div>
+                          </div>
+                        ) : (
+                          <div className="text-[18px] sm:text-[22px] font-extrabold text-[#854D0E] tabular-nums leading-tight mt-0.5 truncate">
+                            {tickets
+                              .filter((t) => t.ticketType === 'wholesale' && t.status !== 'resolved')
+                              .length.toLocaleString()}
+                          </div>
+                        )}
+                      </div>
+                    </button>
+                  );
+                })()}
 
                 {/* Card 6: Active Numbers */}
                 <button

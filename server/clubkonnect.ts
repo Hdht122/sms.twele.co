@@ -460,6 +460,28 @@ export interface ClubkonnectBalanceResult {
   rawStatus?: string;
 }
 
+function extractBalanceNumberFromJson(obj: unknown, depth = 0): number | null {
+  if (depth > 2 || !obj || typeof obj !== 'object') return null;
+  const record = obj as Record<string, unknown>;
+  for (const [k, v] of Object.entries(record)) {
+    if (/^(wallet[_-]?balance|balance|available[_-]?balance|credit[_-]?balance|amount)$/i.test(k.trim())) {
+      if (typeof v === 'number' && Number.isFinite(v)) return v;
+      if (typeof v === 'string' && v.trim()) {
+        const cleaned = v.replace(/[^0-9.-]/g, '');
+        const num = Number(cleaned);
+        if (cleaned !== '' && Number.isFinite(num)) return num;
+      }
+    }
+  }
+  for (const v of Object.values(record)) {
+    if (v && typeof v === 'object') {
+      const nested = extractBalanceNumberFromJson(v, depth + 1);
+      if (nested !== null) return nested;
+    }
+  }
+  return null;
+}
+
 export async function getClubkonnectWalletBalance(): Promise<ClubkonnectBalanceResult> {
   const cfg = getClubkonnectConfigStatus();
   if (!cfg.configured) {
@@ -478,7 +500,7 @@ export async function getClubkonnectWalletBalance(): Promise<ClubkonnectBalanceR
   const res = await fetch(url, {
     method: 'GET',
     headers: { Accept: 'application/json, text/plain;q=0.9' },
-    signal: AbortSignal.timeout(6000),
+    signal: AbortSignal.timeout(8000),
   });
 
   const rawText = (await res.text().catch(() => '')).trim();
@@ -488,17 +510,27 @@ export async function getClubkonnectWalletBalance(): Promise<ClubkonnectBalanceR
 
   let balanceNum: number | null = null;
   try {
-    const parsed = JSON.parse(rawText) as Record<string, unknown>;
-    const rawBal = parsed.balance ?? parsed.Balance ?? parsed.walletbalance;
-    if (rawBal !== undefined && rawBal !== null) {
-      const cleaned = String(rawBal).replace(/[^0-9.-]/g, '');
+    const parsed = JSON.parse(rawText) as unknown;
+    if (typeof parsed === 'number' && Number.isFinite(parsed)) {
+      balanceNum = parsed;
+    } else if (typeof parsed === 'string') {
+      const cleaned = parsed.replace(/[^0-9.-]/g, '');
       const num = Number(cleaned);
-      if (Number.isFinite(num)) balanceNum = num;
+      if (cleaned !== '' && Number.isFinite(num)) balanceNum = num;
+    } else {
+      balanceNum = extractBalanceNumberFromJson(parsed);
     }
   } catch {
-    const match = rawText.match(/([\d,.]+)/);
-    if (match) {
-      const num = Number(match[1].replace(/,/g, ''));
+    // Fallback to plain-text numeric extraction below
+  }
+
+  if (balanceNum === null) {
+    const labeledMatch = rawText.match(
+      /(?:wallet[_\s-]?balance|balance)\s*[:=]\s*["']?(?:₦|NGN\s*)?([\d,]+(?:\.\d+)?)/i
+    );
+    const genericMatch = labeledMatch || rawText.match(/([\d,]+(?:\.\d+)?)/);
+    if (genericMatch) {
+      const num = Number(genericMatch[1].replace(/,/g, ''));
       if (Number.isFinite(num)) balanceNum = num;
     }
   }
@@ -515,10 +547,16 @@ export async function getClubkonnectWalletBalance(): Promise<ClubkonnectBalanceR
     };
   }
 
+  const hasFraction = Math.abs(balanceNum - Math.round(balanceNum)) >= 0.01;
+  const formatted = `₦${balanceNum.toLocaleString('en-NG', {
+    minimumFractionDigits: hasFraction ? 2 : 0,
+    maximumFractionDigits: hasFraction ? 2 : 0,
+  })}`;
+
   return {
     available: true,
     balanceNgn: balanceNum,
-    formatted: `₦${Math.round(balanceNum).toLocaleString('en-NG')}`,
+    formatted,
     rawStatus: 'OK',
   };
 }

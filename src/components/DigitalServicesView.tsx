@@ -42,6 +42,11 @@ import {
   computeTravelEsimCostKobo,
   filterTravelEsimDestinations,
 } from '../lib/travelEsim';
+import { playSuccessDing, primeNotificationAudio } from '../lib/soundEffects';
+import {
+  TransactionDetailsReceipt,
+  type UnifiedTransactionReceiptData,
+} from './OrderReceiptModal';
 import type { UserProfile } from '../types';
 
 export type DigitalServiceKind =
@@ -60,6 +65,8 @@ interface DigitalServicesViewProps {
   onOpenFund: () => void;
   onBackHome: () => void;
   onCopyToast: (msg: string) => void;
+  onReportIssue?: () => void;
+  onOrderCompleted?: () => void;
 }
 
 interface DigitalServicesStatusResponse {
@@ -69,6 +76,9 @@ interface DigitalServicesStatusResponse {
     operational?: boolean;
   };
   reloadly?: { configured: boolean; env: 'live' | 'sandbox' };
+  virtualCard?: { configured: boolean };
+  travelEsim?: { configured: boolean };
+  serviceAvailability?: Partial<Record<DigitalServiceKind, boolean>>;
   adminReady?: boolean;
   services?: {
     sms?: { operational: boolean; status: string; message: string | null };
@@ -292,9 +302,12 @@ export function DigitalServicesView({
   onOpenFund,
   onBackHome,
   onCopyToast,
+  onReportIssue,
+  onOrderCompleted,
 }: DigitalServicesViewProps) {
   const [activeService, setActiveService] = useState<DigitalServiceKind>(initialService);
   const [servicesStatus, setServicesStatus] = useState<DigitalServicesStatusResponse | null>(null);
+  const [activeReceiptModal, setActiveReceiptModal] = useState<DigitalPurchaseReceipt | null>(null);
 
   useEffect(() => {
     let active = true;
@@ -438,14 +451,23 @@ export function DigitalServicesView({
     );
   }
 
-  const isReloadlyComingSoon =
-    (activeService === 'game-topup' || activeService === 'gift-card') &&
-    servicesStatus?.reloadly?.configured === false;
-
-  const isComingSoonService =
-    activeService === 'virtual-card' ||
-    activeService === 'travel-esim' ||
-    isReloadlyComingSoon;
+  const isComingSoonService = (() => {
+    if (activeService === 'airtime-bills') return false;
+    const avail = servicesStatus?.serviceAvailability;
+    if (avail && typeof avail[activeService] === 'boolean') {
+      return !avail[activeService];
+    }
+    if (activeService === 'game-topup' || activeService === 'gift-card') {
+      return servicesStatus?.reloadly?.configured !== true;
+    }
+    if (activeService === 'virtual-card') {
+      return servicesStatus?.virtualCard?.configured !== true;
+    }
+    if (activeService === 'travel-esim') {
+      return servicesStatus?.travelEsim?.configured !== true;
+    }
+    return true;
+  })();
 
   const isCurrentProviderDown = (() => {
     if (!servicesStatus) return false;
@@ -485,6 +507,7 @@ export function DigitalServicesView({
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    primeNotificationAudio();
     setError(null);
 
     if (isComingSoonService) {
@@ -644,6 +667,8 @@ export function DigitalServicesView({
 
       setLatestReceipt(newReceipt);
       setReceipts((prev) => [newReceipt, ...prev]);
+      playSuccessDing();
+      onOrderCompleted?.();
       onCopyToast(`${newReceipt.title} completed`);
     } catch (err) {
       setError(
@@ -765,6 +790,13 @@ export function DigitalServicesView({
                 {latestReceipt.targetLabel}
               </div>
             </div>
+            <button
+              type="button"
+              onClick={() => setActiveReceiptModal(latestReceipt)}
+              className="px-3 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-bold shrink-0 cursor-pointer transition-colors"
+            >
+              View Receipt
+            </button>
           </div>
 
           {latestReceipt.electricityDetails ? (
@@ -1970,12 +2002,94 @@ export function DigitalServicesView({
                       )}
                     </div>
                   )}
+                  <div className="flex items-center justify-end pt-1">
+                    <button
+                      type="button"
+                      onClick={() => setActiveReceiptModal(item)}
+                      className="text-[11px] font-bold text-[#7C3AED] hover:text-[#6D28D9] cursor-pointer"
+                    >
+                      View Receipt
+                    </button>
+                  </div>
                 </div>
               );
             })}
           </div>
         </section>
       )}
+
+      {activeReceiptModal && (() => {
+        const extraRows: UnifiedTransactionReceiptData['extraRows'] = [];
+        if (activeReceiptModal.targetLabel) {
+          extraRows.push({
+            label: activeReceiptModal.electricityDetails ? 'Meter / Account' : 'Recipient',
+            value: activeReceiptModal.targetLabel,
+            copyValue: activeReceiptModal.targetLabel,
+            copyToast: 'Details copied',
+          });
+        }
+        if (activeReceiptModal.electricityDetails?.token) {
+          extraRows.push({
+            label: 'Meter Token',
+            value: formatMeterTokenDisplay(activeReceiptModal.electricityDetails.token),
+            copyValue: activeReceiptModal.electricityDetails.token,
+            copyToast: 'Prepaid token copied',
+            highlight: true,
+          });
+        } else if (activeReceiptModal.secretValue) {
+          extraRows.push({
+            label: activeReceiptModal.secretLabel || 'Reference Code',
+            value: activeReceiptModal.secretValue,
+            copyValue: activeReceiptModal.secretValue,
+            copyToast: `${activeReceiptModal.secretLabel || 'Code'} copied`,
+            highlight: true,
+          });
+        }
+        if (activeReceiptModal.electricityDetails?.units) {
+          extraRows.push({
+            label: 'Units',
+            value: `${activeReceiptModal.electricityDetails.units} kWh`,
+          });
+        }
+        const txType =
+          activeReceiptModal.kind === 'airtime-bills'
+            ? activeReceiptModal.electricityDetails
+              ? 'Electricity Bill'
+              : activeReceiptModal.title.toLowerCase().includes('data')
+                ? 'Mobile Data'
+                : activeReceiptModal.title.toLowerCase().includes('bet')
+                  ? 'Betting Top-Up'
+                  : activeReceiptModal.title.toLowerCase().includes('dstv') ||
+                      activeReceiptModal.title.toLowerCase().includes('gotv') ||
+                      activeReceiptModal.title.toLowerCase().includes('startimes')
+                    ? 'Cable TV Subscription'
+                    : 'Airtime'
+            : activeMeta.title;
+
+        const unified: UnifiedTransactionReceiptData = {
+          id: activeReceiptModal.id,
+          brandKey: `${activeReceiptModal.title} ${activeReceiptModal.subtitle}`,
+          brandTitle: activeReceiptModal.title,
+          amountKobo: activeReceiptModal.costCents,
+          status: 'successful',
+          statusLabel: 'Successful',
+          transactionType: txType,
+          paymentMethod: 'Twele Wallet',
+          transactionNo:
+            activeReceiptModal.electricityDetails?.providerRef || activeReceiptModal.id,
+          createdAt: activeReceiptModal.createdAt,
+          extraRows,
+        };
+
+        return (
+          <TransactionDetailsReceipt
+            receipt={unified}
+            onClose={() => setActiveReceiptModal(null)}
+            onCopyToast={onCopyToast}
+            onReportIssue={onReportIssue}
+          />
+        );
+      })()}
     </div>
   );
 }
