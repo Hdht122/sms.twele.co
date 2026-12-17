@@ -17,7 +17,6 @@ import {
   Menu,
   MessageSquareText,
   Smartphone,
-  User as UserIcon,
   X,
 } from 'lucide-react';
 import { ActiveNumberInbox } from './components/ActiveNumberInbox';
@@ -43,6 +42,7 @@ import { SideDrawerMenu } from './components/SideDrawerMenu';
 import { StaffInvitePortal } from './components/StaffInvitePortal';
 import { SupportView } from './components/SupportView';
 import { TutorialView } from './components/TutorialView';
+import { UserAvatar } from './components/UserAvatar';
 import { usePWAInstall } from './hooks/usePWAInstall';
 import { auth, db } from './firebase';
 import { authedFetchJson } from './lib/authedFetch';
@@ -1657,7 +1657,7 @@ export default function App() {
   };
 
   return (
-    <div className="relative min-h-screen w-full max-w-full overflow-x-clip flex flex-col text-slate-900">
+    <div className="relative min-h-screen w-full max-w-full overflow-x-clip flex flex-col bg-[#F7F6FB] text-slate-900">
       <AppBackground />
       {/* Permanent Locked Top Header (fixed so it never scrolls away on iOS Safari / PWA) */}
       <header className="fixed top-0 left-0 right-0 z-30 pt-[env(safe-area-inset-top)] bg-white/92 backdrop-blur-md border-b border-purple-100/80 shadow-[0_1px_10px_rgba(124,58,237,0.05)]">
@@ -1720,17 +1720,14 @@ export default function App() {
                   setActiveTab('profile');
                 }}
                 aria-label="Open profile and photo settings"
-                className="w-8 h-8 rounded-full overflow-hidden bg-gradient-to-br from-[#9333EA] to-[#6D28D9] text-white flex items-center justify-center shadow-xs cursor-pointer hover:opacity-95 transition-opacity"
+                className="w-8 h-8 rounded-full overflow-hidden shadow-xs cursor-pointer hover:opacity-95 transition-opacity ring-1 ring-purple-200/80"
               >
-                {userProfile.photoURL ? (
-                  <img
-                    src={userProfile.photoURL}
-                    alt={userProfile.displayName}
-                    className="w-full h-full object-cover"
-                  />
-                ) : (
-                  <UserIcon className="w-4 h-4" />
-                )}
+                <UserAvatar
+                  photoURL={userProfile.photoURL}
+                  seed={userProfile.uid || userProfile.email}
+                  displayName={userProfile.displayName}
+                  className="w-8 h-8 rounded-full"
+                />
               </button>
             </div>
           </div>
@@ -1933,6 +1930,7 @@ export default function App() {
             tickets={tickets}
             onSubmitTicket={handleSubmitSupportTicket}
             onDeleteTicket={handleDeleteSupportTicket}
+            onBackHome={() => navigateHomeSection('dashboard')}
           />
         )}
 
@@ -1945,6 +1943,7 @@ export default function App() {
               navigateHomeSection('inbox');
             }}
             onOpenFund={() => setIsFundModalOpen(true)}
+            onBackHome={() => navigateHomeSection('dashboard')}
           />
         )}
 

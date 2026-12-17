@@ -6,6 +6,7 @@ export interface TravelEsimPlan {
   dataGb: number;
   validityDays: number;
   usd: number;
+  priceKobo?: number;
 }
 
 export interface TravelEsimDestination {

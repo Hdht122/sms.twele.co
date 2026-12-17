@@ -2171,8 +2171,8 @@ export async function getPlatformPricingAdmin(): Promise<{
 export interface ServiceOrderHoldInput {
   orderId: string;
   userId: string;
-  provider: 'clubkonnect' | 'reloadly';
-  serviceKind: 'airtime-bills' | 'game-topup' | 'gift-card';
+  provider: 'clubkonnect' | 'reloadly' | 'esimaccess';
+  serviceKind: 'airtime-bills' | 'game-topup' | 'gift-card' | 'travel-esim';
   title: string;
   targetLabel: string;
   costKobo: number;

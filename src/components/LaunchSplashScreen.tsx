@@ -4,7 +4,6 @@ interface LaunchSplashScreenProps {
   isExiting: boolean;
 }
 
-const LAUNCH_BG_SRC = '/assets/aistudio/IMG_6704_4867999e.jpeg';
 const PRIMARY_LOGO_SRC = '/pwa-512x512.png';
 const FALLBACK_LOGO_SRC = '/email-logo.png';
 
@@ -16,18 +15,10 @@ export function LaunchSplashScreen({ isExiting }: LaunchSplashScreenProps) {
     <div
       role="status"
       aria-label="Launching Twele SMS"
-      className={`fixed inset-0 z-[100] h-[100dvh] w-full overflow-hidden flex flex-col items-center justify-between bg-[#743DE3] text-white select-none transition-opacity duration-200 ease-out ${
+      className={`fixed inset-0 z-[100] h-[100dvh] w-full overflow-hidden flex flex-col items-center justify-between bg-gradient-to-b from-[#7E47EC] via-[#743DE3] to-[#6D32DB] text-white select-none transition-opacity duration-200 ease-out ${
         isExiting ? 'opacity-0 pointer-events-none' : 'opacity-100'
       }`}
     >
-      {/* Full-bleed vibrant purple launch background matching the user's attached swatch */}
-      <img
-        src={LAUNCH_BG_SRC}
-        alt=""
-        aria-hidden="true"
-        referrerPolicy="no-referrer"
-        className="absolute inset-0 h-full w-full object-cover pointer-events-none"
-      />
 
       {/* Top safe-area balance spacer */}
       <div

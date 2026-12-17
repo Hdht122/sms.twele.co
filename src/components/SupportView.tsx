@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import {
+  ArrowLeft,
   BriefcaseBusiness,
   CheckCircle2,
   Lock,
@@ -26,6 +27,7 @@ interface SupportViewProps {
     targetCountries?: string;
   }) => Promise<string>;
   onDeleteTicket: (ticketId: string) => Promise<void>;
+  onBackHome?: () => void;
 }
 
 type SupportTab = 'complaint' | 'wholesale' | 'tickets';
@@ -58,6 +60,7 @@ export function SupportView({
   tickets,
   onSubmitTicket,
   onDeleteTicket,
+  onBackHome,
 }: SupportViewProps) {
   const [activeTab, setActiveTab] = useState<SupportTab>('complaint');
 
@@ -179,6 +182,16 @@ export function SupportView({
 
   return (
     <div className="max-w-xl mx-auto px-4 py-5 space-y-5 pb-24">
+      {onBackHome && (
+        <button
+          type="button"
+          onClick={onBackHome}
+          className="inline-flex items-center gap-1.5 min-h-[40px] px-3 py-1.5 bg-white/90 hover:bg-white rounded-xl shadow-xs text-xs font-semibold text-slate-800 cursor-pointer transition-colors"
+        >
+          <ArrowLeft className="w-3.5 h-3.5" />
+          <span>Back to Home</span>
+        </button>
+      )}
       <div className="space-y-1">
         <h1 className="text-xl font-bold text-slate-900 font-display">Support &amp; Tickets</h1>
         <p className="text-xs text-slate-600">

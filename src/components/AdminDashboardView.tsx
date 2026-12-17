@@ -36,7 +36,6 @@ import {
   SlidersHorizontal,
   Ticket,
   TrendingUp,
-  User,
   Users,
   Wallet,
   X,
@@ -57,6 +56,7 @@ import { ProfitBreakdownSection, summarizeProfitMetrics } from './admin/ProfitBr
 import { StaffCodeVerifyModal } from './admin/StaffCodeVerifyModal';
 import { BiometricPasskeyCard } from './BiometricPasskeyCard';
 import { FundWalletModal } from './FundWalletModal';
+import { UserAvatar } from './UserAvatar';
 import {
   adminApiFetch,
   buildInviteUrl,
@@ -2317,17 +2317,12 @@ export function AdminDashboardView({
                 }
                 className="relative w-10 h-10 rounded-full shrink-0 cursor-pointer group disabled:opacity-60"
               >
-                {currentAdminPhotoURL ? (
-                  <img
-                    src={currentAdminPhotoURL}
-                    alt={currentAdminName || 'Admin profile'}
-                    className="w-10 h-10 rounded-full object-cover border-2 border-white shadow-xs"
-                  />
-                ) : (
-                  <span className="w-10 h-10 rounded-full bg-[#C26A2B] text-white flex items-center justify-center shadow-xs">
-                    <User className="w-5 h-5 fill-white/90 text-white" />
-                  </span>
-                )}
+                <UserAvatar
+                  photoURL={currentAdminPhotoURL}
+                  seed={currentAdminUid || currentAdminEmail}
+                  displayName={currentAdminName || currentAdminEmail}
+                  className="w-10 h-10 rounded-full border-2 border-white shadow-xs"
+                />
                 <span className="absolute -bottom-0.5 -right-0.5 w-5 h-5 rounded-full bg-[#6D28D9] border-2 border-white text-white flex items-center justify-center shadow-xs group-hover:scale-105 transition-transform">
                   <Camera className="w-2.5 h-2.5" />
                 </span>
@@ -2609,7 +2604,13 @@ export function AdminDashboardView({
                     smsEntry?.balanceFormatted ||
                     (smsBalance?.available ? smsBalance.formatted : smsEntry?.configured ? '—' : 'Unlinked');
                   const ckBal =
-                    ckEntry?.balanceFormatted || (ckEntry?.configured ? '—' : 'Unlinked');
+                    ckEntry?.balanceFormatted ||
+                    (ownerProfitData?.providerBalances?.clubkonnect?.available
+                      ? ownerProfitData.providerBalances.clubkonnect.formatted
+                      : ckEntry?.configured
+                        ? '—'
+                        : 'Unlinked');
+                  const esimEntry = ownerProfitData?.providerBalances?.esimaccess;
 
                   return (
                     <button
@@ -2644,6 +2645,14 @@ export function AdminDashboardView({
                                 {ckBal}
                               </span>
                             </div>
+                            {esimEntry?.configured && (
+                              <div className="flex items-baseline justify-between gap-1.5 text-[11px] sm:text-[12px] leading-tight">
+                                <span className="font-semibold text-[#713F12]/75 truncate">eSIM Access</span>
+                                <span className="font-mono font-extrabold text-[#854D0E] tabular-nums shrink-0">
+                                  {esimEntry.available ? esimEntry.formatted : '—'}
+                                </span>
+                              </div>
+                            )}
                           </div>
                         ) : (
                           <div className="text-[18px] sm:text-[22px] font-extrabold text-[#854D0E] tabular-nums leading-tight mt-0.5 truncate">
@@ -2715,6 +2724,57 @@ export function AdminDashboardView({
                   })}
                 </div>
               </section>
+
+              {/* Owner Read-Only Self-Serve Provider Activation Checklist */}
+              {isOwner && (
+                <section
+                  aria-label="Service Provider Status"
+                  className="bg-white border border-slate-200/80 rounded-2xl p-3.5 sm:p-4 shadow-2xs space-y-2.5"
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <h2 className="text-xs sm:text-[13px] font-extrabold text-slate-900">
+                      Self-Serve Provider Setup
+                    </h2>
+                    <span className="text-[11px] text-slate-500">
+                      Add server env keys to auto-unlock services
+                    </span>
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-xs">
+                    <div className="rounded-xl bg-slate-50 border border-slate-200/80 p-3 flex items-start justify-between gap-2">
+                      <div className="min-w-0 space-y-0.5">
+                        <div className="font-bold text-slate-900">Travel eSIM · eSIM Access</div>
+                        <div className="text-[11px] text-slate-500">
+                          Sign up at esimaccess.com &amp; add <span className="font-mono text-slate-700">ESIM_ACCESS_KEY</span>
+                        </div>
+                      </div>
+                      <span
+                        className={`text-[11px] font-bold shrink-0 ${
+                          ownerProfitData?.providerBalances?.esimaccess?.configured
+                            ? 'text-emerald-700'
+                            : 'text-amber-700'
+                        }`}
+                      >
+                        {ownerProfitData?.providerBalances?.esimaccess?.configured
+                          ? ownerProfitData.providerBalances.esimaccess.available
+                            ? ownerProfitData.providerBalances.esimaccess.formatted
+                            : 'Connected'
+                          : 'Standby'}
+                      </span>
+                    </div>
+                    <div className="rounded-xl bg-slate-50 border border-slate-200/80 p-3 flex items-start justify-between gap-2">
+                      <div className="min-w-0 space-y-0.5">
+                        <div className="font-bold text-slate-900">Gift Cards &amp; Games · Reloadly</div>
+                        <div className="text-[11px] text-slate-500">
+                          Sign up at reloadly.com &amp; add <span className="font-mono text-slate-700">RELOADLY_CLIENT_ID</span>
+                        </div>
+                      </div>
+                      <span className="text-[11px] font-bold text-slate-600 shrink-0">
+                        Pre-wired
+                      </span>
+                    </div>
+                  </div>
+                </section>
+              )}
             </>
           ) : activeSection === 'profit' && isOwner ? (
             <ProfitBreakdownSection

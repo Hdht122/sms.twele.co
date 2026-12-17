@@ -10,10 +10,16 @@ import {
   Mail,
   Pencil,
   ShieldCheck,
+  Smile,
   Trash2,
-  User,
 } from 'lucide-react';
 import { authedFetchJson } from '../lib/authedFetch';
+import {
+  findIllustratedAvatarPreset,
+  getDefaultAvatarForSeed,
+  ILLUSTRATED_AVATAR_PRESETS,
+  isPresetAvatarUrl,
+} from '../lib/avatars';
 import { toUserFriendlyError } from '../lib/errorFormat';
 import { isValidUsername, normalizeUsername } from '../lib/usernameAuth';
 import {
@@ -23,6 +29,7 @@ import {
 import type { UserProfile } from '../types';
 import { BiometricPasskeyCard } from './BiometricPasskeyCard';
 import { PasswordResetFlow } from './PasswordResetFlow';
+import { UserAvatar } from './UserAvatar';
 
 interface ProfileViewProps {
   userProfile: UserProfile;
@@ -80,7 +87,8 @@ export function ProfileView({
   const [usernameError, setUsernameError] = useState<string | null>(null);
 
   const [isUploadingPhoto, setIsUploadingPhoto] = useState(false);
-  const [photoLoadFailed, setPhotoLoadFailed] = useState(false);
+  const [isAvatarPickerOpen, setIsAvatarPickerOpen] = useState(false);
+  const [savingAvatarToken, setSavingAvatarToken] = useState<string | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
   const [isResetModalOpen, setIsResetModalOpen] = useState(false);
@@ -93,10 +101,6 @@ export function ProfileView({
   useEffect(() => {
     setUsernameDraft(userProfile.username);
   }, [userProfile.username]);
-
-  useEffect(() => {
-    setPhotoLoadFailed(false);
-  }, [userProfile.photoURL]);
 
   const handlePhotoSelect = async (e: ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -125,7 +129,7 @@ export function ProfileView({
         throw new Error(parsed.error || 'Could not upload profile picture.');
       }
       await onUpdatePhotoURL(parsed.photoURL);
-      setPhotoLoadFailed(false);
+      setIsAvatarPickerOpen(false);
       onCopyToast('Profile picture updated');
     } catch (err) {
       onCopyToast(
@@ -136,13 +140,26 @@ export function ProfileView({
     }
   };
 
+  const handleSelectAvatarPreset = async (token: string, label: string) => {
+    if (savingAvatarToken || isUploadingPhoto) return;
+    setSavingAvatarToken(token);
+    try {
+      await onUpdatePhotoURL(token);
+      onCopyToast(`Avatar updated to ${label}`);
+    } catch (err) {
+      onCopyToast(toUserFriendlyError(err, 'Unable to update avatar right now.'));
+    } finally {
+      setSavingAvatarToken(null);
+    }
+  };
+
   const handleRemovePhoto = async () => {
     setIsUploadingPhoto(true);
     try {
       await onUpdatePhotoURL(null);
-      onCopyToast('Profile picture removed');
+      onCopyToast('Reset to default avatar');
     } catch {
-      onCopyToast('Unable to remove profile picture right now');
+      onCopyToast('Unable to reset avatar right now');
     } finally {
       setIsUploadingPhoto(false);
     }
@@ -205,7 +222,10 @@ export function ProfileView({
     day: 'numeric',
   });
 
-  const hasPhoto = Boolean(userProfile.photoURL && !photoLoadFailed);
+  const hasCustomPhoto = Boolean(userProfile.photoURL && !isPresetAvatarUrl(userProfile.photoURL));
+  const activePreset =
+    findIllustratedAvatarPreset(userProfile.photoURL) ||
+    (!hasCustomPhoto ? getDefaultAvatarForSeed(userProfile.uid || userProfile.email) : null);
 
   return (
     <div className="max-w-xl mx-auto px-4 py-5 space-y-4 pb-24">
@@ -225,82 +245,144 @@ export function ProfileView({
         </p>
       </div>
 
-      {/* User Summary Card with Profile Picture Upload */}
-      <section className="bg-white border border-slate-100 shadow-sm rounded-3xl p-5 flex items-center gap-4">
-        <div className="relative shrink-0">
-          <input
-            ref={fileInputRef}
-            type="file"
-            accept="image/*"
-            onChange={handlePhotoSelect}
-            className="hidden"
-          />
-          <button
-            type="button"
-            onClick={() => fileInputRef.current?.click()}
-            disabled={isUploadingPhoto}
-            aria-label="Change profile picture"
-            className="relative w-16 h-16 rounded-2xl overflow-hidden bg-gradient-to-br from-[#7C3AED] to-[#6D28D9] text-white flex items-center justify-center shadow-sm cursor-pointer group disabled:opacity-60"
-          >
-            {hasPhoto ? (
-              <img
-                src={userProfile.photoURL || ''}
-                alt={userProfile.displayName}
-                onError={() => setPhotoLoadFailed(true)}
-                className="w-full h-full object-cover"
-              />
-            ) : (
-              <User className="w-7 h-7" />
-            )}
-            <span className="absolute inset-0 bg-slate-900/35 opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center">
-              <Camera className="w-5 h-5 text-white" />
-            </span>
-          </button>
-          <button
-            type="button"
-            onClick={() => fileInputRef.current?.click()}
-            disabled={isUploadingPhoto}
-            aria-label="Upload profile picture"
-            className="absolute -bottom-1 -right-1 w-7 h-7 rounded-full bg-[#7C3AED] hover:bg-purple-700 text-white border-2 border-white shadow-sm flex items-center justify-center cursor-pointer transition-colors disabled:opacity-60"
-          >
-            <Camera className="w-3.5 h-3.5" />
-          </button>
-        </div>
-
-        <div className="min-w-0 flex-1">
-          <div className="text-base font-bold text-slate-900 truncate font-display">
-            {userProfile.displayName}
-          </div>
-          <div className="flex items-center gap-1.5 text-xs text-slate-500 truncate mt-0.5">
-            <Mail className="w-3.5 h-3.5 shrink-0" />
-            <span className="truncate">{userProfile.email}</span>
-          </div>
-          <div className="mt-2 flex flex-wrap items-center gap-2">
-            <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-[#F5F3FF] text-[#6D28D9] border border-[#DDD6FE] text-[11px] font-semibold">
-              <ShieldCheck className="w-3 h-3" />
-              <span>Verified Account</span>
-            </span>
+      {/* User Summary Card with Illustrated Avatar & Photo Upload */}
+      <section className="bg-white border border-slate-100 shadow-sm rounded-3xl p-5 space-y-4">
+        <div className="flex items-center gap-4">
+          <div className="relative shrink-0">
+            <input
+              ref={fileInputRef}
+              type="file"
+              accept="image/*"
+              onChange={handlePhotoSelect}
+              className="hidden"
+            />
             <button
               type="button"
               onClick={() => fileInputRef.current?.click()}
               disabled={isUploadingPhoto}
-              className="text-[11px] font-semibold text-[#7C3AED] hover:text-purple-800 cursor-pointer disabled:opacity-60"
+              aria-label="Change profile picture"
+              className="relative w-16 h-16 rounded-2xl overflow-hidden shadow-sm cursor-pointer group disabled:opacity-60 block"
             >
-              {isUploadingPhoto ? 'Uploading...' : hasPhoto ? 'Change photo' : 'Add photo'}
+              <UserAvatar
+                photoURL={userProfile.photoURL}
+                seed={userProfile.uid || userProfile.email}
+                displayName={userProfile.displayName}
+                className="w-16 h-16 rounded-2xl"
+              />
+              <span className="absolute inset-0 bg-slate-900/35 opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center">
+                <Camera className="w-5 h-5 text-white" />
+              </span>
             </button>
-            {hasPhoto && !isUploadingPhoto && (
+            <button
+              type="button"
+              onClick={() => fileInputRef.current?.click()}
+              disabled={isUploadingPhoto}
+              aria-label="Upload profile picture"
+              className="absolute -bottom-1 -right-1 w-7 h-7 rounded-full bg-[#7C3AED] hover:bg-purple-700 text-white border-2 border-white shadow-sm flex items-center justify-center cursor-pointer transition-colors disabled:opacity-60"
+            >
+              <Camera className="w-3.5 h-3.5" />
+            </button>
+          </div>
+
+          <div className="min-w-0 flex-1">
+            <div className="text-base font-bold text-slate-900 truncate font-display">
+              {userProfile.displayName}
+            </div>
+            <div className="flex items-center gap-1.5 text-xs text-slate-500 truncate mt-0.5">
+              <Mail className="w-3.5 h-3.5 shrink-0" />
+              <span className="truncate">{userProfile.email}</span>
+            </div>
+            <div className="mt-2 flex flex-wrap items-center gap-2.5">
+              <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-[#6D28D9]">
+                <ShieldCheck className="w-3.5 h-3.5" />
+                <span>Verified</span>
+              </span>
+              <span className="text-slate-300" aria-hidden="true">·</span>
               <button
                 type="button"
-                onClick={handleRemovePhoto}
-                aria-label="Remove profile picture"
-                className="inline-flex items-center gap-0.5 text-[11px] font-semibold text-slate-400 hover:text-red-600 cursor-pointer"
+                onClick={() => setIsAvatarPickerOpen((prev) => !prev)}
+                disabled={isUploadingPhoto}
+                className="inline-flex items-center gap-1 text-[11px] font-bold text-[#7C3AED] hover:text-purple-800 cursor-pointer disabled:opacity-60"
               >
-                <Trash2 className="w-3 h-3" />
-                <span>Remove</span>
+                <Smile className="w-3.5 h-3.5" />
+                <span>{isAvatarPickerOpen ? 'Hide avatars' : 'Choose avatar'}</span>
               </button>
-            )}
+              <span className="text-slate-300" aria-hidden="true">·</span>
+              <button
+                type="button"
+                onClick={() => fileInputRef.current?.click()}
+                disabled={isUploadingPhoto}
+                className="text-[11px] font-semibold text-slate-700 hover:text-[#7C3AED] cursor-pointer disabled:opacity-60"
+              >
+                {isUploadingPhoto ? 'Uploading...' : hasCustomPhoto ? 'Change photo' : 'Upload photo'}
+              </button>
+              {hasCustomPhoto && !isUploadingPhoto && (
+                <button
+                  type="button"
+                  onClick={handleRemovePhoto}
+                  aria-label="Reset to illustrated avatar"
+                  className="inline-flex items-center gap-0.5 text-[11px] font-semibold text-slate-400 hover:text-red-600 cursor-pointer"
+                >
+                  <Trash2 className="w-3 h-3" />
+                  <span>Reset</span>
+                </button>
+              )}
+            </div>
           </div>
         </div>
+
+        {/* Inline Illustrated Character Avatar Gallery Picker */}
+        {isAvatarPickerOpen && (
+          <div className="pt-3 border-t border-slate-100 space-y-2.5">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-xs font-bold text-slate-800">
+                Choose an Avatar
+              </span>
+              <span className="text-[11px] text-slate-500">
+                Shown whenever no custom photo is set
+              </span>
+            </div>
+            <div className="grid grid-cols-3 sm:grid-cols-6 gap-2.5">
+              {ILLUSTRATED_AVATAR_PRESETS.map((preset) => {
+                const isSelected = !hasCustomPhoto && activePreset?.id === preset.id;
+                const isSavingThis = savingAvatarToken === preset.token;
+                return (
+                  <button
+                    key={preset.id}
+                    type="button"
+                    disabled={Boolean(savingAvatarToken) || isUploadingPhoto}
+                    onClick={() => void handleSelectAvatarPreset(preset.token, preset.label)}
+                    className={`group relative flex flex-col items-center gap-1.5 p-2 rounded-2xl border transition-all cursor-pointer min-h-[44px] ${
+                      isSelected
+                        ? 'border-[#7C3AED] bg-[#F5F3FF] shadow-xs'
+                        : 'border-slate-200 bg-slate-50/70 hover:border-purple-200 hover:bg-white'
+                    }`}
+                  >
+                    <div
+                      className={`relative w-12 h-12 rounded-full overflow-hidden ${preset.bgClass} ${
+                        isSelected ? 'ring-2 ring-[#7C3AED] ring-offset-2' : ''
+                      }`}
+                    >
+                      <img
+                        src={preset.src}
+                        alt={preset.label}
+                        className={`w-full h-full object-cover ${preset.needsSlightZoom ? 'scale-[1.06]' : ''}`}
+                      />
+                      {isSelected && (
+                        <span className="absolute bottom-0 right-0 w-4 h-4 rounded-full bg-[#7C3AED] text-white flex items-center justify-center ring-2 ring-white">
+                          <Check className="w-2.5 h-2.5" />
+                        </span>
+                      )}
+                    </div>
+                    <span className="text-[11px] font-semibold text-slate-700 truncate max-w-full">
+                      {isSavingThis ? 'Saving...' : preset.label}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        )}
       </section>
 
       {/* Personal Information */}

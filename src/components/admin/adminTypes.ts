@@ -360,6 +360,12 @@ export interface OwnerProfitDashboardResponse {
       balance: number | null;
       formatted: string;
     };
+    esimaccess?: {
+      configured: boolean;
+      available: boolean;
+      balance: number | null;
+      formatted: string;
+    };
   };
 }
 
@@ -387,6 +393,7 @@ export interface AdminOverviewResponse {
 export function formatProviderLabel(provider?: string | null): string {
   const key = (provider || '').trim().toLowerCase();
   if (key === 'smspool' || key === 'sms-pool') return 'SMSPool';
+  if (key === 'esimaccess' || key === 'esim-access') return 'eSIM Access';
   if (key === '5sim') return '5sim';
   if (key === 'sms-activate' || key === 'smsactivate') return 'SMS-Activate';
   if (key === 'daisysms' || key === 'daisy') return 'DaisySMS';

@@ -577,17 +577,15 @@ export function FundWalletModal({
         {/* Header */}
         <div className="sticky top-0 z-10 flex items-center justify-between gap-2 px-5 py-4 border-b border-purple-100 bg-white/95 backdrop-blur-md">
           <div className="flex items-center gap-2.5 min-w-0">
-            {method !== 'select' && (
-              <button
-                type="button"
-                disabled={isBusy}
-                onClick={() => setMethod('select')}
-                aria-label="Back to funding methods"
-                className="w-9 h-9 rounded-xl bg-purple-50 hover:bg-purple-100 text-[#7C3AED] flex items-center justify-center shrink-0 cursor-pointer disabled:opacity-50"
-              >
-                <ArrowLeft className="w-4 h-4" />
-              </button>
-            )}
+            <button
+              type="button"
+              disabled={isBusy}
+              onClick={() => (method !== 'select' ? setMethod('select') : onClose())}
+              aria-label={method !== 'select' ? 'Back to funding methods' : 'Back to home'}
+              className="w-9 h-9 rounded-xl bg-purple-50 hover:bg-purple-100 text-[#7C3AED] flex items-center justify-center shrink-0 cursor-pointer disabled:opacity-50"
+            >
+              <ArrowLeft className="w-4 h-4" />
+            </button>
             <div className="min-w-0">
               <h2
                 id="fund-wallet-title"

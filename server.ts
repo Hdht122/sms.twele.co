@@ -113,6 +113,12 @@ import {
   verifyEmailOtpCode,
 } from './server/emailOtp.ts';
 import {
+  getEsimAccessBalance,
+  getEsimAccessConfigStatus,
+  listEsimAccessPackages,
+  orderEsimAccessPackage,
+} from './server/esimAccess.ts';
+import {
   OWNER_EMAIL,
   beginOwnerTotpSetup,
   confirmOwnerTotpSetup,
@@ -2410,13 +2416,20 @@ async function startServer() {
     }
     try {
       const ckConfigured = getClubkonnectConfigStatus().configured;
-      const [dashboard, smsBalance, ckBalance] = await Promise.all([
+      const esimConfigured = getEsimAccessConfigStatus().configured;
+      const [dashboard, smsBalance, ckBalance, esimBalance] = await Promise.all([
         getOwnerProfitDashboardAdmin(),
         getLiveSmsProviderBalance().catch(() => null),
         getClubkonnectWalletBalance().catch(() => ({
           available: false,
           balanceNgn: null,
           formatted: 'Unavailable',
+        })),
+        getEsimAccessBalance().catch(() => ({
+          configured: esimConfigured,
+          available: false,
+          balanceUsd: null,
+          formatted: esimConfigured ? 'Unavailable' : 'Not configured',
         })),
       ]);
       res.json({
@@ -2429,6 +2442,12 @@ async function startServer() {
             available: ckBalance.available,
             balance: ckBalance.balanceNgn,
             formatted: ckBalance.formatted,
+          },
+          esimaccess: {
+            configured: esimConfigured,
+            available: esimBalance.available,
+            balance: esimBalance.balanceUsd,
+            formatted: esimBalance.formatted,
           },
         },
       });
@@ -5000,6 +5019,7 @@ async function startServer() {
       Boolean(process.env.CLUBKONNECT_USER_ID && process.env.CLUBKONNECT_API_KEY) &&
       getClubkonnectConfigStatus().configured;
     const reloadlyStatus = getReloadlyConfigStatus();
+    const esimAccessStatus = getEsimAccessConfigStatus();
     const virtualCardConfigured = Boolean(
       (process.env.VIRTUAL_CARD_API_KEY ||
         process.env.SUDO_API_KEY ||
@@ -5008,10 +5028,7 @@ async function startServer() {
         '').trim()
     );
     const travelEsimConfigured = Boolean(
-      (process.env.ESIM_API_KEY ||
-        process.env.AIRALO_API_KEY ||
-        process.env.ESIM_ACCESS_KEY ||
-        '').trim()
+      esimAccessStatus.configured || (process.env.AIRALO_API_KEY || '').trim()
     );
 
     res.json({
@@ -5031,7 +5048,10 @@ async function startServer() {
       },
       reloadly: reloadlyStatus,
       virtualCard: { configured: virtualCardConfigured },
-      travelEsim: { configured: travelEsimConfigured },
+      travelEsim: {
+        configured: travelEsimConfigured,
+        provider: esimAccessStatus.configured ? 'esimaccess' : null,
+      },
       serviceAvailability: {
         'airtime-bills': clubkonnectConfigured,
         'game-topup': Boolean(reloadlyStatus.configured),
@@ -5322,6 +5342,204 @@ async function startServer() {
     res.status(503).json({
       error: 'Gift Cards and Game Top-Up are coming soon and not available for purchase yet.',
     });
+  });
+
+  // Live Travel eSIM Catalog (eSIM Access — auto-unlocks as soon as ESIM_ACCESS_KEY is set)
+  app.get('/api/services/esim/packages', async (req, res) => {
+    const status = getEsimAccessConfigStatus();
+    if (!status.configured) {
+      res.json({ configured: false, packages: [] });
+      return;
+    }
+
+    const rawLoc = typeof req.query.locationCode === 'string' ? req.query.locationCode.trim() : '';
+    const locationCode = /^[A-Za-z]{2,3}$/.test(rawLoc) ? rawLoc.toUpperCase() : '';
+
+    try {
+      const [packages, pricing] = await Promise.all([
+        listEsimAccessPackages(locationCode),
+        getPlatformPricingAdmin(),
+      ]);
+
+      const pricedPackages = packages.map((pkg) => {
+        const ngn = Math.max(
+          500,
+          Math.round(pkg.priceUsd * pricing.exchangeRateNgn + pricing.markupNgn)
+        );
+        return {
+          packageCode: pkg.packageCode,
+          name: pkg.name,
+          locationCode: pkg.locationCode,
+          locationName: pkg.locationName,
+          dataGb: pkg.dataGb,
+          validityDays: pkg.validityDays,
+          priceUsd: pkg.priceUsd,
+          priceKobo: ngn * 100,
+          speed: pkg.speed,
+        };
+      });
+
+      res.json({
+        configured: true,
+        provider: 'esimaccess',
+        packages: pricedPackages,
+      });
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Unable to fetch Travel eSIM plans.';
+      console.error('[eSIMAccess] GET /api/services/esim/packages failed:', msg);
+      res.status(502).json({
+        configured: true,
+        packages: [],
+        error: 'Unable to load live Travel eSIM plans right now. Please retry.',
+      });
+    }
+  });
+
+  // Live Travel eSIM Purchase (Firebase Auth verified + server-authoritative NGN pricing + auto-refund)
+  app.post('/api/services/esim/purchase', async (req, res) => {
+    const authUser = await verifyFirebaseBearerToken(req);
+    if (!authUser) {
+      res.status(401).json({ error: 'Please sign in to buy a Travel eSIM.' });
+      return;
+    }
+
+    const esimStatus = getEsimAccessConfigStatus();
+    if (!esimStatus.configured) {
+      res.status(503).json({
+        error: 'Travel eSIM is coming soon and will unlock as soon as provider credentials are added.',
+      });
+      return;
+    }
+
+    if (!isAdminFirestoreConfigured()) {
+      res.status(503).json({ error: 'Wallet billing service is temporarily unavailable.' });
+      return;
+    }
+
+    const body = (req.body || {}) as Record<string, unknown>;
+    const packageCode =
+      typeof body.packageCode === 'string' ? body.packageCode.trim().slice(0, 80) : '';
+    const deviceType =
+      body.deviceType === 'Android' ? 'Android' : 'iPhone / iPad';
+
+    if (!packageCode || !/^[A-Za-z0-9_.-]+$/.test(packageCode)) {
+      res.status(400).json({ error: 'Please choose a valid Travel eSIM data plan.' });
+      return;
+    }
+
+    // Verify exact live package & compute authoritative Naira cost server-side
+    let selectedPkg;
+    let pricing;
+    try {
+      const [allPackages, livePricing] = await Promise.all([
+        listEsimAccessPackages(''),
+        getPlatformPricingAdmin(),
+      ]);
+      pricing = livePricing;
+      selectedPkg = allPackages.find((p) => p.packageCode === packageCode);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Unable to verify eSIM plan.';
+      res.status(502).json({ error: msg });
+      return;
+    }
+
+    if (!selectedPkg) {
+      res.status(404).json({ error: 'Selected Travel eSIM plan is no longer available.' });
+      return;
+    }
+
+    const priceNgn = Math.max(
+      500,
+      Math.round(selectedPkg.priceUsd * pricing.exchangeRateNgn + pricing.markupNgn)
+    );
+    const costKobo = priceNgn * 100;
+    const orderId = `esim_${Date.now().toString(36)}_${crypto.randomBytes(4).toString('hex')}`;
+    const planLabel = `${selectedPkg.dataGb} GB · ${selectedPkg.validityDays} Days`;
+    const title = `${selectedPkg.locationName} eSIM (${planLabel})`;
+
+    let holdResult: { previousBalanceKobo: number; newBalanceKobo: number };
+    try {
+      holdResult = await holdWalletForServiceOrder({
+        orderId,
+        userId: authUser.uid,
+        provider: 'esimaccess',
+        serviceKind: 'travel-esim',
+        title,
+        targetLabel: `${selectedPkg.locationName} · ${deviceType}`,
+        costKobo,
+      });
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Unable to debit wallet.';
+      res.status(400).json({ error: msg });
+      return;
+    }
+
+    try {
+      const provisioned = await orderEsimAccessPackage({
+        packageCode: selectedPkg.packageCode,
+        transactionId: orderId,
+        priceRaw: selectedPkg.priceRaw,
+      });
+
+      const fulfillmentCode = provisioned.lpaString || provisioned.activationCode || provisioned.iccid;
+      try {
+        await completeServiceOrder({
+          orderId,
+          providerRef: provisioned.orderNo,
+          fulfillmentLabel: 'eSIM Activation (LPA)',
+          fulfillmentCode,
+        });
+      } catch (completeErr) {
+        console.error(
+          `[eSIMAccess] Order ${orderId} delivered but Firestore update failed:`,
+          completeErr
+        );
+      }
+
+      console.log(
+        `[eSIMAccess] Delivered Travel eSIM ${selectedPkg.packageCode} (${orderId}) for user ${authUser.uid}.`
+      );
+      res.status(201).json({
+        orderId,
+        provider: 'esimaccess',
+        orderNo: provisioned.orderNo,
+        title,
+        destination: selectedPkg.locationName,
+        planLabel,
+        deviceType,
+        costKobo,
+        newBalanceKobo: holdResult.newBalanceKobo,
+        esimDetails: {
+          iccid: provisioned.iccid,
+          smdpAddress: provisioned.smdpAddress,
+          activationCode: provisioned.activationCode,
+          lpaString: provisioned.lpaString,
+          qrCodeUrl: provisioned.qrCodeUrl,
+          deviceType,
+        },
+      });
+    } catch (err) {
+      const reason =
+        err instanceof Error ? err.message : 'Travel eSIM purchase could not be completed.';
+      console.error(`[eSIMAccess] Order ${orderId} failed for user ${authUser.uid}:`, reason);
+      let refunded = false;
+      try {
+        const refRes = await refundFailedServiceOrder({
+          orderId,
+          userId: authUser.uid,
+          reason,
+        });
+        refunded = refRes.refunded;
+      } catch (refundErr) {
+        console.error(`[eSIMAccess] CRITICAL: Auto-refund failed for ${orderId}:`, refundErr);
+      }
+      res.status(502).json({
+        error: refunded
+          ? `${reason} Your wallet has been automatically refunded.`
+          : reason,
+        refunded,
+      });
+    }
   });
 
   // Initial state

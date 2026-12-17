@@ -1,8 +1,9 @@
 import { useState } from 'react';
+import { createPortal } from 'react-dom';
 import {
+  ArrowLeft,
   Check,
   CheckCircle2,
-  ChevronLeft,
   Clock,
   Copy,
   Gamepad2,
@@ -1070,9 +1071,9 @@ export function TransactionDetailsReceipt({
 
   const StatusIcon = statusTone.Icon;
 
-  return (
+  const modalContent = (
     <div
-      className="fixed inset-0 z-50 bg-[#F7F6FB] flex flex-col text-slate-900 overflow-hidden"
+      className="fixed inset-0 z-[90] bg-[#F7F6FB] flex flex-col text-slate-900 overflow-hidden"
       role="dialog"
       aria-modal="true"
       aria-label="Transaction Details"
@@ -1080,21 +1081,22 @@ export function TransactionDetailsReceipt({
       {/* Signature inside website wavy white-and-lavender background */}
       <AppBackground />
 
-      {/* Clean OPay-Style Header: Back arrow + centered title (NO headset support icon) */}
-      <header className="relative z-10 shrink-0 pt-[env(safe-area-inset-top)] bg-white/85 backdrop-blur-md border-b border-purple-100/70">
-        <div className="max-w-lg mx-auto px-3 h-14 flex items-center justify-between">
+      {/* Clean OPay-Style Header: Clear Back arrow + centered title (NO headset support icon) */}
+      <header className="relative z-10 shrink-0 pt-[env(safe-area-inset-top)] bg-white/92 backdrop-blur-md border-b border-purple-100/80 shadow-[0_1px_10px_rgba(124,58,237,0.05)]">
+        <div className="max-w-lg mx-auto px-3 h-14 flex items-center justify-between gap-2">
           <button
             type="button"
             onClick={onClose}
-            aria-label="Back"
-            className="w-11 h-11 rounded-full hover:bg-purple-50 text-slate-800 flex items-center justify-center cursor-pointer transition-colors"
+            aria-label="Go back"
+            className="min-h-[44px] px-3 rounded-xl hover:bg-purple-50 active:bg-purple-100/70 text-slate-800 inline-flex items-center gap-1.5 text-sm font-bold cursor-pointer transition-colors shrink-0"
           >
-            <ChevronLeft className="w-6 h-6" />
+            <ArrowLeft className="w-5 h-5 text-[#6D28D9]" />
+            <span>Back</span>
           </button>
-          <h2 className="text-[17px] font-bold text-slate-900 font-display tracking-tight">
+          <h2 className="text-[16px] font-bold text-slate-900 font-display tracking-tight truncate">
             Transaction Details
           </h2>
-          <div className="w-11 shrink-0" aria-hidden="true" />
+          <div className="w-[72px] shrink-0" aria-hidden="true" />
         </div>
       </header>
 
@@ -1213,7 +1215,7 @@ export function TransactionDetailsReceipt({
       </div>
 
       {/* Bottom Two-Button Action Bar: Report Issue + Share Receipt */}
-      <div className="relative z-10 shrink-0 bg-white/85 backdrop-blur-md border-t border-purple-100/70 px-4 pt-3 pb-[max(1.25rem,env(safe-area-inset-bottom))]">
+      <div className="relative z-10 shrink-0 bg-white/92 backdrop-blur-md border-t border-purple-100/80 px-4 pt-3 pb-[max(1.25rem,env(safe-area-inset-bottom))]">
         <div className="max-w-lg mx-auto grid grid-cols-2 gap-3">
           <button
             type="button"
@@ -1237,6 +1239,11 @@ export function TransactionDetailsReceipt({
       </div>
     </div>
   );
+
+  if (typeof document !== 'undefined') {
+    return createPortal(modalContent, document.body);
+  }
+  return modalContent;
 }
 
 interface OrderReceiptModalProps {

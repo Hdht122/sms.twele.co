@@ -122,6 +122,7 @@ interface DigitalPurchaseReceipt {
     smdpAddress: string;
     activationCode: string;
     lpaString: string;
+    qrCodeUrl?: string | null;
   };
 }
 
@@ -382,7 +383,21 @@ export function DigitalServicesView({
   const [giftRegion, setGiftRegion] = useState(GIFT_REGIONS[0].id);
   const [giftAmountValue, setGiftAmountValue] = useState<number>(25);
 
-  // Travel eSIM state
+  // Travel eSIM state (uses live eSIM Access catalog once unlocked, falls back to preview list)
+  const [liveEsimPackages, setLiveEsimPackages] = useState<
+    Array<{
+      packageCode: string;
+      name: string;
+      locationCode: string;
+      locationName: string;
+      dataGb: number;
+      validityDays: number;
+      priceUsd: number;
+      priceKobo: number;
+      speed: string;
+    }>
+  >([]);
+  const [isLoadingLiveEsim, setIsLoadingLiveEsim] = useState(false);
   const [esimDestId, setEsimDestId] = useState<string | null>(null);
   const [esimSearch, setEsimSearch] = useState('');
   const [isEsimTipsOpen, setIsEsimTipsOpen] = useState(false);
@@ -395,6 +410,86 @@ export function DigitalServicesView({
   const [revealedCards, setRevealedCards] = useState<Record<string, boolean>>({});
   const [copiedId, setCopiedId] = useState<string | null>(null);
 
+  useEffect(() => {
+    if (activeService !== 'travel-esim' || !servicesStatus?.travelEsim?.configured) {
+      return;
+    }
+    if (liveEsimPackages.length > 0) return;
+    let active = true;
+    setIsLoadingLiveEsim(true);
+    fetch('/api/services/esim/packages')
+      .then((r) => (r.ok ? r.json() : null))
+      .then((data) => {
+        if (active && data?.configured && Array.isArray(data.packages)) {
+          setLiveEsimPackages(data.packages);
+        }
+      })
+      .catch(() => {
+        // Non-fatal fallback
+      })
+      .finally(() => {
+        if (active) setIsLoadingLiveEsim(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [activeService, servicesStatus?.travelEsim?.configured, liveEsimPackages.length]);
+
+  const effectiveEsimDestinations = (() => {
+    if (liveEsimPackages.length === 0) return TRAVEL_ESIM_DESTINATIONS;
+    const grouped = new Map<
+      string,
+      {
+        id: string;
+        code: string;
+        name: string;
+        flag: string;
+        coverage: string;
+        network: string;
+        plans: Array<{
+          id: string;
+          label: string;
+          dataGb: number;
+          validityDays: number;
+          usd: number;
+          priceKobo?: number;
+        }>;
+      }
+    >();
+    for (const pkg of liveEsimPackages) {
+      const code = pkg.locationCode.toUpperCase();
+      const matched = TRAVEL_ESIM_DESTINATIONS.find(
+        (d) => d.code.toUpperCase() === code
+      );
+      const id = code.toLowerCase();
+      if (!grouped.has(id)) {
+        grouped.set(id, {
+          id,
+          code,
+          name: matched?.name || pkg.locationName || code,
+          flag: matched?.flag || '🌐',
+          coverage: matched?.coverage || `${pkg.locationName || code} Data`,
+          network: pkg.speed || matched?.network || '4G/5G Partner',
+          plans: [],
+        });
+      }
+      grouped.get(id)!.plans.push({
+        id: pkg.packageCode,
+        label: `${pkg.dataGb} GB · ${pkg.validityDays} Days`,
+        dataGb: pkg.dataGb,
+        validityDays: pkg.validityDays,
+        usd: pkg.priceUsd,
+        priceKobo: pkg.priceKobo,
+      });
+    }
+    return Array.from(grouped.values())
+      .map((dest) => ({
+        ...dest,
+        plans: dest.plans.sort((a, b) => a.usd - b.usd).slice(0, 8),
+      }))
+      .sort((a, b) => a.name.localeCompare(b.name));
+  })();
+
   const selectedBundle = DATA_BUNDLES.find((b) => b.id === selectedBundleId) || DATA_BUNDLES[0];
   const selectedBillProvider =
     BILL_PROVIDERS.find((p) => p.id === billProviderId) || BILL_PROVIDERS[0];
@@ -406,14 +501,16 @@ export function DigitalServicesView({
   const selectedGiftRegion =
     GIFT_REGIONS.find((r) => r.id === giftRegion) || GIFT_REGIONS[0];
   const filteredEsimDestinations = filterTravelEsimDestinations(
-    TRAVEL_ESIM_DESTINATIONS,
+    effectiveEsimDestinations,
     esimSearch
   );
   const selectedEsimDest = esimDestId
-    ? TRAVEL_ESIM_DESTINATIONS.find((d) => d.id === esimDestId) || null
+    ? effectiveEsimDestinations.find((d) => d.id === esimDestId) || null
     : null;
   const selectedEsimPlan = selectedEsimDest
-    ? selectedEsimDest.plans[esimPlanIdx] || selectedEsimDest.plans[0]
+    ? (selectedEsimDest.plans[esimPlanIdx] || selectedEsimDest.plans[0]) as
+        | (typeof selectedEsimDest.plans[number] & { priceKobo?: number })
+        | null
     : null;
 
   const computeUsdToKobo = (usd: number) => {
@@ -444,11 +541,14 @@ export function DigitalServicesView({
   } else if (activeService === 'gift-card') {
     currentCostKobo = computeUsdToKobo(giftAmountValue);
   } else if (activeService === 'travel-esim' && selectedEsimPlan) {
-    currentCostKobo = computeTravelEsimCostKobo(
-      selectedEsimPlan.usd,
-      exchangeRateNgn,
-      markupNgn
-    );
+    currentCostKobo =
+      typeof selectedEsimPlan.priceKobo === 'number' && selectedEsimPlan.priceKobo > 0
+        ? selectedEsimPlan.priceKobo
+        : computeTravelEsimCostKobo(
+            selectedEsimPlan.usd,
+            exchangeRateNgn,
+            markupNgn
+          );
   }
 
   const isComingSoonService = (() => {
@@ -492,6 +592,12 @@ export function DigitalServicesView({
     if (servicesStatus.adminReady === false) return false;
     if (activeService === 'airtime-bills') {
       return Boolean(servicesStatus.clubkonnect?.configured);
+    }
+    if (activeService === 'travel-esim') {
+      return Boolean(servicesStatus.travelEsim?.configured);
+    }
+    if (activeService === 'virtual-card') {
+      return Boolean(servicesStatus.virtualCard?.configured);
     }
     return Boolean(servicesStatus.reloadly?.configured);
   })();
@@ -596,6 +702,17 @@ export function DigitalServicesView({
                   ? bettingAmountNgn
                   : billAmountNgn,
         };
+      } else if (activeService === 'travel-esim') {
+        if (!selectedEsimDest || !selectedEsimPlan) {
+          setError('Please select a destination country and data plan first.');
+          setIsSubmitting(false);
+          return;
+        }
+        endpoint = '/api/services/esim/purchase';
+        payload = {
+          packageCode: selectedEsimPlan.id,
+          deviceType: esimDeviceType,
+        };
       } else if (activeService === 'game-topup') {
         endpoint = '/api/services/reloadly/order';
         payload = {
@@ -621,6 +738,8 @@ export function DigitalServicesView({
         title?: string;
         subtitle?: string;
         targetLabel?: string;
+        destination?: string;
+        planLabel?: string;
         costKobo?: number;
         fulfillmentLabel?: string;
         fulfillmentCode?: string;
@@ -631,6 +750,14 @@ export function DigitalServicesView({
         meterNo?: string | null;
         meterType?: string | null;
         discoName?: string | null;
+        esimDetails?: {
+          iccid: string;
+          smdpAddress: string;
+          activationCode: string;
+          lpaString: string;
+          qrCodeUrl?: string | null;
+          deviceType: string;
+        };
       }>(endpoint, {
         method: 'POST',
         body: JSON.stringify(payload),
@@ -647,12 +774,25 @@ export function DigitalServicesView({
         id: data.orderId || `ord_${Date.now().toString(36)}`,
         kind: activeService,
         title: data.title || activeMeta.title,
-        subtitle: data.subtitle || 'Instant VTU delivery confirmed',
-        targetLabel: data.targetLabel || '',
+        subtitle:
+          data.esimDetails
+            ? `${data.destination || selectedEsimDest?.name || 'Travel eSIM'} · ${data.planLabel || selectedEsimPlan?.label || ''}`
+            : data.subtitle || 'Instant VTU delivery confirmed',
+        targetLabel:
+          data.targetLabel ||
+          (data.esimDetails ? `${data.destination || selectedEsimDest?.name || ''} · ${esimDeviceType}` : ''),
         costCents: typeof data.costKobo === 'number' ? data.costKobo : currentCostKobo,
         createdAt: new Date().toISOString(),
-        secretLabel: data.fulfillmentLabel || 'Reference Code',
-        secretValue: resolvedToken || data.fulfillmentCode || data.orderId || '',
+        secretLabel:
+          data.esimDetails
+            ? 'eSIM Activation (LPA)'
+            : data.fulfillmentLabel || 'Reference Code',
+        secretValue:
+          data.esimDetails?.lpaString ||
+          resolvedToken ||
+          data.fulfillmentCode ||
+          data.orderId ||
+          '',
         electricityDetails: isElectricityOrder
           ? {
               discoName: data.discoName || selectedBillProvider.name,
@@ -661,6 +801,19 @@ export function DigitalServicesView({
               token: resolvedToken,
               units: data.units || null,
               providerRef: data.providerRef || data.orderId || '',
+            }
+          : undefined,
+        esimDetails: data.esimDetails
+          ? {
+              destination: data.destination || selectedEsimDest?.name || 'Travel eSIM',
+              planLabel: data.planLabel || selectedEsimPlan?.label || '',
+              network: selectedEsimDest?.network || '4G/5G Partner',
+              deviceType: data.esimDetails.deviceType || esimDeviceType,
+              iccid: data.esimDetails.iccid,
+              smdpAddress: data.esimDetails.smdpAddress,
+              activationCode: data.esimDetails.activationCode,
+              lpaString: data.esimDetails.lpaString,
+              qrCodeUrl: data.esimDetails.qrCodeUrl || null,
             }
           : undefined,
       };
@@ -937,28 +1090,79 @@ export function DigitalServicesView({
             </div>
           )}
           {latestReceipt.esimDetails && (
-            <div className="bg-white border border-emerald-200 rounded-2xl p-3.5 space-y-2 text-xs text-slate-700">
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                <div>
+            <div className="bg-white border border-emerald-200 rounded-2xl p-4 space-y-3 text-xs text-slate-700">
+              {latestReceipt.esimDetails.qrCodeUrl && (
+                <div className="flex flex-col items-center gap-1.5 bg-slate-50 border border-slate-200/80 rounded-xl p-3">
+                  <img
+                    src={latestReceipt.esimDetails.qrCodeUrl}
+                    alt="Travel eSIM installation QR code"
+                    referrerPolicy="no-referrer"
+                    className="w-40 h-40 rounded-lg bg-white p-1.5 border border-slate-200 object-contain"
+                  />
+                  <span className="text-[11px] font-semibold text-slate-500">
+                    Scan with your phone camera to install eSIM
+                  </span>
+                </div>
+              )}
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                <button
+                  type="button"
+                  onClick={() =>
+                    handleCopyText(
+                      `smdp-${latestReceipt.id}`,
+                      latestReceipt.esimDetails?.smdpAddress || '',
+                      'SM-DP+ Address'
+                    )
+                  }
+                  className="text-left p-2.5 rounded-xl bg-slate-50 hover:bg-[#F5F3FF] border border-slate-200/80 cursor-pointer transition-colors"
+                >
                   <span className="block text-[10px] font-bold uppercase tracking-wider text-slate-400">
-                    SM-DP+ Address
+                    SM-DP+ Address (Tap to Copy)
                   </span>
                   <span className="font-mono font-semibold text-slate-900 break-all">
                     {latestReceipt.esimDetails.smdpAddress}
                   </span>
-                </div>
-                <div>
+                </button>
+                <button
+                  type="button"
+                  onClick={() =>
+                    handleCopyText(
+                      `ac-${latestReceipt.id}`,
+                      latestReceipt.esimDetails?.activationCode || '',
+                      'Activation Code'
+                    )
+                  }
+                  className="text-left p-2.5 rounded-xl bg-slate-50 hover:bg-[#F5F3FF] border border-slate-200/80 cursor-pointer transition-colors"
+                >
                   <span className="block text-[10px] font-bold uppercase tracking-wider text-slate-400">
-                    Activation Code
+                    Activation Code (Tap to Copy)
                   </span>
                   <span className="font-mono font-semibold text-slate-900 break-all">
                     {latestReceipt.esimDetails.activationCode}
                   </span>
-                </div>
+                </button>
               </div>
+              {latestReceipt.esimDetails.iccid && (
+                <button
+                  type="button"
+                  onClick={() =>
+                    handleCopyText(
+                      `iccid-${latestReceipt.id}`,
+                      latestReceipt.esimDetails?.iccid || '',
+                      'ICCID'
+                    )
+                  }
+                  className="w-full text-left p-2.5 rounded-xl bg-slate-50 hover:bg-[#F5F3FF] border border-slate-200/80 flex items-center justify-between gap-2 cursor-pointer transition-colors"
+                >
+                  <span className="text-[11px] font-semibold text-slate-500">ICCID</span>
+                  <span className="font-mono font-bold text-slate-900 truncate">
+                    {latestReceipt.esimDetails.iccid}
+                  </span>
+                </button>
+              )}
               <p className="text-[11px] text-slate-500 leading-relaxed">
                 Install on {latestReceipt.esimDetails.deviceType}: open Settings → Cellular / SIMs →
-                Add eSIM → Enter Details Manually, and paste the SM-DP+ Address and Activation Code.
+                Add eSIM → scan QR code or enter SM-DP+ Address and Activation Code manually.
               </p>
             </div>
           )}
@@ -1652,6 +1856,13 @@ export function DigitalServicesView({
                   />
                 </div>
 
+                {isLoadingLiveEsim && (
+                  <div className="px-3.5 py-2 rounded-xl bg-purple-50 border border-purple-100 text-[11px] font-semibold text-[#6D28D9] flex items-center gap-2">
+                    <span className="w-2 h-2 rounded-full bg-[#7C3AED] animate-pulse shrink-0" />
+                    <span>Loading live Travel eSIM countries and data plans...</span>
+                  </div>
+                )}
+
                 {filteredEsimDestinations.length === 0 ? (
                   <div className="rounded-2xl border border-slate-200 bg-slate-50 p-6 text-center space-y-2">
                     <p className="text-xs font-semibold text-slate-700">
@@ -1668,11 +1879,11 @@ export function DigitalServicesView({
                 ) : (
                   <div className="max-h-[400px] overflow-y-auto space-y-2 pr-0.5">
                     {filteredEsimDestinations.map((dest) => {
-                      const startingKobo = computeTravelEsimCostKobo(
-                        dest.plans[0].usd,
-                        exchangeRateNgn,
-                        markupNgn
-                      );
+                      const firstPlan = dest.plans[0];
+                      const startingKobo =
+                        firstPlan.priceKobo && firstPlan.priceKobo > 0
+                          ? firstPlan.priceKobo
+                          : computeTravelEsimCostKobo(firstPlan.usd, exchangeRateNgn, markupNgn);
                       return (
                         <button
                           key={dest.id}
@@ -1758,11 +1969,10 @@ export function DigitalServicesView({
                   <div className="grid grid-cols-2 gap-2">
                     {selectedEsimDest.plans.map((plan, idx) => {
                       const active = idx === esimPlanIdx;
-                      const priceKobo = computeTravelEsimCostKobo(
-                        plan.usd,
-                        exchangeRateNgn,
-                        markupNgn
-                      );
+                      const priceKobo =
+                        plan.priceKobo && plan.priceKobo > 0
+                          ? plan.priceKobo
+                          : computeTravelEsimCostKobo(plan.usd, exchangeRateNgn, markupNgn);
                       return (
                         <button
                           key={plan.id}
@@ -1839,7 +2049,9 @@ export function DigitalServicesView({
                 <div className="px-3.5 py-2.5 bg-amber-50 border border-amber-200 rounded-xl text-xs font-medium text-amber-800">
                   {activeService === 'airtime-bills'
                     ? 'Nigerian VTU airtime, data & bill payment checkout is temporarily paused while live service credentials are being activated. Your wallet will not be charged.'
-                    : 'Digital top-up & gift card checkout is temporarily paused while live service credentials are being activated. Your wallet will not be charged.'}
+                    : activeService === 'travel-esim'
+                      ? 'Travel eSIM checkout is temporarily paused while live eSIM credentials are being activated. Your wallet will not be charged.'
+                      : 'Digital top-up & gift card checkout is temporarily paused while live service credentials are being activated. Your wallet will not be charged.'}
                 </div>
               )
             )}
@@ -1858,11 +2070,15 @@ export function DigitalServicesView({
               <ShieldCheck className="w-4 h-4" />
               <span>
                 {isSubmitting
-                  ? 'Processing VTU order...'
+                  ? activeService === 'travel-esim'
+                    ? 'Issuing Travel eSIM...'
+                    : 'Processing order...'
                   : isCurrentProviderDown
                     ? 'Temporarily Under Maintenance'
                     : !isCurrentProviderConfigured
-                      ? 'VTU Gateway Standby'
+                      ? activeService === 'travel-esim'
+                        ? 'Travel eSIM Standby'
+                        : 'Service Gateway Standby'
                       : `Pay ${formatNaira(currentCostKobo)}`}
               </span>
             </button>

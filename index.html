@@ -19,8 +19,19 @@
     <meta name="apple-mobile-web-app-title" content="Twele SMS" />
     <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
     <link rel="icon" type="image/png" sizes="192x192" href="/pwa-192x192.png" />
-    <link rel="preload" as="image" href="/assets/aistudio/IMG_6704_4867999e.jpeg" />
     <link rel="preload" as="image" href="/pwa-512x512.png" />
+    <!-- Native iOS Home Screen launch screens (prevents white screen flash on tap) -->
+    <link rel="apple-touch-startup-image" href="/splash/apple-splash-1290-2796.png" />
+    <link rel="apple-touch-startup-image" href="/splash/apple-splash-1320-2868.png" media="(device-width: 440px) and (device-height: 956px) and (-webkit-device-pixel-ratio: 3) and (orientation: portrait)" />
+    <link rel="apple-touch-startup-image" href="/splash/apple-splash-1206-2622.png" media="(device-width: 402px) and (device-height: 874px) and (-webkit-device-pixel-ratio: 3) and (orientation: portrait)" />
+    <link rel="apple-touch-startup-image" href="/splash/apple-splash-1290-2796.png" media="(device-width: 430px) and (device-height: 932px) and (-webkit-device-pixel-ratio: 3) and (orientation: portrait)" />
+    <link rel="apple-touch-startup-image" href="/splash/apple-splash-1179-2556.png" media="(device-width: 393px) and (device-height: 852px) and (-webkit-device-pixel-ratio: 3) and (orientation: portrait)" />
+    <link rel="apple-touch-startup-image" href="/splash/apple-splash-1284-2778.png" media="(device-width: 428px) and (device-height: 926px) and (-webkit-device-pixel-ratio: 3) and (orientation: portrait)" />
+    <link rel="apple-touch-startup-image" href="/splash/apple-splash-1170-2532.png" media="(device-width: 390px) and (device-height: 844px) and (-webkit-device-pixel-ratio: 3) and (orientation: portrait)" />
+    <link rel="apple-touch-startup-image" href="/splash/apple-splash-1242-2688.png" media="(device-width: 414px) and (device-height: 896px) and (-webkit-device-pixel-ratio: 3) and (orientation: portrait)" />
+    <link rel="apple-touch-startup-image" href="/splash/apple-splash-828-1792.png" media="(device-width: 414px) and (device-height: 896px) and (-webkit-device-pixel-ratio: 2) and (orientation: portrait)" />
+    <link rel="apple-touch-startup-image" href="/splash/apple-splash-1125-2436.png" media="(device-width: 375px) and (device-height: 812px) and (-webkit-device-pixel-ratio: 3) and (orientation: portrait)" />
+    <link rel="apple-touch-startup-image" href="/splash/apple-splash-750-1334.png" media="(device-width: 375px) and (device-height: 667px) and (-webkit-device-pixel-ratio: 2) and (orientation: portrait)" />
     <link rel="manifest" href="/manifest.json" />
     <link rel="canonical" href="https://sms.twele.co/" />
     <link rel="preconnect" href="https://fonts.googleapis.com" />
@@ -30,32 +41,53 @@
       rel="stylesheet"
       crossorigin="anonymous"
     />
+    <style>
+      html, body, #root {
+        margin: 0;
+        padding: 0;
+        min-height: 100%;
+        background-color: #743DE3;
+      }
+    </style>
   </head>
   <body class="bg-[#743DE3] text-slate-900 antialiased overflow-x-clip selection:bg-purple-500/20 selection:text-slate-900">
     <div id="root">
-      <div class="fixed inset-0 z-50 h-[100dvh] w-full overflow-hidden flex flex-col items-center justify-between bg-[#743DE3] text-white select-none">
-        <img
-          src="/assets/aistudio/IMG_6704_4867999e.jpeg"
-          alt=""
-          aria-hidden="true"
-          class="absolute inset-0 h-full w-full object-cover pointer-events-none"
-        />
+      <div
+        style="position:fixed;inset:0;z-index:50;height:100dvh;width:100%;overflow:hidden;display:flex;flex-direction:column;align-items:center;justify-content:space-between;background:linear-gradient(180deg,#7E47EC 0%,#743DE3 52%,#6D32DB 100%);color:#fff;user-select:none;"
+        class="fixed inset-0 z-50 h-[100dvh] w-full overflow-hidden flex flex-col items-center justify-between bg-gradient-to-b from-[#7E47EC] via-[#743DE3] to-[#6D32DB] text-white select-none"
+      >
         <div class="relative z-10 h-12 shrink-0"></div>
-        <div class="relative z-10 flex items-center justify-center">
-          <div class="w-28 h-28 sm:w-32 sm:h-32 rounded-[28px] overflow-hidden shadow-2xl ring-1 ring-white/20 bg-[#5B21B6]">
+        <div style="position:relative;z-index:10;display:flex;align-items:center;justify-content:center;" class="relative z-10 flex items-center justify-center">
+          <div style="width:112px;height:112px;border-radius:28px;overflow:hidden;background:#5B21B6;box-shadow:0 25px 50px -12px rgba(32,10,84,0.38);" class="w-28 h-28 sm:w-32 sm:h-32 rounded-[28px] overflow-hidden shadow-2xl ring-1 ring-white/20 bg-[#5B21B6]">
             <img
               src="/pwa-512x512.png"
               alt="Twele SMS"
+              style="height:100%;width:100%;object-fit:cover;"
               class="h-full w-full object-cover"
             />
           </div>
         </div>
-        <div class="relative z-10 text-center px-6 pb-10">
-          <div class="text-2xl font-bold tracking-tight text-white">Twele SMS</div>
-          <div class="mt-1 text-sm font-medium text-white/90">Instant Virtual Numbers &amp; SMS Verification</div>
+        <div style="position:relative;z-index:10;text-align:center;padding:0 24px 40px;" class="relative z-10 text-center px-6 pb-10">
+          <div style="font-size:24px;font-weight:700;letter-spacing:-0.02em;color:#fff;" class="text-2xl font-bold tracking-tight text-white">Twele SMS</div>
+          <div style="margin-top:4px;font-size:14px;font-weight:500;color:rgba(255,255,255,0.9);" class="mt-1 text-sm font-medium text-white/90">Instant Virtual Numbers &amp; SMS Verification</div>
         </div>
       </div>
     </div>
+    <script>
+      window.addEventListener('vite:preloadError', function () {
+        try {
+          if (sessionStorage.getItem('twele_sw_reload_once') === '1') return;
+          sessionStorage.setItem('twele_sw_reload_once', '1');
+          if ('serviceWorker' in navigator) {
+            navigator.serviceWorker.getRegistrations().then(function (regs) {
+              return Promise.all(regs.map(function (r) { return r.unregister(); }));
+            }).finally(function () { window.location.reload(); });
+            return;
+          }
+          window.location.reload();
+        } catch (e) {}
+      });
+    </script>
     <script type="module" crossorigin="anonymous" src="/src/main.tsx"></script>
   </body>
 </html>
