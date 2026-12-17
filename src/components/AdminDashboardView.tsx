@@ -55,6 +55,7 @@ import { AdminWorkspaceViews } from './admin/AdminWorkspaceViews';
 import { ProfitBreakdownSection, summarizeProfitMetrics } from './admin/ProfitBreakdownSection';
 import { StaffCodeVerifyModal } from './admin/StaffCodeVerifyModal';
 import { BiometricPasskeyCard } from './BiometricPasskeyCard';
+import { FundWalletModal } from './FundWalletModal';
 import {
   adminApiFetch,
   buildInviteUrl,
@@ -205,6 +206,7 @@ export function AdminDashboardView({
   });
   const [ownerProfitData, setOwnerProfitData] = useState<OwnerProfitDashboardResponse | null>(null);
   const [openOwnerWithdrawModal, setOpenOwnerWithdrawModal] = useState(false);
+  const [isOwnerTopUpModalOpen, setIsOwnerTopUpModalOpen] = useState(false);
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [dateRange, setDateRange] = useState<DateRangeKey>('7d');
   const [showNotifMenu, setShowNotifMenu] = useState(false);
@@ -543,6 +545,11 @@ export function AdminDashboardView({
 
   const handleAutoOpenWithdrawHandled = useCallback(() => {
     setOpenOwnerWithdrawModal(false);
+  }, []);
+
+  const handleOpenOwnerTopUpModal = useCallback(() => {
+    setDrawerOpen(false);
+    setIsOwnerTopUpModalOpen(true);
   }, []);
 
   const handleRefreshProfitSection = useCallback(async () => {
@@ -1801,7 +1808,7 @@ export function AdminDashboardView({
                 navigateTo('profit');
               }
             }}
-            className="w-full rounded-2xl bg-gradient-to-br from-[#7C3AED] to-[#5B21B6] text-white p-3.5 shadow-md shadow-purple-700/15 hover:brightness-105 active:scale-[0.99] transition-all cursor-pointer select-none"
+            className="w-full rounded-2xl bg-gradient-to-br from-[#5B11ED] to-[#3E06A5] text-white p-3.5 shadow-md shadow-purple-900/20 hover:brightness-105 active:scale-[0.99] transition-all cursor-pointer select-none"
           >
             <div className="flex items-center justify-between gap-2">
               <span className="text-xs font-bold text-purple-100 tracking-wide">Profit</span>
@@ -1830,18 +1837,29 @@ export function AdminDashboardView({
               </div>
               <ChevronRight className="w-4 h-4 text-purple-200 shrink-0" />
             </div>
-            <div className="mt-2.5 pt-2 border-t border-white/15 flex items-center justify-between gap-2">
-              <span className="text-[11px] font-medium text-purple-100/90">Owner Balance</span>
+            <div className="mt-2.5 grid grid-cols-2 gap-1.5">
               <button
                 type="button"
+                title="Withdraw to Bank"
                 onClick={(e) => {
                   e.stopPropagation();
                   setOpenOwnerWithdrawModal(true);
                   navigateTo('profit');
                 }}
-                className="px-2.5 py-1 rounded-lg bg-white text-[#5B21B6] hover:bg-[#F5F3FF] text-[11px] font-extrabold transition-colors cursor-pointer"
+                className="px-2 py-1.5 rounded-lg bg-white text-[#4C1D95] hover:bg-[#F5F3FF] text-[11px] font-extrabold whitespace-nowrap transition-colors cursor-pointer"
               >
                 Withdraw
+              </button>
+              <button
+                type="button"
+                title="Receive / Top-up"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  handleOpenOwnerTopUpModal();
+                }}
+                className="px-2 py-1.5 rounded-lg bg-white/15 hover:bg-white/25 border border-white/25 text-white text-[11px] font-extrabold whitespace-nowrap transition-colors cursor-pointer"
+              >
+                Top-up
               </button>
             </div>
           </div>
@@ -2598,6 +2616,7 @@ export function AdminDashboardView({
               onOpenPricing={() => navigateTo('pricing')}
               onBackToDashboard={() => navigateTo('dashboard')}
               onCopyToast={onCopyToast}
+              onOpenTopUpModal={handleOpenOwnerTopUpModal}
               autoOpenWithdrawModal={openOwnerWithdrawModal}
               onAutoOpenWithdrawHandled={handleAutoOpenWithdrawHandled}
             />
@@ -2715,6 +2734,25 @@ export function AdminDashboardView({
           )}
         </main>
       </div>
+
+      {isOwner && (
+        <FundWalletModal
+          isOpen={isOwnerTopUpModalOpen}
+          userName={currentAdminName || currentAdminEmail}
+          currentBalanceKobo={
+            ownerProfitData?.summary?.availableProfitBalanceKobo ??
+            ownerProfitData?.summary?.allTimeProfitKobo ??
+            rangedProfitSummary?.totalGainKobo ??
+            0
+          }
+          bankName={platformSettings.bankName}
+          exchangeRateNgn={platformSettings.exchangeRateNgn}
+          titleOverride="Receive / Top-up"
+          balanceLabel="Owner Balance"
+          ownerMode
+          onClose={() => setIsOwnerTopUpModalOpen(false)}
+        />
+      )}
 
       {!isOwner && (
         <StaffCodeVerifyModal

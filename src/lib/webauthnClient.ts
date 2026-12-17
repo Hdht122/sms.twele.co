@@ -29,6 +29,16 @@ export interface LocalBiometricProfile {
 }
 
 const LOCAL_BIOMETRIC_PROFILE_KEY = 'twelesms_biometric_device_v1';
+export const BIOMETRIC_PROFILE_UPDATED_EVENT = 'twelesms:biometric-profile-updated';
+
+function emitBiometricProfileUpdated(): void {
+  if (typeof window === 'undefined') return;
+  try {
+    window.dispatchEvent(new CustomEvent(BIOMETRIC_PROFILE_UPDATED_EVENT));
+  } catch {
+    // Ignore event dispatch errors
+  }
+}
 
 export function loadLocalBiometricProfile(): LocalBiometricProfile | null {
   if (typeof window === 'undefined') return null;
@@ -83,6 +93,7 @@ export function saveLocalBiometricProfile(profile: LocalBiometricProfile): void 
   if (typeof window === 'undefined') return;
   try {
     window.localStorage.setItem(LOCAL_BIOMETRIC_PROFILE_KEY, JSON.stringify(profile));
+    emitBiometricProfileUpdated();
   } catch {
     // Ignore restricted storage errors
   }
@@ -92,6 +103,7 @@ export function clearLocalBiometricProfile(): void {
   if (typeof window === 'undefined') return;
   try {
     window.localStorage.removeItem(LOCAL_BIOMETRIC_PROFILE_KEY);
+    emitBiometricProfileUpdated();
   } catch {
     // Ignore restricted storage errors
   }
@@ -165,18 +177,32 @@ export function isBiometricCancellationError(err: unknown): boolean {
   );
 }
 
+export function isBiometricPreviouslyRegisteredError(err: unknown): boolean {
+  if (!err) return false;
+  const name =
+    typeof err === 'object' && 'name' in err ? String((err as { name?: unknown }).name || '') : '';
+  const code =
+    typeof err === 'object' && 'code' in err ? String((err as { code?: unknown }).code || '') : '';
+  const msg = err instanceof Error ? err.message : String(err);
+  return (
+    name === 'InvalidStateError' ||
+    code === 'ERROR_AUTHENTICATOR_PREVIOUSLY_REGISTERED' ||
+    /ERROR_AUTHENTICATOR_PREVIOUSLY_REGISTERED|InvalidStateError|previously registered|already registered/i.test(
+      msg
+    )
+  );
+}
+
 export function formatBiometricError(err: unknown, context: 'signin' | 'register'): string {
   if (isBiometricCancellationError(err)) {
     return context === 'signin'
       ? 'Biometric sign-in canceled. You can sign in using your password.'
       : 'Biometric setup was canceled. You can enable it anytime in your settings.';
   }
-  const msg = err instanceof Error ? err.message : String(err || '');
-  if (
-    /ERROR_AUTHENTICATOR_PREVIOUSLY_REGISTERED|InvalidStateError|already registered/i.test(msg)
-  ) {
-    return 'This device is already registered for Biometric Sign-In.';
+  if (isBiometricPreviouslyRegisteredError(err)) {
+    return 'This device is already registered for Face ID / Biometrics.';
   }
+  const msg = err instanceof Error ? err.message : String(err || '');
   if (/not supported|NotSupportedError|SecurityError/i.test(msg)) {
     return 'Biometric authentication is not available in this browser window. Open sms.twele.co directly on a supported device.';
   }
@@ -278,6 +304,10 @@ export async function removeRegisteredPasskey(credentialId: string): Promise<voi
       headers,
     }
   );
+  if (res.status === 404) {
+    // Already removed on server — treat as cleanly turned off
+    return;
+  }
   const data = (await res.json().catch(() => ({}))) as { error?: string };
   if (!res.ok) {
     throw new Error(data.error || 'Unable to remove biometric device.');

@@ -2,10 +2,12 @@ import { useCallback, useEffect, useState } from 'react';
 import { Loader2, ScanFace } from 'lucide-react';
 import { auth } from '../firebase';
 import {
+  BIOMETRIC_PROFILE_UPDATED_EVENT,
   clearLocalBiometricProfile,
   detectClientDeviceLabel,
   fetchRegisteredPasskeys,
   formatBiometricError,
+  isBiometricPreviouslyRegisteredError,
   isPlatformBiometricsAvailable,
   loadLocalBiometricProfile,
   registerBiometricPasskey,
@@ -45,12 +47,34 @@ export function BiometricPasskeyCard({
   const currentUser = auth.currentUser;
   const activeUid = currentUser?.uid || '';
   const activeEmail = (email || currentUser?.email || '').trim().toLowerCase();
-  const activeDisplayName = (
-    displayName ||
-    currentUser?.displayName ||
-    activeEmail.split('@')[0] ||
-    'User'
-  ).trim();
+
+  const persistLocalEnrollment = useCallback(
+    (passkey: RegisteredPasskey) => {
+      const uid = auth.currentUser?.uid || activeUid;
+      const resolvedEmail = (email || auth.currentUser?.email || activeEmail).trim().toLowerCase();
+      if (!uid || !resolvedEmail) return;
+      const resolvedName = (
+        displayName ||
+        auth.currentUser?.displayName ||
+        resolvedEmail.split('@')[0] ||
+        'User'
+      ).trim();
+      const cleanUsername = (username || '').trim().replace(/^@+/, '');
+      const nextLocal: LocalBiometricProfile = {
+        uid,
+        displayName: resolvedName,
+        ...(cleanUsername ? { username: cleanUsername } : {}),
+        email: resolvedEmail,
+        role,
+        credentialId: passkey.credentialId,
+        deviceName: passkey.deviceName || detectClientDeviceLabel(),
+        enrolledAt: passkey.createdAt || new Date().toISOString(),
+      };
+      saveLocalBiometricProfile(nextLocal);
+      setLocalProfile(nextLocal);
+    },
+    [activeEmail, activeUid, displayName, email, role, username]
+  );
 
   const loadPasskeys = useCallback(async () => {
     setIsLoadingList(true);
@@ -96,6 +120,36 @@ export function BiometricPasskeyCard({
     };
   }, [loadPasskeys]);
 
+  // Keep multiple BiometricPasskeyCard instances (e.g. header dropdown & Login Settings) in sync
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const handleSync = () => {
+      const latest = loadLocalBiometricProfile();
+      setLocalProfile(latest);
+      setErrorMessage(null);
+      if (latest && activeUid && latest.uid === activeUid) {
+        setPasskeys((prev) =>
+          prev.some((item) => item.credentialId === latest.credentialId)
+            ? prev
+            : [
+                {
+                  credentialId: latest.credentialId,
+                  deviceName: latest.deviceName,
+                  transports: ['internal'],
+                  createdAt: latest.enrolledAt,
+                  lastUsedAt: latest.enrolledAt,
+                },
+                ...prev,
+              ]
+        );
+      }
+    };
+    window.addEventListener(BIOMETRIC_PROFILE_UPDATED_EVENT, handleSync);
+    return () => {
+      window.removeEventListener(BIOMETRIC_PROFILE_UPDATED_EVENT, handleSync);
+    };
+  }, [activeUid]);
+
   const isEnabledOnThisDevice = Boolean(
     localProfile &&
       activeUid &&
@@ -112,29 +166,44 @@ export function BiometricPasskeyCard({
     try {
       if (!isEnabledOnThisDevice) {
         // Toggle ON -> trigger native WebAuthn passkey registration immediately
-        const res = await registerBiometricPasskey();
-        setPasskeys((prev) => [
-          res.passkey,
-          ...prev.filter((item) => item.credentialId !== res.passkey.credentialId),
-        ]);
+        try {
+          const res = await registerBiometricPasskey();
+          setPasskeys((prev) => [
+            res.passkey,
+            ...prev.filter((item) => item.credentialId !== res.passkey.credentialId),
+          ]);
+          persistLocalEnrollment(res.passkey);
+          onToast?.('Face ID / Biometrics login enabled.');
+        } catch (regErr) {
+          // If the device / iCloud Keychain already holds a registered passkey for this account,
+          // verify against the server's passkey list and re-enable Face ID smoothly on this device.
+          if (isBiometricPreviouslyRegisteredError(regErr)) {
+            const fresh = await fetchRegisteredPasskeys();
+            setServerConfigured(fresh.configured);
+            setPasskeys(fresh.passkeys);
 
-        if (activeUid && activeEmail) {
-          const cleanUsername = (username || '').trim().replace(/^@+/, '');
-          const nextLocal: LocalBiometricProfile = {
-            uid: activeUid,
-            displayName: activeDisplayName,
-            ...(cleanUsername ? { username: cleanUsername } : {}),
-            email: activeEmail,
-            role,
-            credentialId: res.passkey.credentialId,
-            deviceName: res.passkey.deviceName || detectClientDeviceLabel(),
-            enrolledAt: res.passkey.createdAt || new Date().toISOString(),
-          };
-          saveLocalBiometricProfile(nextLocal);
-          setLocalProfile(nextLocal);
+            if (fresh.passkeys.length > 0) {
+              const clientLabel = detectClientDeviceLabel();
+              const matchedPasskey =
+                fresh.passkeys.find((item) => item.deviceName === clientLabel) || fresh.passkeys[0];
+              persistLocalEnrollment(matchedPasskey);
+              setErrorMessage(null);
+              onToast?.('Face ID / Biometrics login enabled for this device.');
+              return;
+            }
+
+            // Rare race: server passkey was removed elsewhere; retry fresh registration once
+            const retryRes = await registerBiometricPasskey();
+            setPasskeys((prev) => [
+              retryRes.passkey,
+              ...prev.filter((item) => item.credentialId !== retryRes.passkey.credentialId),
+            ]);
+            persistLocalEnrollment(retryRes.passkey);
+            onToast?.('Face ID / Biometrics login enabled.');
+            return;
+          }
+          throw regErr;
         }
-
-        onToast?.('Face ID / Biometrics login enabled.');
       } else {
         // Toggle OFF -> remove this device's passkey and clear local unlock profile
         const targetCredId = localProfile?.credentialId;
@@ -184,9 +253,9 @@ export function BiometricPasskeyCard({
       ? 'Not supported in this browser'
       : !serverConfigured
         ? 'Temporarily unavailable — use email & password'
-        : !isEnabledOnThisDevice
-          ? '1-tap unlock when you return'
-          : null;
+        : isEnabledOnThisDevice
+          ? 'Active on this device'
+          : '1-tap unlock when you return';
 
   const fullSubtitle =
     supported === false
@@ -195,9 +264,9 @@ export function BiometricPasskeyCard({
         ? 'Biometric sign-in is temporarily unavailable right now. Please sign in with your email and password.'
         : isToggling
           ? 'Waiting for your device biometric confirmation...'
-          : !isEnabledOnThisDevice
-            ? 'Turn on to register this device and unlock your account on your next visit.'
-            : null;
+          : isEnabledOnThisDevice
+            ? 'Active — unlock your account with Face ID / Biometrics on your next visit.'
+            : 'Turn on to register this device and unlock your account on your next visit.';
 
   if (compact) {
     return (

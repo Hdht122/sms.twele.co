@@ -16,7 +16,6 @@ import {
   Search,
   ShieldCheck,
   TrendingUp,
-  Wallet,
   X,
 } from 'lucide-react';
 import type { OrderRecord, PlatformSettings, UserProfile } from '../../types';
@@ -53,6 +52,7 @@ export interface ProfitBreakdownSectionProps {
   onOpenPricing: () => void;
   onBackToDashboard: () => void;
   onCopyToast?: (msg: string) => void;
+  onOpenTopUpModal?: () => void;
   autoOpenWithdrawModal?: boolean;
   onAutoOpenWithdrawHandled?: () => void;
 }
@@ -256,15 +256,14 @@ export function ProfitBreakdownSection({
   ownerProfitData,
   orders,
   serviceOrders,
-  payments,
   platformSettings,
-  smsBalance,
   hideBalance,
   onToggleHideBalance,
   isLoading,
   onRefresh,
   onBackToDashboard,
   onCopyToast,
+  onOpenTopUpModal,
   autoOpenWithdrawModal,
   onAutoOpenWithdrawHandled,
 }: ProfitBreakdownSectionProps) {
@@ -273,7 +272,6 @@ export function ProfitBreakdownSection({
 
   // Quick Action Modals
   const [isPayoutModalOpen, setIsPayoutModalOpen] = useState(false);
-  const [isReceiveModalOpen, setIsReceiveModalOpen] = useState(false);
 
   // Paystack Owner Bank Transfer State
   const [banks, setBanks] = useState<PaystackBankOption[]>([]);
@@ -499,53 +497,6 @@ export function ProfitBreakdownSection({
     return combined;
   }, [localPayouts, ownerProfitData?.payoutRequests]);
 
-  const incomingPayments = useMemo(() => {
-    if (ownerProfitData?.incomingPayments) {
-      return ownerProfitData.incomingPayments;
-    }
-    let totalCreditedKobo = 0;
-    let todayCreditedKobo = 0;
-    let paystackKobo = 0;
-    let monnifyKobo = 0;
-    let nowpaymentsKobo = 0;
-    const recent: Array<{
-      id: string;
-      reference: string;
-      email: string;
-      providerLabel: string;
-      amountKobo: number;
-      createdAt: string;
-    }> = [];
-    const dayAgo = Date.now() - 24 * 60 * 60 * 1000;
-
-    for (const p of payments) {
-      if (p.status !== 'credited' && p.status !== 'success' && p.status !== 'completed') continue;
-      const amt = Math.max(0, p.amountKobo || Math.round((p.amountNaira || 0) * 100));
-      totalCreditedKobo += amt;
-      if (new Date(p.createdAt).getTime() >= dayAgo) todayCreditedKobo += amt;
-      if (p.provider === 'monnify') monnifyKobo += amt;
-      else if (p.provider === 'nowpayments') nowpaymentsKobo += amt;
-      else paystackKobo += amt;
-      recent.push({
-        id: p.id,
-        reference: p.reference,
-        email: p.email,
-        providerLabel: p.providerLabel,
-        amountKobo: amt,
-        createdAt: p.createdAt,
-      });
-    }
-
-    return {
-      totalCreditedKobo,
-      todayCreditedKobo,
-      paystackKobo,
-      monnifyKobo,
-      nowpaymentsKobo,
-      recent: recent.slice(0, 20),
-    };
-  }, [ownerProfitData?.incomingPayments, payments]);
-
   const filteredLedger = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
     if (!q) return ledgerRows;
@@ -705,12 +656,6 @@ export function ProfitBreakdownSection({
     }
   };
 
-  const smsProviderBalanceText =
-    ownerProfitData?.providerBalances?.smspool?.formatted ||
-    (smsBalance?.available ? smsBalance.formatted : 'Unavailable');
-
-  const ckProviderBalance = ownerProfitData?.providerBalances?.clubkonnect;
-
   return (
     <div className="space-y-5 pb-12">
       {/* Top Breadcrumb Bar */}
@@ -736,7 +681,7 @@ export function ProfitBreakdownSection({
       </div>
 
       {/* Header Section: Compact Profit Balance Card with Side-by-Side Actions */}
-      <section className="relative overflow-hidden rounded-3xl bg-gradient-to-br from-[#7C3AED] via-[#6D28D9] to-[#4C1D95] text-white p-4 sm:p-5 shadow-xl shadow-purple-700/15">
+      <section className="relative overflow-hidden rounded-3xl bg-gradient-to-br from-[#5B11ED] to-[#3E06A5] text-white p-4 sm:p-5 shadow-xl shadow-purple-900/20">
         <div className="relative z-10 space-y-3.5">
           <div className="space-y-1">
             <div className="flex items-center gap-2">
@@ -755,7 +700,7 @@ export function ProfitBreakdownSection({
             </div>
           </div>
 
-          {/* Two Side-by-Side Compact Action Buttons */}
+          {/* Two Side-by-Side Compact Action Buttons (1 Horizontal Row on Mobile & Desktop) */}
           <div className="grid grid-cols-2 gap-2.5 sm:gap-3">
             <button
               type="button"
@@ -765,16 +710,16 @@ export function ProfitBreakdownSection({
                 setPayoutStep('form');
                 setIsPayoutModalOpen(true);
               }}
-              className="flex items-center justify-center gap-1.5 px-3 py-2.5 rounded-xl bg-white text-[#5B21B6] hover:bg-[#F5F3FF] font-extrabold text-xs sm:text-sm whitespace-nowrap shadow-sm transition-all cursor-pointer active:scale-[0.99]"
+              className="flex items-center justify-center gap-1.5 px-2.5 sm:px-3 py-2.5 rounded-xl bg-white text-[#4C1D95] hover:bg-[#F5F3FF] font-extrabold text-[11.5px] sm:text-sm whitespace-nowrap shadow-sm transition-all cursor-pointer active:scale-[0.99]"
             >
               <ArrowUpRight className="w-3.5 h-3.5 shrink-0" />
-              <span>Send / Withdraw</span>
+              <span>Withdraw to Bank</span>
             </button>
 
             <button
               type="button"
-              onClick={() => setIsReceiveModalOpen(true)}
-              className="flex items-center justify-center gap-1.5 px-3 py-2.5 rounded-xl bg-white/15 hover:bg-white/25 border border-white/25 text-white font-extrabold text-xs sm:text-sm whitespace-nowrap transition-all cursor-pointer active:scale-[0.99]"
+              onClick={() => onOpenTopUpModal?.()}
+              className="flex items-center justify-center gap-1.5 px-2.5 sm:px-3 py-2.5 rounded-xl bg-white/15 hover:bg-white/25 border border-white/25 text-white font-extrabold text-[11.5px] sm:text-sm whitespace-nowrap transition-all cursor-pointer active:scale-[0.99]"
             >
               <ArrowDownLeft className="w-3.5 h-3.5 shrink-0" />
               <span>Receive / Top-up</span>
@@ -1468,156 +1413,6 @@ export function ProfitBreakdownSection({
                   </div>
                 </div>
               )}
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* Receive / Top-up Modal (Incoming Merchant Payments & Provider Wholesale Balances) */}
-      {isReceiveModalOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/50 backdrop-blur-xs">
-          <div className="bg-white rounded-3xl shadow-2xl border border-slate-200 w-full max-w-lg max-h-[90dvh] overflow-y-auto">
-            <div className="px-5 py-4 border-b border-slate-100 flex items-center justify-between">
-              <div className="flex items-center gap-2.5">
-                <span className="w-9 h-9 rounded-xl bg-[#F5F3FF] text-[#6D28D9] flex items-center justify-center">
-                  <ArrowDownLeft className="w-5 h-5" />
-                </span>
-                <div>
-                  <h3 className="text-base font-extrabold text-slate-900">Receive / Top-up</h3>
-                  <p className="text-xs text-slate-500">
-                    Incoming merchant payments &amp; wholesale balances
-                  </p>
-                </div>
-              </div>
-              <button
-                type="button"
-                onClick={() => setIsReceiveModalOpen(false)}
-                aria-label="Close modal"
-                className="w-9 h-9 rounded-xl hover:bg-slate-100 text-slate-500 flex items-center justify-center cursor-pointer"
-              >
-                <X className="w-5 h-5" />
-              </button>
-            </div>
-
-            <div className="p-5 space-y-5">
-              {/* Wholesale Provider Balances */}
-              <div className="space-y-2.5">
-                <div className="flex items-center justify-between">
-                  <div className="text-xs font-extrabold uppercase tracking-wider text-slate-500">
-                    Provider Wholesale Balances
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() => void onRefresh()}
-                    className="inline-flex items-center gap-1 text-xs font-bold text-[#7C3AED] hover:text-[#6D28D9] cursor-pointer"
-                  >
-                    <RefreshCw className={`w-3.5 h-3.5 ${isLoading ? 'animate-spin' : ''}`} />
-                    <span>Sync</span>
-                  </button>
-                </div>
-
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                  <div className="p-3.5 rounded-2xl bg-slate-50 border border-slate-200/80 space-y-1">
-                    <div className="flex items-center gap-1.5 text-xs font-bold text-slate-600">
-                      <Wallet className="w-3.5 h-3.5 text-[#7C3AED]" />
-                      <span>SMSPool Balance</span>
-                    </div>
-                    <div className="text-lg font-extrabold text-slate-900 tabular-nums">
-                      {hideBalance ? '••••••' : smsProviderBalanceText}
-                    </div>
-                    <div className="text-[11px] text-slate-400">SMS OTP wholesale float</div>
-                  </div>
-
-                  <div className="p-3.5 rounded-2xl bg-slate-50 border border-slate-200/80 space-y-1">
-                    <div className="flex items-center gap-1.5 text-xs font-bold text-slate-600">
-                      <Building2 className="w-3.5 h-3.5 text-[#7C3AED]" />
-                      <span>Clubkonnect Balance</span>
-                    </div>
-                    <div className="text-lg font-extrabold text-slate-900 tabular-nums">
-                      {hideBalance
-                        ? '••••••'
-                        : ckProviderBalance?.available
-                          ? ckProviderBalance.formatted
-                          : ckProviderBalance?.configured
-                            ? 'Check Live'
-                            : 'Not Configured'}
-                    </div>
-                    <div className="text-[11px] text-slate-400">Airtime, Data &amp; Bills float</div>
-                  </div>
-                </div>
-              </div>
-
-              {/* Incoming Merchant Payments */}
-              <div className="space-y-2.5">
-                <div className="text-xs font-extrabold uppercase tracking-wider text-slate-500">
-                  Incoming Customer Deposits
-                </div>
-
-                <div className="grid grid-cols-2 gap-3">
-                  <div className="p-3.5 rounded-2xl bg-emerald-50 border border-emerald-200/80">
-                    <div className="text-[11px] font-semibold text-emerald-700">Today Credited</div>
-                    <div className="text-lg font-extrabold text-emerald-800 tabular-nums mt-0.5">
-                      {formatMoney(incomingPayments.todayCreditedKobo)}
-                    </div>
-                  </div>
-                  <div className="p-3.5 rounded-2xl bg-[#F5F3FF] border border-[#DDD6FE]">
-                    <div className="text-[11px] font-semibold text-[#5B21B6]">Total Credited</div>
-                    <div className="text-lg font-extrabold text-[#4C1D95] tabular-nums mt-0.5">
-                      {formatMoney(incomingPayments.totalCreditedKobo)}
-                    </div>
-                  </div>
-                </div>
-
-                <div className="grid grid-cols-3 gap-2 text-center">
-                  <div className="p-2.5 rounded-xl bg-slate-50 border border-slate-100">
-                    <div className="text-[10px] font-bold text-slate-500">Paystack</div>
-                    <div className="text-xs font-extrabold text-slate-900 tabular-nums mt-0.5">
-                      {formatMoney(incomingPayments.paystackKobo)}
-                    </div>
-                  </div>
-                  <div className="p-2.5 rounded-xl bg-slate-50 border border-slate-100">
-                    <div className="text-[10px] font-bold text-slate-500">Monnify</div>
-                    <div className="text-xs font-extrabold text-slate-900 tabular-nums mt-0.5">
-                      {formatMoney(incomingPayments.monnifyKobo)}
-                    </div>
-                  </div>
-                  <div className="p-2.5 rounded-xl bg-slate-50 border border-slate-100">
-                    <div className="text-[10px] font-bold text-slate-500">Crypto</div>
-                    <div className="text-xs font-extrabold text-slate-900 tabular-nums mt-0.5">
-                      {formatMoney(incomingPayments.nowpaymentsKobo)}
-                    </div>
-                  </div>
-                </div>
-
-                {incomingPayments.recent.length > 0 && (
-                  <div className="space-y-1.5 pt-2">
-                    <div className="text-xs font-bold text-slate-700">Recent Incoming Deposits</div>
-                    <div className="space-y-1.5 max-h-48 overflow-y-auto">
-                      {incomingPayments.recent.slice(0, 10).map((dep) => {
-                        const dt = formatDateTime(dep.createdAt);
-                        return (
-                          <div
-                            key={dep.id}
-                            className="flex items-center justify-between gap-2 p-2.5 rounded-xl bg-slate-50 border border-slate-100 text-xs"
-                          >
-                            <div className="min-w-0">
-                              <div className="font-bold text-slate-800 truncate">
-                                {dep.providerLabel} · {dep.email || dep.reference}
-                              </div>
-                              <div className="text-[10px] text-slate-400">
-                                {dt.date} {dt.time}
-                              </div>
-                            </div>
-                            <span className="font-extrabold text-emerald-700 tabular-nums shrink-0">
-                              +{formatMoney(dep.amountKobo)}
-                            </span>
-                          </div>
-                        );
-                      })}
-                    </div>
-                  </div>
-                )}
-              </div>
             </div>
           </div>
         </div>

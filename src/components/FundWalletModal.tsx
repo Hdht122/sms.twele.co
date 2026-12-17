@@ -32,6 +32,9 @@ interface FundWalletModalProps {
   currentBalanceKobo: number;
   bankName: 'Wema Bank' | 'Moniepoint';
   exchangeRateNgn?: number;
+  titleOverride?: string;
+  balanceLabel?: string;
+  ownerMode?: boolean;
   onClose: () => void;
   onGoSupport?: () => void;
 }
@@ -72,6 +75,9 @@ export function FundWalletModal({
   userName,
   currentBalanceKobo,
   exchangeRateNgn = 1650,
+  titleOverride,
+  balanceLabel,
+  ownerMode = false,
   onClose,
   onGoSupport,
 }: FundWalletModalProps) {
@@ -529,17 +535,20 @@ export function FundWalletModal({
   };
 
   const isMoniepointComingSoon = !monnifyConfigured && !moniepointAccount;
+  const showDirectPaystack = ownerMode || isMoniepointComingSoon;
 
   const headerTitle =
     method === 'moniepoint'
-      ? isMoniepointComingSoon
-        ? 'Nigeria Instant Deposit'
-        : 'Moniepoint Bank Transfer'
+      ? ownerMode
+        ? 'Paystack Instant Deposit'
+        : isMoniepointComingSoon
+          ? 'Nigeria Instant Deposit'
+          : 'Moniepoint Bank Transfer'
       : method === 'crypto'
         ? 'Crypto Transfer'
         : method === 'momo'
           ? 'Mobile Money (Ghana)'
-          : 'Add Money';
+          : titleOverride || 'Add Money';
 
   return (
     <div
@@ -577,7 +586,7 @@ export function FundWalletModal({
                 {headerTitle}
               </h2>
               <p className="text-xs text-slate-500 mt-0.5">
-                Wallet Balance:{' '}
+                {balanceLabel || 'Wallet Balance'}:{' '}
                 <span className="font-mono font-bold text-emerald-600 tabular-nums">
                   {formatNaira(currentBalanceKobo)}
                 </span>
@@ -597,18 +606,20 @@ export function FundWalletModal({
         </div>
 
         <div className="p-4 sm:p-5 space-y-3.5">
-          {/* STEP 1: Choose from 3 Funding Methods */}
+          {/* STEP 1: Choose Funding Method */}
           {method === 'select' && (
             <>
               <p className="text-xs font-medium text-slate-500 px-1">
-                Choose how you want to fund your Twele SMS wallet:
+                {ownerMode
+                  ? 'Deposit funds via Paystack (NGN) or Crypto (USDC, USDT, LTC):'
+                  : 'Choose how you want to fund your Twele SMS wallet:'}
               </p>
 
               {/* Option 1: Nigeria Bank & Paystack (with Moniepoint status) */}
               <button
                 type="button"
                 onClick={() => {
-                  if (isMoniepointComingSoon) {
+                  if (showDirectPaystack) {
                     setShowPaystack(true);
                   }
                   setMethod('moniepoint');
@@ -621,19 +632,25 @@ export function FundWalletModal({
                   </div>
                   <div className="min-w-0">
                     <div className="text-sm font-bold text-slate-900 font-display">
-                      {isMoniepointComingSoon ? 'Nigeria Instant Deposit' : 'Moniepoint Bank Transfer'}
+                      {ownerMode
+                        ? 'Paystack Instant Deposit'
+                        : isMoniepointComingSoon
+                          ? 'Nigeria Instant Deposit'
+                          : 'Moniepoint Bank Transfer'}
                     </div>
                     <div className="text-[11px] font-semibold text-[#7C3AED] mt-0.5">
-                      {isMoniepointComingSoon
+                      {showDirectPaystack
                         ? 'Card, Bank Transfer & USSD · Instant'
                         : 'Nigeria • 24/7 • Automated'}
                     </div>
                     <div className="text-[11px] text-slate-500 mt-0.5 truncate">
-                      {moniepointAccount
-                        ? `Acct: ${moniepointAccount.accountNumber}`
-                        : isMoniepointComingSoon
-                          ? 'Instant automated wallet credit'
-                          : 'Personal account number + Instant Deposit'}
+                      {ownerMode
+                        ? 'Fund balance instantly via Paystack NGN checkout'
+                        : moniepointAccount
+                          ? `Acct: ${moniepointAccount.accountNumber}`
+                          : isMoniepointComingSoon
+                            ? 'Instant automated wallet credit'
+                            : 'Personal account number + Instant Deposit'}
                     </div>
                   </div>
                 </div>
@@ -665,37 +682,39 @@ export function FundWalletModal({
                 <ChevronRight className="w-5 h-5 text-slate-300 group-hover:text-[#7C3AED] shrink-0 transition-colors" />
               </button>
 
-              {/* Option 3: Mobile Money (For Ghana) */}
-              <button
-                type="button"
-                onClick={() => setMethod('momo')}
-                className="w-full text-left bg-white hover:border-[#7C3AED]/50 border border-purple-100 rounded-3xl p-4 shadow-xs transition-all cursor-pointer flex items-center justify-between gap-3 group"
-              >
-                <div className="flex items-center gap-3.5 min-w-0">
-                  <div className="w-12 h-12 rounded-2xl bg-emerald-50 border border-emerald-200/70 text-emerald-600 flex items-center justify-center shrink-0">
-                    <Smartphone className="w-5 h-5" />
+              {/* Option 3: Mobile Money (For Ghana — customer wallets) */}
+              {!ownerMode && (
+                <button
+                  type="button"
+                  onClick={() => setMethod('momo')}
+                  className="w-full text-left bg-white hover:border-[#7C3AED]/50 border border-purple-100 rounded-3xl p-4 shadow-xs transition-all cursor-pointer flex items-center justify-between gap-3 group"
+                >
+                  <div className="flex items-center gap-3.5 min-w-0">
+                    <div className="w-12 h-12 rounded-2xl bg-emerald-50 border border-emerald-200/70 text-emerald-600 flex items-center justify-center shrink-0">
+                      <Smartphone className="w-5 h-5" />
+                    </div>
+                    <div className="min-w-0">
+                      <div className="text-sm font-bold text-slate-900 font-display">
+                        Mobile Money
+                      </div>
+                      <div className="text-[11px] font-semibold text-emerald-600 mt-0.5">
+                        For Ghana • 24/7 • Instant
+                      </div>
+                      <div className="text-[11px] text-slate-500 mt-0.5">
+                        MTN MoMo, Telecel Cash & AirtelTigo
+                      </div>
+                    </div>
                   </div>
-                  <div className="min-w-0">
-                    <div className="text-sm font-bold text-slate-900 font-display">
-                      Mobile Money
-                    </div>
-                    <div className="text-[11px] font-semibold text-emerald-600 mt-0.5">
-                      For Ghana • 24/7 • Instant
-                    </div>
-                    <div className="text-[11px] text-slate-500 mt-0.5">
-                      MTN MoMo, Telecel Cash & AirtelTigo
-                    </div>
-                  </div>
-                </div>
-                <ChevronRight className="w-5 h-5 text-slate-300 group-hover:text-[#7C3AED] shrink-0 transition-colors" />
-              </button>
+                  <ChevronRight className="w-5 h-5 text-slate-300 group-hover:text-[#7C3AED] shrink-0 transition-colors" />
+                </button>
+              )}
             </>
           )}
 
           {/* METHOD 1: Nigeria Deposit — Paystack Live + Moniepoint Automated Funding */}
           {method === 'moniepoint' && (
             <>
-              {isMoniepointComingSoon ? (
+              {showDirectPaystack ? (
                 <>
                   {/* Primary Live Option: Instant Naira Deposit */}
                   <div className="bg-white border border-purple-100 rounded-3xl p-5 shadow-xs space-y-4">
