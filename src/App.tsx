@@ -745,6 +745,9 @@ export default function App() {
   useEffect(() => {
     if (!user || !isUserOtpVerified || !isEmailVerified || adminRole) return;
     const eventSource = new EventSource('/api/stream');
+    eventSource.onerror = () => {
+      // Allow browser EventSource to reconnect silently on transient restarts
+    };
 
     eventSource.addEventListener('message_received', async (evt) => {
       try {

@@ -5,7 +5,18 @@ import App from './App.tsx';
 import { ErrorBoundary } from './components/ErrorBoundary.tsx';
 import './index.css';
 
-registerSW({ immediate: true });
+if (import.meta.env.PROD && typeof window !== 'undefined' && 'serviceWorker' in navigator) {
+  try {
+    registerSW({
+      immediate: true,
+      onRegisterError() {
+        // Ignore service worker registration errors in restricted iframe or private contexts
+      },
+    });
+  } catch {
+    // Ignore synchronous SW registration errors
+  }
+}
 
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
