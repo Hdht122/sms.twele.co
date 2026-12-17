@@ -339,7 +339,7 @@ export async function sendOwnerProviderStatusAlertEmail(input: {
         `Response Latency: ${input.latencyMs !== null ? `${input.latencyMs} ms` : 'Normal'}`,
         `Exact Timestamp: ${exactTimestamp}`,
         '',
-        'All customer services on this provider are active. Automated health monitoring continues every 30 minutes.',
+        'All customer services on this provider are active. Automated health check alert cooldown is set to 3 hours.',
         '',
         'Regards,',
         'TweleSMS Health Monitor',
@@ -357,8 +357,8 @@ export async function sendOwnerProviderStatusAlertEmail(input: {
         `Exact Timestamp: ${exactTimestamp}`,
         '',
         input.status === 'down'
-          ? 'Customer checkout for this service has been automatically paused with a maintenance banner until the provider recovers.'
-          : 'Service remains active while monitoring continues every 30 minutes. You will receive one recovery email when it returns to operational.',
+          ? 'Customer checkout for this service has been automatically paused with a maintenance banner until the provider recovers. Automated health check alert cooldown is set to 3 hours. You will receive one recovery email when it returns to operational.'
+          : 'Automated health check alert cooldown is set to 3 hours. You will receive one recovery email when it returns to operational.',
         '',
         'Regards,',
         'TweleSMS Health Monitor',
@@ -414,10 +414,10 @@ export async function sendOwnerProviderStatusAlertEmail(input: {
       <p style="font-size: 12px; color: #64748b; line-height: 1.6; margin: 16px 0 0;">
         ${
           isRecovery
-            ? 'All customer services on this provider are active. Automated health checks continue every 30 minutes via sms.twele.co.'
+            ? 'All customer services on this provider are active. Automated health check alert cooldown is set to 3 hours.'
             : input.status === 'down'
-              ? 'Customer purchase checkout for this service is automatically paused with a maintenance notice until recovery. One recovery email will be sent when it returns to operational.'
-              : 'Automated health checks continue every 30 minutes via sms.twele.co. You will receive one recovery email when it returns to operational.'
+              ? 'Customer purchase checkout for this service is automatically paused with a maintenance notice until recovery. Automated health check alert cooldown is set to 3 hours. You will receive one recovery email when it returns to operational.'
+              : 'Automated health check alert cooldown is set to 3 hours. You will receive one recovery email when it returns to operational.'
         }
       </p>
     `.trim(),

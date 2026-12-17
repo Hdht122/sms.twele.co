@@ -316,6 +316,17 @@ export function AdminDashboardView({
   const [pricingSavedAt, setPricingSavedAt] = useState<string | null>(null);
 
   const avatarInputRef = useRef<HTMLInputElement | null>(null);
+  const onCopyToastRef = useRef(onCopyToast);
+  const onPlatformSettingsLoadedRef = useRef(onPlatformSettingsLoaded);
+  const loadInFlightRef = useRef(false);
+
+  useEffect(() => {
+    onCopyToastRef.current = onCopyToast;
+  }, [onCopyToast]);
+
+  useEffect(() => {
+    onPlatformSettingsLoadedRef.current = onPlatformSettingsLoaded;
+  }, [onPlatformSettingsLoaded]);
 
   // Enforce strict Owner vs Staff section guard
   useEffect(() => {
@@ -329,7 +340,12 @@ export function AdminDashboardView({
     setMarkupNgn(String(platformSettings.markupNgn));
     setBankName(platformSettings.bankName);
     setSmsProvider(platformSettings.smsProvider);
-  }, [platformSettings]);
+  }, [
+    platformSettings.exchangeRateNgn,
+    platformSettings.markupNgn,
+    platformSettings.bankName,
+    platformSettings.smsProvider,
+  ]);
 
   const appendLocalActionLog = useCallback(
     (action: string, target: string, details: string) => {
@@ -349,14 +365,20 @@ export function AdminDashboardView({
   );
 
   const syncTicketDrafts = useCallback((nextTickets: SupportTicket[]) => {
-    const nextReplies: Record<string, string> = {};
-    const nextStatuses: Record<string, SupportTicket['status']> = {};
-    for (const t of nextTickets) {
-      nextReplies[t.id] = t.adminReply || '';
-      nextStatuses[t.id] = t.status;
-    }
-    setReplyDrafts(nextReplies);
-    setStatusDrafts(nextStatuses);
+    setReplyDrafts((prev) => {
+      const nextReplies: Record<string, string> = {};
+      for (const t of nextTickets) {
+        nextReplies[t.id] = prev[t.id] !== undefined ? prev[t.id] : t.adminReply || '';
+      }
+      return nextReplies;
+    });
+    setStatusDrafts((prev) => {
+      const nextStatuses: Record<string, SupportTicket['status']> = {};
+      for (const t of nextTickets) {
+        nextStatuses[t.id] = prev[t.id] !== undefined ? prev[t.id] : t.status;
+      }
+      return nextStatuses;
+    });
   }, []);
 
   const fetchProviderHealth = useCallback(async (forceRefresh = false) => {
@@ -374,16 +396,16 @@ export function AdminDashboardView({
         setProviderHealth(data.providers);
       }
       if (forceRefresh) {
-        onCopyToast('Provider health check completed');
+        onCopyToastRef.current('Provider health check completed');
       }
     } catch (err) {
       if (forceRefresh) {
-        onCopyToast(sanitizeAdminError(err, 'Unable to run provider health check.'));
+        onCopyToastRef.current(sanitizeAdminError(err, 'Unable to run provider health check.'));
       }
     } finally {
       setIsCheckingHealth(false);
     }
-  }, [onCopyToast]);
+  }, []);
 
   const fetchDisputesList = useCallback(async () => {
     try {
@@ -449,6 +471,8 @@ export function AdminDashboardView({
   }, [isOwner]);
 
   const loadData = useCallback(async () => {
+    if (loadInFlightRef.current) return;
+    loadInFlightRef.current = true;
     setIsLoading(true);
     setLoadError(null);
     try {
@@ -481,8 +505,8 @@ export function AdminDashboardView({
       if (data.smsStatus) setSmsStatus(data.smsStatus);
       if (data.smsBalance) setSmsBalance(data.smsBalance);
       if (data.gatewayStatus) setGatewayStatus(data.gatewayStatus);
-      if (data.platformSettings && onPlatformSettingsLoaded) {
-        onPlatformSettingsLoaded(data.platformSettings);
+      if (data.platformSettings && onPlatformSettingsLoadedRef.current) {
+        onPlatformSettingsLoadedRef.current(data.platformSettings);
       }
       syncTicketDrafts(nextTickets);
       void fetchProviderHealth(false);
@@ -500,6 +524,7 @@ export function AdminDashboardView({
         )
       );
     } finally {
+      loadInFlightRef.current = false;
       setIsLoading(false);
     }
   }, [
@@ -509,13 +534,20 @@ export function AdminDashboardView({
     fetchRefundRequests,
     fetchStaffActivityLogs,
     isOwner,
-    onPlatformSettingsLoaded,
     syncTicketDrafts,
   ]);
 
   useEffect(() => {
     void loadData();
   }, [loadData]);
+
+  const handleAutoOpenWithdrawHandled = useCallback(() => {
+    setOpenOwnerWithdrawModal(false);
+  }, []);
+
+  const handleRefreshProfitSection = useCallback(async () => {
+    await Promise.all([fetchOwnerProfitDashboard(), loadData()]);
+  }, [fetchOwnerProfitDashboard, loadData]);
 
   const refreshSectionData = useCallback(
     async (section: AdminSection) => {
@@ -1980,37 +2012,10 @@ export function AdminDashboardView({
     totalUsersCount,
   ]);
 
-  const isDashboardLocked = activeSection === 'dashboard' && !loadError;
-
-  useEffect(() => {
-    if (!isDashboardLocked) return;
-    const html = document.documentElement;
-    const body = document.body;
-    const prevHtmlOverflow = html.style.overflow;
-    const prevBodyOverflow = body.style.overflow;
-    const prevHtmlOverscroll = html.style.overscrollBehavior;
-    const prevBodyOverscroll = body.style.overscrollBehavior;
-
-    html.style.overflow = 'hidden';
-    body.style.overflow = 'hidden';
-    html.style.overscrollBehavior = 'none';
-    body.style.overscrollBehavior = 'none';
-    window.scrollTo(0, 0);
-
-    return () => {
-      html.style.overflow = prevHtmlOverflow;
-      body.style.overflow = prevBodyOverflow;
-      html.style.overscrollBehavior = prevHtmlOverscroll;
-      body.style.overscrollBehavior = prevBodyOverscroll;
-    };
-  }, [isDashboardLocked]);
+  const isDashboardLocked = false;
 
   return (
-    <div
-      className={`${
-        isDashboardLocked ? 'h-[100dvh] overflow-hidden overscroll-none' : 'min-h-[100dvh]'
-      } bg-transparent text-slate-900 flex`}
-    >
+    <div className="min-h-[100dvh] bg-transparent text-slate-900 flex">
       {/* Hidden Admin Avatar Upload Input */}
       <input
         ref={avatarInputRef}
@@ -2589,14 +2594,12 @@ export function AdminDashboardView({
               hideBalance={hideOwnerProfit}
               onToggleHideBalance={toggleHideOwnerProfit}
               isLoading={isLoading}
-              onRefresh={async () => {
-                await Promise.all([fetchOwnerProfitDashboard(), loadData()]);
-              }}
+              onRefresh={handleRefreshProfitSection}
               onOpenPricing={() => navigateTo('pricing')}
               onBackToDashboard={() => navigateTo('dashboard')}
               onCopyToast={onCopyToast}
               autoOpenWithdrawModal={openOwnerWithdrawModal}
-              onAutoOpenWithdrawHandled={() => setOpenOwnerWithdrawModal(false)}
+              onAutoOpenWithdrawHandled={handleAutoOpenWithdrawHandled}
             />
           ) : (
             <AdminWorkspaceViews

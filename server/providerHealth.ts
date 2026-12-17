@@ -27,7 +27,8 @@ export interface ServiceOperationalState {
   message: string | null;
 }
 
-const POLL_INTERVAL_MS = 30 * 60 * 1000; // 30 minutes
+const POLL_INTERVAL_MS = 30 * 60 * 1000; // 30 minutes background status poll
+const ALERT_COOLDOWN_MS = 3 * 60 * 60 * 1000; // 3 hours (180 minutes) alert email throttle
 const DEGRADED_LATENCY_MS = 6000;
 const MAINTENANCE_NOTICE =
   'Temporarily under provider maintenance; please check back shortly.';
@@ -59,15 +60,64 @@ const providerStates: Record<MonitoredProviderId, ProviderHealthEntry> = {
   },
 };
 
-// Track whether an outage/degraded alert has already been sent for each provider
-// so we send strictly ONE alert email on degraded/down and ONE recovery email on operational
-const providerAlertActive: Record<MonitoredProviderId, boolean> = {
-  smspool: false,
-  clubkonnect: false,
+interface ProviderAlertState {
+  alertActive: boolean;
+  lastAlertSentAtMs: number;
+  lastAlertedStatus: ProviderHealthStatus | null;
+}
+
+// Track per-provider alert cooldown (3 hours) so degraded/down alerts never spam every 30 minutes,
+// while still sending strictly ONE recovery email immediately when status returns to OPERATIONAL.
+const providerAlertState: Record<MonitoredProviderId, ProviderAlertState> = {
+  smspool: { alertActive: false, lastAlertSentAtMs: 0, lastAlertedStatus: null },
+  clubkonnect: { alertActive: false, lastAlertSentAtMs: 0, lastAlertedStatus: null },
 };
 
+let alertStateHydrated = false;
+let alertHydrationInFlight: Promise<void> | null = null;
 let monitorTimer: ReturnType<typeof setInterval> | null = null;
 let checkInFlight: Promise<void> | null = null;
+
+async function hydrateAlertStateFromFirestore(): Promise<void> {
+  if (alertStateHydrated || !isAdminFirestoreConfigured()) return;
+  if (!alertHydrationInFlight) {
+    alertHydrationInFlight = (async () => {
+      try {
+        const db = getAdminDb();
+        const snap = await db.collection('system_status').doc('providers').get();
+        if (snap.exists) {
+          const data = (snap.data() || {}) as Record<string, unknown>;
+          for (const key of ['smspool', 'clubkonnect'] as MonitoredProviderId[]) {
+            const p = (data[key] || {}) as Record<string, unknown>;
+            const savedSentMs = Number(p.lastAlertSentAtMs || 0);
+            const savedActive = Boolean(p.alertActive);
+            const savedStatus =
+              p.lastAlertedStatus === 'operational' ||
+              p.lastAlertedStatus === 'degraded' ||
+              p.lastAlertedStatus === 'down'
+                ? (p.lastAlertedStatus as ProviderHealthStatus)
+                : null;
+            if (Number.isFinite(savedSentMs) && savedSentMs > providerAlertState[key].lastAlertSentAtMs) {
+              providerAlertState[key].lastAlertSentAtMs = savedSentMs;
+            }
+            if (savedActive) {
+              providerAlertState[key].alertActive = true;
+            }
+            if (savedStatus && !providerAlertState[key].lastAlertedStatus) {
+              providerAlertState[key].lastAlertedStatus = savedStatus;
+            }
+          }
+        }
+      } catch {
+        // Non-fatal hydration failure; fall back to in-memory cooldown
+      } finally {
+        alertStateHydrated = true;
+        alertHydrationInFlight = null;
+      }
+    })();
+  }
+  await alertHydrationInFlight;
+}
 
 function persistProviderHealthSnapshot(): void {
   if (!isAdminFirestoreConfigured()) return;
@@ -91,6 +141,9 @@ function persistProviderHealthSnapshot(): void {
             consecutiveFailures: sms.consecutiveFailures,
             lastChecked: FieldValue.serverTimestamp(),
             lastError: sms.lastError,
+            alertActive: providerAlertState.smspool.alertActive,
+            lastAlertSentAtMs: providerAlertState.smspool.lastAlertSentAtMs,
+            lastAlertedStatus: providerAlertState.smspool.lastAlertedStatus,
           },
           clubkonnect: {
             provider: ck.provider,
@@ -101,6 +154,9 @@ function persistProviderHealthSnapshot(): void {
             consecutiveFailures: ck.consecutiveFailures,
             lastChecked: FieldValue.serverTimestamp(),
             lastError: ck.lastError,
+            alertActive: providerAlertState.clubkonnect.alertActive,
+            lastAlertSentAtMs: providerAlertState.clubkonnect.lastAlertSentAtMs,
+            lastAlertedStatus: providerAlertState.clubkonnect.lastAlertedStatus,
           },
           updatedAt: FieldValue.serverTimestamp(),
         },
@@ -113,12 +169,15 @@ function persistProviderHealthSnapshot(): void {
 }
 
 function maybeAlertOwnerOnStatusTransition(entry: ProviderHealthEntry): void {
-  const alertAlreadySent = providerAlertActive[entry.provider];
+  const track = providerAlertState[entry.provider];
 
   if (entry.status === 'operational') {
-    // Send strictly ONE recovery email when transitioning back to operational
-    if (alertAlreadySent) {
-      providerAlertActive[entry.provider] = false;
+    // Status recovered to OPERATIONAL -> send strictly ONE recovery email if an alert was active
+    if (track.alertActive) {
+      track.alertActive = false;
+      track.lastAlertedStatus = 'operational';
+      track.lastAlertSentAtMs = 0;
+      persistProviderHealthSnapshot();
       void sendOwnerProviderStatusAlertEmail({
         provider: entry.provider,
         label: entry.label,
@@ -134,21 +193,30 @@ function maybeAlertOwnerOnStatusTransition(entry: ProviderHealthEntry): void {
     return;
   }
 
-  // Send strictly ONE alert email when entering degraded/down; never repeat while still unhealthy
-  if (!alertAlreadySent) {
-    providerAlertActive[entry.provider] = true;
-    void sendOwnerProviderStatusAlertEmail({
-      provider: entry.provider,
-      label: entry.label,
-      status: entry.status,
-      latencyMs: entry.latencyMs,
-      consecutiveFailures: entry.consecutiveFailures,
-      errorMessage: entry.lastError,
-    }).catch((err) => {
-      const msg = err instanceof Error ? err.message : String(err);
-      console.error('[ProviderHealthAlert] Failed to send Owner alert email:', msg);
-    });
+  // Provider is DEGRADED or DOWN:
+  // Silence subsequent alert emails for the same provider for at least 3 hours (180 minutes)
+  const nowMs = Date.now();
+  if (track.lastAlertSentAtMs > 0 && nowMs - track.lastAlertSentAtMs < ALERT_COOLDOWN_MS) {
+    track.alertActive = true;
+    return;
   }
+
+  track.alertActive = true;
+  track.lastAlertSentAtMs = nowMs;
+  track.lastAlertedStatus = entry.status;
+  persistProviderHealthSnapshot();
+
+  void sendOwnerProviderStatusAlertEmail({
+    provider: entry.provider,
+    label: entry.label,
+    status: entry.status,
+    latencyMs: entry.latencyMs,
+    consecutiveFailures: entry.consecutiveFailures,
+    errorMessage: entry.lastError,
+  }).catch((err) => {
+    const msg = err instanceof Error ? err.message : String(err);
+    console.error('[ProviderHealthAlert] Failed to send Owner alert email:', msg);
+  });
 }
 
 export function recordProviderSuccess(
@@ -290,6 +358,7 @@ async function checkClubkonnectHealth(): Promise<void> {
 }
 
 export async function runProviderHealthChecks(): Promise<ProviderHealthEntry[]> {
+  await hydrateAlertStateFromFirestore();
   if (!checkInFlight) {
     checkInFlight = Promise.all([
       checkSmsProviderHealth(),

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, type FormEvent } from 'react';
+import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import {
   AlertCircle,
   ArrowDownLeft,
@@ -293,6 +293,11 @@ export function ProfitBreakdownSection({
   const [payoutSuccessMsg, setPayoutSuccessMsg] = useState<string | null>(null);
   const [localPayouts, setLocalPayouts] = useState<OwnerPayoutRequestRecord[]>([]);
 
+  const onAutoOpenWithdrawHandledRef = useRef(onAutoOpenWithdrawHandled);
+  useEffect(() => {
+    onAutoOpenWithdrawHandledRef.current = onAutoOpenWithdrawHandled;
+  }, [onAutoOpenWithdrawHandled]);
+
   // Allow parent Owner Dashboard Balance card to open the withdrawal modal directly
   useEffect(() => {
     if (autoOpenWithdrawModal) {
@@ -300,9 +305,9 @@ export function ProfitBreakdownSection({
       setPayoutSuccessMsg(null);
       setPayoutStep('form');
       setIsPayoutModalOpen(true);
-      onAutoOpenWithdrawHandled?.();
+      onAutoOpenWithdrawHandledRef.current?.();
     }
-  }, [autoOpenWithdrawModal, onAutoOpenWithdrawHandled]);
+  }, [autoOpenWithdrawModal]);
 
   // Fetch Nigerian banks (commercial + microfinance) via protected Owner Paystack endpoint when modal opens
   useEffect(() => {
@@ -730,39 +735,28 @@ export function ProfitBreakdownSection({
         </button>
       </div>
 
-      {/* Header Section: Profit Title, Total Balance Display with Synchronized Eye Toggle, and Two Quick Action Buttons */}
-      <section className="relative overflow-hidden rounded-3xl bg-gradient-to-br from-[#7C3AED] via-[#6D28D9] to-[#4C1D95] text-white p-5 sm:p-7 shadow-xl shadow-purple-700/15">
-        <div className="relative z-10 space-y-5">
-          <div className="flex items-start justify-between gap-4">
-            <div className="space-y-1.5">
-              <div className="flex items-center gap-2">
-                <span className="text-sm sm:text-base font-bold text-purple-100 tracking-wide">
-                  Profit
-                </span>
-                <button
-                  type="button"
-                  onClick={onToggleHideBalance}
-                  aria-label={hideBalance ? 'Show profit balance' : 'Hide profit balance'}
-                  className="w-8 h-8 rounded-xl bg-white/15 hover:bg-white/25 text-white inline-flex items-center justify-center transition-colors cursor-pointer"
-                >
-                  {hideBalance ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
-                </button>
-              </div>
-              <div className="text-3xl sm:text-4xl font-extrabold tracking-tight tabular-nums">
-                {formatMoney(summary.availableProfitBalanceKobo)}
-              </div>
-              <p className="text-xs text-purple-200 font-medium">
-                Available owner profit balance · All-time net: {formatMoney(summary.allTimeProfitKobo)}
-              </p>
+      {/* Header Section: Compact Profit Balance Card with Side-by-Side Actions */}
+      <section className="relative overflow-hidden rounded-3xl bg-gradient-to-br from-[#7C3AED] via-[#6D28D9] to-[#4C1D95] text-white p-4 sm:p-5 shadow-xl shadow-purple-700/15">
+        <div className="relative z-10 space-y-3.5">
+          <div className="space-y-1">
+            <div className="flex items-center gap-2">
+              <span className="text-sm font-bold text-purple-100 tracking-wide">Profit</span>
+              <button
+                type="button"
+                onClick={onToggleHideBalance}
+                aria-label={hideBalance ? 'Show profit balance' : 'Hide profit balance'}
+                className="w-7 h-7 rounded-lg bg-white/15 hover:bg-white/25 text-white inline-flex items-center justify-center transition-colors cursor-pointer"
+              >
+                {hideBalance ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
+              </button>
             </div>
-
-            <div className="hidden sm:flex items-center justify-center w-12 h-12 rounded-2xl bg-white/15 border border-white/20 shrink-0">
-              <TrendingUp className="w-6 h-6 text-white" />
+            <div className="text-3xl sm:text-4xl font-extrabold tracking-tight tabular-nums leading-tight">
+              {formatMoney(summary.availableProfitBalanceKobo)}
             </div>
           </div>
 
-          {/* Two Quick Action Buttons */}
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
+          {/* Two Side-by-Side Compact Action Buttons */}
+          <div className="grid grid-cols-2 gap-2.5 sm:gap-3">
             <button
               type="button"
               onClick={() => {
@@ -771,18 +765,18 @@ export function ProfitBreakdownSection({
                 setPayoutStep('form');
                 setIsPayoutModalOpen(true);
               }}
-              className="flex items-center justify-center gap-2.5 px-4 py-3.5 rounded-2xl bg-white text-[#5B21B6] hover:bg-[#F5F3FF] font-extrabold text-sm shadow-sm transition-all cursor-pointer active:scale-[0.99]"
+              className="flex items-center justify-center gap-1.5 px-3 py-2.5 rounded-xl bg-white text-[#5B21B6] hover:bg-[#F5F3FF] font-extrabold text-xs sm:text-sm whitespace-nowrap shadow-sm transition-all cursor-pointer active:scale-[0.99]"
             >
-              <ArrowUpRight className="w-4 h-4 shrink-0" />
-              <span>Withdraw to Bank</span>
+              <ArrowUpRight className="w-3.5 h-3.5 shrink-0" />
+              <span>Send / Withdraw</span>
             </button>
 
             <button
               type="button"
               onClick={() => setIsReceiveModalOpen(true)}
-              className="flex items-center justify-center gap-2.5 px-4 py-3.5 rounded-2xl bg-white/15 hover:bg-white/25 border border-white/25 text-white font-extrabold text-sm transition-all cursor-pointer active:scale-[0.99]"
+              className="flex items-center justify-center gap-1.5 px-3 py-2.5 rounded-xl bg-white/15 hover:bg-white/25 border border-white/25 text-white font-extrabold text-xs sm:text-sm whitespace-nowrap transition-all cursor-pointer active:scale-[0.99]"
             >
-              <ArrowDownLeft className="w-4 h-4 shrink-0" />
+              <ArrowDownLeft className="w-3.5 h-3.5 shrink-0" />
               <span>Receive / Top-up</span>
             </button>
           </div>

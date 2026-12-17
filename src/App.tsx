@@ -1136,6 +1136,34 @@ export default function App() {
     showToast('Global pricing & settings saved live');
   };
 
+  const handlePlatformSettingsLoaded = useCallback((loaded: PlatformSettings) => {
+    setPlatformSettings((prev) => {
+      if (
+        prev.exchangeRateNgn === loaded.exchangeRateNgn &&
+        prev.markupNgn === loaded.markupNgn &&
+        prev.bankName === loaded.bankName &&
+        prev.smsProvider === loaded.smsProvider &&
+        prev.updatedAt === loaded.updatedAt
+      ) {
+        return prev;
+      }
+      return loaded;
+    });
+  }, []);
+
+  const handleUpdateAdminPhotoURL = useCallback(
+    async (photoURL: string | null) => {
+      if (!user) return;
+      await updateUserPhotoURL(user.uid, photoURL);
+      setUserProfile((prev) => (prev ? { ...prev, photoURL } : prev));
+    },
+    [user]
+  );
+
+  const handleOpenOwnerTotpSetup = useCallback(() => {
+    setIsOwnerTotpModalOpen(true);
+  }, []);
+
   const handleOwnerTotpVerified = useCallback(async () => {
     const activeUser = auth.currentUser || user;
     if (!activeUser) return;
@@ -1401,15 +1429,12 @@ export default function App() {
             currentAdminEmail={userProfile.email}
             currentAdminName={userProfile.displayName}
             currentAdminPhotoURL={userProfile.photoURL}
-            onUpdateAdminPhotoURL={async (photoURL) => {
-              await updateUserPhotoURL(user.uid, photoURL);
-              setUserProfile((prev) => (prev ? { ...prev, photoURL } : prev));
-            }}
+            onUpdateAdminPhotoURL={handleUpdateAdminPhotoURL}
             platformSettings={platformSettings}
-            onPlatformSettingsLoaded={(loaded) => setPlatformSettings(loaded)}
+            onPlatformSettingsLoaded={handlePlatformSettingsLoaded}
             onSavePlatformSettings={handleSavePlatformSettings}
             onOpenOwnerTotpSetup={
-              resolvedAdminRole === 'owner' ? () => setIsOwnerTotpModalOpen(true) : undefined
+              resolvedAdminRole === 'owner' ? handleOpenOwnerTotpSetup : undefined
             }
             onSignOut={handleSignOut}
             onCopyToast={showToast}
