@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { createPortal } from 'react-dom';
 import {
   ArrowLeft,
@@ -6,17 +6,25 @@ import {
   CheckCircle2,
   Clock,
   Copy,
+  FileText,
   Gamepad2,
   Globe,
+  Image as ImageIcon,
+  Loader2,
   RotateCcw,
   Share2,
   Smartphone,
   Wallet,
+  X,
   XCircle,
   Zap,
 } from 'lucide-react';
 import { AppBackground } from './AppBackground';
 import { COUNTRY_OPTIONS } from '../lib/catalog';
+import {
+  exportAndShareReceipt,
+  type ReceiptExportFormat,
+} from '../lib/receiptExporter';
 import type { OrderRecord, VerificationMessage, WalletTransactionRecord } from '../types';
 
 export function ServiceBrandLogo({
@@ -1016,6 +1024,23 @@ export function TransactionDetailsReceipt({
   onReportIssue,
 }: TransactionDetailsReceiptProps) {
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
+  const [isShareSheetOpen, setIsShareSheetOpen] = useState(false);
+  const [generatingFormat, setGeneratingFormat] = useState<ReceiptExportFormat | null>(null);
+  const [exportError, setExportError] = useState<string | null>(null);
+
+  useEffect(() => {
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape') return;
+      if (isShareSheetOpen && !generatingFormat) {
+        setIsShareSheetOpen(false);
+        setExportError(null);
+      } else if (!isShareSheetOpen) {
+        onClose();
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [isShareSheetOpen, generatingFormat, onClose]);
 
   const handleCopy = (key: string, value: string, toastMsg: string) => {
     void navigator.clipboard.writeText(value);
@@ -1026,37 +1051,50 @@ export function TransactionDetailsReceipt({
     }, 1600);
   };
 
-  const handleShareReceipt = async () => {
-    const lines = [
-      `Twele SMS — Transaction Receipt`,
-      `Service: ${receipt.brandTitle}`,
-      `Amount: ${formatAmountNairaExact(receipt.amountKobo, receipt.isFree)}`,
-      `Status: ${receipt.statusLabel}`,
-      ...receipt.extraRows.map((r) => `${r.label}: ${r.value}`),
-      `Transaction Type: ${receipt.transactionType}`,
-      `Payment Method: ${receipt.paymentMethod}`,
-      `Transaction No.: ${receipt.transactionNo}`,
-      `Transaction Date: ${formatOpayStyleDate(receipt.createdAt)}`,
-    ];
-    const shareText = lines.join('\n');
-
-    if (typeof navigator !== 'undefined' && typeof navigator.share === 'function') {
-      try {
-        await navigator.share({
-          title: `Twele SMS Receipt — ${receipt.brandTitle}`,
-          text: shareText,
-        });
-        return;
-      } catch {
-        // User canceled share or unsupported context — fall back to clipboard copy
-      }
-    }
-
+  const handleExportReceipt = async (format: ReceiptExportFormat) => {
+    if (generatingFormat) return;
+    setGeneratingFormat(format);
+    setExportError(null);
     try {
-      await navigator.clipboard.writeText(shareText);
-      onCopyToast('Receipt copied to clipboard');
+      const outcome = await exportAndShareReceipt(
+        {
+          brandTitle: receipt.brandTitle,
+          amountFormatted: formatAmountNairaExact(receipt.amountKobo, receipt.isFree),
+          status: receipt.status,
+          statusLabel: receipt.statusLabel,
+          transactionType: receipt.transactionType,
+          paymentMethod: receipt.paymentMethod,
+          transactionNo: receipt.transactionNo,
+          transactionDate: formatOpayStyleDate(receipt.createdAt),
+          extraRows: receipt.extraRows.map((row) => ({
+            label: row.label,
+            value: row.value,
+            highlight: row.highlight,
+          })),
+        },
+        format
+      );
+      if (outcome.status === 'shared') {
+        setIsShareSheetOpen(false);
+        onCopyToast(
+          format === 'pdf' ? 'PDF receipt shared successfully' : 'Image receipt shared successfully'
+        );
+      } else if (outcome.status === 'downloaded') {
+        setIsShareSheetOpen(false);
+        onCopyToast(
+          format === 'pdf'
+            ? 'Official PDF receipt downloaded'
+            : 'Official PNG receipt saved to device'
+        );
+      }
     } catch {
-      onCopyToast('Receipt ready');
+      setExportError(
+        format === 'pdf'
+          ? 'Could not generate the PDF receipt right now. Please try again.'
+          : 'Could not generate the receipt image right now. Please try again.'
+      );
+    } finally {
+      setGeneratingFormat(null);
     }
   };
 
@@ -1070,6 +1108,7 @@ export function TransactionDetailsReceipt({
           : { color: 'text-amber-600', Icon: Clock };
 
   const StatusIcon = statusTone.Icon;
+  const formattedAmount = formatAmountNairaExact(receipt.amountKobo, receipt.isFree);
 
   const modalContent = (
     <div
@@ -1114,7 +1153,7 @@ export function TransactionDetailsReceipt({
             </div>
 
             <div className="mt-2 text-[32px] font-extrabold font-mono tabular-nums tracking-tight text-slate-900 leading-tight">
-              {formatAmountNairaExact(receipt.amountKobo, receipt.isFree)}
+              {formattedAmount}
             </div>
 
             <div
@@ -1229,7 +1268,10 @@ export function TransactionDetailsReceipt({
           </button>
           <button
             type="button"
-            onClick={() => void handleShareReceipt()}
+            onClick={() => {
+              setExportError(null);
+              setIsShareSheetOpen(true);
+            }}
             className="min-h-[48px] py-3 px-4 rounded-full bg-[#7C3AED] hover:bg-[#6D28D9] text-white text-sm font-bold shadow-sm inline-flex items-center justify-center gap-1.5 cursor-pointer transition-colors"
           >
             <Share2 className="w-4 h-4" />
@@ -1237,6 +1279,159 @@ export function TransactionDetailsReceipt({
           </button>
         </div>
       </div>
+
+      {/* OPay-Style Share Receipt Bottom Sheet: Share as Image (PNG) or Share as PDF */}
+      {isShareSheetOpen && (
+        <div
+          className="fixed inset-0 z-[95] bg-slate-950/50 backdrop-blur-[2px] flex items-end sm:items-center justify-center p-0 sm:p-4"
+          onClick={() => {
+            if (!generatingFormat) {
+              setIsShareSheetOpen(false);
+              setExportError(null);
+            }
+          }}
+        >
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="share-receipt-sheet-title"
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-md bg-white rounded-t-3xl sm:rounded-3xl shadow-2xl border border-purple-100 overflow-hidden pb-[max(1.25rem,env(safe-area-inset-bottom))]"
+          >
+            {/* Mobile Drag Handle */}
+            <div className="pt-3 pb-1 flex justify-center sm:hidden" aria-hidden="true">
+              <div className="w-10 h-1.5 rounded-full bg-slate-200" />
+            </div>
+
+            {/* Sheet Header */}
+            <div className="px-5 pt-2 pb-3 flex items-center justify-between border-b border-slate-100">
+              <div>
+                <h3
+                  id="share-receipt-sheet-title"
+                  className="text-base font-bold text-slate-900 font-display"
+                >
+                  Share Receipt
+                </h3>
+                <p className="text-xs text-slate-500 mt-0.5">
+                  Choose an official non-editable receipt format
+                </p>
+              </div>
+              <button
+                type="button"
+                disabled={Boolean(generatingFormat)}
+                onClick={() => {
+                  setIsShareSheetOpen(false);
+                  setExportError(null);
+                }}
+                aria-label="Close share options"
+                className="w-10 h-10 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-600 flex items-center justify-center cursor-pointer disabled:opacity-50"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="p-5 space-y-4">
+              {/* Official Receipt Mini-Preview */}
+              <div className="rounded-2xl border border-purple-100 overflow-hidden bg-[#F8F7FD]">
+                <div className="bg-gradient-to-r from-[#743DE3] to-[#5B21B6] px-4 py-2.5 flex items-center justify-between gap-2 text-white">
+                  <div className="flex items-center gap-2 min-w-0">
+                    <img
+                      src="/pwa-512x512.png"
+                      alt="Twele SMS"
+                      className="w-6 h-6 rounded-md object-cover ring-1 ring-white/25 shrink-0"
+                    />
+                    <span className="text-xs font-bold font-display tracking-tight truncate">
+                      Twele <span className="text-[#D49BFF]">SMS</span>
+                    </span>
+                  </div>
+                  <span className="text-[11px] font-semibold text-purple-100 shrink-0">
+                    Official E-Receipt
+                  </span>
+                </div>
+                <div className="px-4 py-3 flex items-center justify-between gap-3 bg-white">
+                  <div className="min-w-0">
+                    <div className="text-xs font-semibold text-slate-500 truncate">
+                      {receipt.brandTitle}
+                    </div>
+                    <div className="text-lg font-extrabold font-mono tabular-nums text-slate-900 mt-0.5">
+                      {formattedAmount}
+                    </div>
+                  </div>
+                  <div
+                    className={`inline-flex items-center gap-1 text-xs font-bold shrink-0 ${statusTone.color}`}
+                  >
+                    <StatusIcon className="w-3.5 h-3.5" />
+                    <span>{receipt.statusLabel}</span>
+                  </div>
+                </div>
+              </div>
+
+              {exportError && (
+                <div className="rounded-xl bg-red-50 border border-red-200 px-3.5 py-2.5 text-xs font-medium text-red-700">
+                  {exportError}
+                </div>
+              )}
+
+              {/* OPay-Style Dual Format Actions: Share as PDF & Share as Image */}
+              <div className="grid grid-cols-2 gap-3">
+                <button
+                  type="button"
+                  disabled={Boolean(generatingFormat)}
+                  onClick={() => void handleExportReceipt('image')}
+                  className="min-h-[88px] p-4 rounded-2xl border border-purple-200 bg-[#F8F6FF] hover:bg-[#F1ECFE] active:scale-[0.98] text-left flex flex-col items-center justify-center gap-2 transition-all cursor-pointer disabled:opacity-60"
+                >
+                  <div className="w-11 h-11 rounded-2xl bg-white border border-purple-100 shadow-2xs flex items-center justify-center text-[#7C3AED]">
+                    {generatingFormat === 'image' ? (
+                      <Loader2 className="w-5 h-5 animate-spin" />
+                    ) : (
+                      <ImageIcon className="w-5 h-5" />
+                    )}
+                  </div>
+                  <div className="text-center">
+                    <div className="text-sm font-bold text-slate-900">
+                      {generatingFormat === 'image' ? 'Generating...' : 'Share as Image'}
+                    </div>
+                    <div className="text-[11px] text-slate-500 mt-0.5">PNG Receipt</div>
+                  </div>
+                </button>
+
+                <button
+                  type="button"
+                  disabled={Boolean(generatingFormat)}
+                  onClick={() => void handleExportReceipt('pdf')}
+                  className="min-h-[88px] p-4 rounded-2xl border border-[#7C3AED] bg-[#7C3AED] hover:bg-[#6D28D9] active:scale-[0.98] text-left flex flex-col items-center justify-center gap-2 shadow-sm transition-all cursor-pointer disabled:opacity-60"
+                >
+                  <div className="w-11 h-11 rounded-2xl bg-white/15 flex items-center justify-center text-white">
+                    {generatingFormat === 'pdf' ? (
+                      <Loader2 className="w-5 h-5 animate-spin" />
+                    ) : (
+                      <FileText className="w-5 h-5" />
+                    )}
+                  </div>
+                  <div className="text-center">
+                    <div className="text-sm font-bold text-white">
+                      {generatingFormat === 'pdf' ? 'Generating...' : 'Share as PDF'}
+                    </div>
+                    <div className="text-[11px] text-purple-100 mt-0.5">Official PDF</div>
+                  </div>
+                </button>
+              </div>
+
+              <button
+                type="button"
+                disabled={Boolean(generatingFormat)}
+                onClick={() => {
+                  setIsShareSheetOpen(false);
+                  setExportError(null);
+                }}
+                className="w-full min-h-[46px] py-2.5 px-4 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-sm font-bold cursor-pointer transition-colors disabled:opacity-50"
+              >
+                Cancel
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 

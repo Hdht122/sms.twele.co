@@ -15,11 +15,10 @@ export function LaunchSplashScreen({ isExiting }: LaunchSplashScreenProps) {
     <div
       role="status"
       aria-label="Launching Twele SMS"
-      className={`fixed inset-0 z-[100] h-[100dvh] w-full overflow-hidden flex flex-col items-center justify-between bg-gradient-to-b from-[#7E47EC] via-[#743DE3] to-[#6D32DB] text-white select-none transition-opacity duration-200 ease-out ${
+      className={`fixed -top-1 right-0 -bottom-1 left-0 z-[100] w-full overflow-hidden flex flex-col items-center justify-between bg-[#743DE3] text-white select-none transition-opacity duration-200 ease-out ${
         isExiting ? 'opacity-0 pointer-events-none' : 'opacity-100'
       }`}
     >
-
       {/* Top safe-area balance spacer */}
       <div
         aria-hidden="true"
@@ -54,7 +53,10 @@ export function LaunchSplashScreen({ isExiting }: LaunchSplashScreenProps) {
       {/* Bottom brand title + tagline anchored above the home indicator */}
       <div className="relative z-10 w-full text-center px-6 pb-[max(2.5rem,calc(env(safe-area-inset-bottom)+1.5rem))]">
         <h1 className="font-display text-2xl sm:text-[26px] font-bold tracking-[-0.02em] text-white leading-tight">
-          Twele SMS
+          Twele{' '}
+          <span className="text-[#D49BFF] drop-shadow-[0_1px_10px_rgba(24,6,68,0.28)]">
+            SMS
+          </span>
         </h1>
         <p className="mt-1.5 text-[13px] sm:text-sm font-medium tracking-[0.01em] text-white/90">
           Instant Virtual Numbers &amp; SMS Verification
