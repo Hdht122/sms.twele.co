@@ -34,11 +34,26 @@ const PLACEHOLDER_KEYS = new Set([
   'CHANGE_ME',
 ]);
 
-export function getSmsProviderConfig(): SmsProviderConfig {
-  const apiKey = (process.env.SMS_API_KEY || '').trim();
-  const rawProvider = (process.env.SMS_PROVIDER || '5sim').trim().toLowerCase();
+function readConfiguredSmsApiKey(): string {
+  const candidates = [
+    process.env.SMS_API_KEY,
+    process.env.SMSPOOL_API_KEY,
+    process.env.SMS_POOL_API_KEY,
+  ];
+  for (const candidate of candidates) {
+    const trimmed = (candidate || '').trim();
+    if (trimmed && !PLACEHOLDER_KEYS.has(trimmed)) {
+      return trimmed;
+    }
+  }
+  return '';
+}
 
-  if (!apiKey || PLACEHOLDER_KEYS.has(apiKey)) {
+export function getSmsProviderConfig(): SmsProviderConfig {
+  const apiKey = readConfiguredSmsApiKey();
+  const rawProvider = (process.env.SMS_PROVIDER || 'smspool').trim().toLowerCase();
+
+  if (!apiKey) {
     return { configured: false, provider: 'simulation' };
   }
 
@@ -55,8 +70,8 @@ export function getSmsProviderConfig(): SmsProviderConfig {
 }
 
 function getApiKey(): string {
-  const key = (process.env.SMS_API_KEY || '').trim();
-  if (!key || PLACEHOLDER_KEYS.has(key)) {
+  const key = readConfiguredSmsApiKey();
+  if (!key) {
     throw new Error('Live SMS provider API key is not configured on the server.');
   }
   return key;
