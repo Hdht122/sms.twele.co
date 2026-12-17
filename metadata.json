@@ -1,5 +1,5 @@
 {
-  "name": "Remix VerifyRelay",
+  "name": "Twele SMS",
   "description": "Real-time verification code and OTP receiver inbox with virtual numbers, email aliases, and live webhook API.",
   "requestFramePermissions": [],
   "majorCapabilities": [

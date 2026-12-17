@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { onAuthStateChanged, signOut, type User } from 'firebase/auth';
 import {
   collection,
@@ -29,7 +29,6 @@ import { EmailOtpVerifyGate } from './components/EmailOtpVerifyGate';
 import { FundWalletModal } from './components/FundWalletModal';
 import { GetAppModal } from './components/GetAppModal';
 import { LoginPortal } from './components/LoginPortal';
-import { LuxurySplashScreen } from './components/LuxurySplashScreen';
 import { OfflineIndicator } from './components/OfflineIndicator';
 import { OrderHistoryView } from './components/OrderHistoryView';
 import { OwnerTotpSetupModal } from './components/OwnerTotpSetupModal';
@@ -131,8 +130,6 @@ function readStaffInviteFromUrl(): { token: string; email: string } | null {
 
 export default function App() {
   const [authReady, setAuthReady] = useState(false);
-  const [splashMounted, setSplashMounted] = useState(true);
-  const [splashFadingOut, setSplashFadingOut] = useState(false);
   const [user, setUser] = useState<User | null>(null);
   const [userProfile, setUserProfile] = useState<UserProfile | null>(null);
   const [channels, setChannels] = useState<Channel[]>([]);
@@ -1255,40 +1252,16 @@ export default function App() {
     setPendingStaffInvite(null);
   };
 
-  const isAppBooting = !authReady || (Boolean(user) && !userProfile && !profileLoadError);
-
-  useEffect(() => {
-    if (isAppBooting) {
-      setSplashMounted(true);
-      setSplashFadingOut(false);
-      return;
-    }
-    if (!splashMounted) return;
-    const rafId = window.requestAnimationFrame(() => {
-      setSplashFadingOut(true);
-    });
-    const hideTimer = window.setTimeout(() => {
-      setSplashMounted(false);
-    }, 310);
-    return () => {
-      window.cancelAnimationFrame(rafId);
-      window.clearTimeout(hideTimer);
-    };
-  }, [isAppBooting, splashMounted]);
-
-  const renderWithSplash = (content: ReactNode) => (
-    <>
-      {content}
-      {splashMounted && <LuxurySplashScreen fadingOut={splashFadingOut} />}
-    </>
-  );
-
-  if (isAppBooting) {
-    return renderWithSplash(null);
+  if (!authReady || (Boolean(user) && !userProfile && !profileLoadError)) {
+    return (
+      <div className="relative min-h-screen w-full flex items-center justify-center">
+        <AppBackground />
+      </div>
+    );
   }
 
   if (pendingStaffInvite) {
-    return renderWithSplash(
+    return (
       <StaffInvitePortal
         inviteToken={pendingStaffInvite.token}
         invitedEmail={pendingStaffInvite.email}
@@ -1309,7 +1282,7 @@ export default function App() {
   }
 
   if (user && !userProfile && profileLoadError) {
-    return renderWithSplash(
+    return (
       <div className="relative min-h-screen w-full flex items-center justify-center px-6">
         <AppBackground />
         <div className="relative z-10 w-full max-w-sm bg-white/95 backdrop-blur-md border border-purple-100 rounded-3xl p-6 shadow-xl text-center space-y-4">
@@ -1356,7 +1329,7 @@ export default function App() {
   }
 
   if (!user || !userProfile) {
-    return renderWithSplash(
+    return (
       <LoginPortal
         sessionExpiredNotice={sessionExpiredNotice}
         onDismissNotice={() => setSessionExpiredNotice(null)}
@@ -1369,7 +1342,7 @@ export default function App() {
 
   // TIER 1 OWNER: Mandatory 6-digit Authenticator TOTP on Email+Password (Face ID/Passkey bypasses directly)
   if (isOwnerAccount && !isOwnerTotpVerified) {
-    return renderWithSplash(
+    return (
       <OwnerTotpVerifyGate
         user={user}
         initialStatus={ownerTotpStatus}
@@ -1381,7 +1354,7 @@ export default function App() {
 
   // TIER 2 SECOND ADMIN (STAFF): Mandatory 5-digit Email OTP on Email+Password (Face ID/Passkey bypasses directly)
   if (!isOwnerAccount && adminRole === 'staff' && !isStaffOtpVerified) {
-    return renderWithSplash(
+    return (
       <EmailOtpVerifyGate
         user={user}
         role="staff"
@@ -1393,7 +1366,7 @@ export default function App() {
 
   // TIER 3 REGULAR USER: Mandatory 6-digit Email OTP on Email+Password (Face ID/Passkey bypasses directly)
   if (!isOwnerAccount && adminRole !== 'staff' && (!isUserOtpVerified || !isEmailVerified)) {
-    return renderWithSplash(
+    return (
       <EmailOtpVerifyGate
         user={user}
         role="user"
@@ -1407,7 +1380,7 @@ export default function App() {
   // (No customer header, no side drawer, no notifications dropdown, no customer bottom bar)
   const resolvedAdminRole = isOwnerAccount ? 'owner' : adminRole;
   if (resolvedAdminRole === 'owner' || resolvedAdminRole === 'staff') {
-    return renderWithSplash(
+    return (
       <div className="relative min-h-[100dvh] w-full max-w-full overflow-x-clip flex flex-col text-slate-900">
         <AppBackground />
         <main className="relative z-10 flex-1 w-full min-w-0">
@@ -1535,7 +1508,7 @@ export default function App() {
     setIsGetAppModalOpen(true);
   };
 
-  return renderWithSplash(
+  return (
     <div className="relative min-h-screen w-full max-w-full overflow-x-clip flex flex-col text-slate-900">
       <AppBackground />
       {/* Top Header */}

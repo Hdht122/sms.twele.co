@@ -14,6 +14,7 @@
     max-width: 100%;
     overflow-x: clip;
     overscroll-behavior-x: none;
+    background-color: #F7F6FB;
     -webkit-text-size-adjust: 100%;
     -webkit-user-select: none;
     user-select: none;
@@ -42,6 +43,16 @@
     user-select: none;
     -webkit-touch-callout: none;
     -webkit-user-drag: none;
+  }
+
+  button:not(:disabled),
+  [role="button"]:not([aria-disabled="true"]) {
+    transition: scale 220ms cubic-bezier(0.34, 1.56, 0.64, 1);
+  }
+
+  button:not(:disabled):active,
+  [role="button"]:not([aria-disabled="true"]):active {
+    scale: 0.965;
   }
 
   input,

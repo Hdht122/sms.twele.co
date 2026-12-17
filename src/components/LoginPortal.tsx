@@ -1,102 +1,40 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
-  browserLocalPersistence,
-  browserSessionPersistence,
-  createUserWithEmailAndPassword,
-  setPersistence,
-  signInWithEmailAndPassword,
-  updateProfile,
-} from 'firebase/auth';
-import {
+  Mail,
+  Lock,
+  Loader2,
+  ScanFace,
   ArrowRight,
   CheckCircle2,
-  Clock,
   Eye,
   EyeOff,
-  KeyRound,
-  Loader2,
-  Lock,
-  Mail,
-  ScanFace,
   User as UserIcon,
 } from 'lucide-react';
-import { AppBackground } from './AppBackground';
-import { AuthFooter } from './AuthFooter';
-import { PasswordResetFlow } from './PasswordResetFlow';
-import { auth } from '../firebase';
 import {
-  checkUsernameAvailable,
-  isValidUsername,
-  normalizeUsername,
-  registerUsernameDirectory,
-  resolveEmailFromIdentifier,
-  saveLocalUsernameMapping,
-  savePendingSignupUsername,
-} from '../lib/usernameAuth';
+  browserLocalPersistence,
+  browserSessionPersistence,
+  signInWithEmailAndPassword,
+  setPersistence,
+} from 'firebase/auth';
+import { auth } from '../firebase';
+import { AuthFooter } from './AuthFooter';
 import {
   clearLocalBiometricProfile,
   formatBiometricError,
   isBiometricCancellationError,
-  isPlatformBiometricsAvailable,
   loadLocalBiometricProfile,
-  maskEmailForUnlock,
   signInWithBiometricPasskey,
   type LocalBiometricProfile,
 } from '../lib/webauthnClient';
-
-const REMEMBER_KEY = 'twelesms_remembered_login_v1';
-
-function loadRememberedIdentifier(): string {
-  try {
-    return localStorage.getItem(REMEMBER_KEY) || '';
-  } catch {
-    return '';
-  }
-}
-
-function getGreetingFirstName(name: string): string {
-  const clean = name.trim();
-  if (!clean) return 'User';
-  const firstToken = clean.split(/\s+/)[0] || clean;
-  return firstToken.slice(0, 24);
-}
-
-function formatAuthError(error: unknown): string {
-  const msg =
-    typeof error === 'string'
-      ? error
-      : error instanceof Error
-        ? error.message
-        : 'Unable to complete authentication.';
-  if (msg.includes('auth/operation-not-allowed')) {
-    return 'Email and password sign-in is temporarily unavailable.';
-  }
-  if (msg.includes('auth/invalid-credential') || msg.includes('auth/wrong-password')) {
-    return 'Incorrect email/username or password. Double-check your details or reset your password.';
-  }
-  if (msg.includes('auth/user-not-found')) {
-    return 'No account found with that email. Switch to Create Account to register.';
-  }
-  if (msg.includes('auth/email-already-in-use')) {
-    return 'An account with this email already exists. Switch to Sign In instead.';
-  }
-  if (msg.includes('auth/weak-password')) {
-    return 'Password must be at least 6 characters long.';
-  }
-  if (msg.includes('auth/too-many-requests')) {
-    return 'Too many failed attempts. Please wait a few minutes and try again.';
-  }
-  if (msg.includes('auth/invalid-email')) {
-    return 'Please enter a valid email address.';
-  }
-  if (msg.includes('auth/network-request-failed')) {
-    return 'Network error while reaching the login server. Please check your connection and try again.';
-  }
-  if (msg.includes('auth/operation-not-supported-in-this-environment')) {
-    return 'Browser storage is restricted in this window. Please try signing in again or open Twele SMS in a new browser tab.';
-  }
-  return msg.replace('Firebase: ', '');
-}
+import {
+  checkUsernameAvailable,
+  isValidUsername,
+  normalizeUsername,
+  resolveEmailFromIdentifier,
+  savePendingSignupUsername,
+} from '../lib/usernameAuth';
+import { PasswordResetFlow } from './PasswordResetFlow';
+import { AppBackground } from './AppBackground';
 
 type PortalMode = 'signin' | 'signup';
 
@@ -105,12 +43,77 @@ interface LoginPortalProps {
   onDismissNotice?: () => void;
 }
 
+const REMEMBER_KEY = 'twelesms_remembered_identifier_v1';
+const LOCKOUT_KEY = 'twelesms_biometric_lockout_v1';
+const ATTEMPTS_KEY = 'twelesms_biometric_attempts_v1';
+const LOCKOUT_DURATION_MS = 20 * 60 * 1000; // 20 minutes
+const MAX_FAILED_ATTEMPTS = 5;
+
+function getGreetingFirstName(name?: string): string {
+  const clean = (name || '').trim();
+  if (!clean || clean.includes('@')) return 'there';
+  return clean.split(/\s+/)[0] || 'there';
+}
+
+function getLockoutRemainingMs(): number {
+  if (typeof window === 'undefined') return 0;
+  try {
+    const raw = localStorage.getItem(LOCKOUT_KEY);
+    if (!raw) return 0;
+    const expiresAt = Number(raw) || 0;
+    const left = expiresAt - Date.now();
+    if (left <= 0) {
+      localStorage.removeItem(LOCKOUT_KEY);
+      localStorage.removeItem(ATTEMPTS_KEY);
+      return 0;
+    }
+    return left;
+  } catch {
+    return 0;
+  }
+}
+
+function recordFailedBiometricAttempt(): number {
+  if (typeof window === 'undefined') return 0;
+  try {
+    const current = Number(localStorage.getItem(ATTEMPTS_KEY) || '0') + 1;
+    if (current >= MAX_FAILED_ATTEMPTS) {
+      const expiresAt = Date.now() + LOCKOUT_DURATION_MS;
+      localStorage.setItem(LOCKOUT_KEY, String(expiresAt));
+      localStorage.setItem(ATTEMPTS_KEY, '0');
+      return MAX_FAILED_ATTEMPTS;
+    }
+    localStorage.setItem(ATTEMPTS_KEY, String(current));
+    return current;
+  } catch {
+    return 0;
+  }
+}
+
+function clearBiometricAttempts(): void {
+  if (typeof window === 'undefined') return;
+  try {
+    localStorage.removeItem(ATTEMPTS_KEY);
+    localStorage.removeItem(LOCKOUT_KEY);
+  } catch {
+    // Ignore
+  }
+}
+
+function loadRememberedIdentifier(): string {
+  if (typeof window === 'undefined') return '';
+  try {
+    return localStorage.getItem(REMEMBER_KEY) || '';
+  } catch {
+    return '';
+  }
+}
+
 export function LoginPortal({ sessionExpiredNotice, onDismissNotice }: LoginPortalProps = {}) {
   const [enrolledProfile, setEnrolledProfile] = useState<LocalBiometricProfile | null>(() =>
     loadLocalBiometricProfile()
   );
-  const [biometricsAvailable, setBiometricsAvailable] = useState(false);
-  const [usePasswordMode, setUsePasswordMode] = useState(false);
+  const [lockoutMsLeft, setLockoutMsLeft] = useState<number>(() => getLockoutRemainingMs());
 
   const [mode, setMode] = useState<PortalMode>('signin');
   const [identifier, setIdentifier] = useState(
@@ -132,23 +135,20 @@ export function LoginPortal({ sessionExpiredNotice, onDismissNotice }: LoginPort
 
   const autoPromptAttemptedRef = useRef(false);
 
+  // Update lockout countdown timer
   useEffect(() => {
-    let active = true;
-    void isPlatformBiometricsAvailable().then((supported) => {
-      if (active) setBiometricsAvailable(supported);
-    });
-    return () => {
-      active = false;
-    };
+    const timer = window.setInterval(() => {
+      const left = getLockoutRemainingMs();
+      setLockoutMsLeft(left);
+    }, 1000);
+    return () => window.clearInterval(timer);
   }, []);
 
-  const showReturningUnlockScreen = Boolean(
-    enrolledProfile && biometricsAvailable && !usePasswordMode
-  );
+  const isLockedOut = lockoutMsLeft > 0;
 
-  const triggerReturningBiometricUnlock = useCallback(
+  const triggerBiometricUnlock = useCallback(
     async (isAutoAttempt: boolean) => {
-      if (!enrolledProfile) return;
+      if (!enrolledProfile || isLockedOut) return;
       if (document.activeElement instanceof HTMLElement) {
         document.activeElement.blur();
       }
@@ -166,6 +166,7 @@ export function LoginPortal({ sessionExpiredNotice, onDismissNotice }: LoginPort
         }
 
         const result = await signInWithBiometricPasskey(enrolledProfile.email);
+        clearBiometricAttempts();
         if (result.email) {
           try {
             localStorage.setItem(REMEMBER_KEY, result.email);
@@ -181,33 +182,47 @@ export function LoginPortal({ sessionExpiredNotice, onDismissNotice }: LoginPort
         if (isStalePasskey) {
           clearLocalBiometricProfile();
           setEnrolledProfile(null);
-          setUsePasswordMode(true);
           setIdentifier(enrolledProfile.email);
           setAuthError(
             'Face ID enrollment on this device is no longer active. Please sign in with your password.'
           );
-        } else if (isAutoAttempt && isBiometricCancellationError(err)) {
-          // Browsers like iOS Safari require a user tap gesture before opening Face ID;
-          // stay quietly on the Face ID Unlock screen so the user can tap once.
+        } else if (isBiometricCancellationError(err)) {
+          // Cancelled by user or browser auto-prompt restriction: keep standard password form ready
         } else {
-          setAuthError(formatBiometricError(err, 'signin'));
+          const fails = recordFailedBiometricAttempt();
+          const currentLeft = getLockoutRemainingMs();
+          if (currentLeft > 0) {
+            setLockoutMsLeft(currentLeft);
+            setAuthError(
+              'Too many failed biometric attempts. Try again in 20 minutes, or sign in with your password.'
+            );
+          } else if (!isAutoAttempt) {
+            const leftAttempts = MAX_FAILED_ATTEMPTS - fails;
+            const errText = formatBiometricError(err, 'signin');
+            setAuthError(
+              leftAttempts > 0
+                ? `${errText} (${leftAttempts} failed attempt${leftAttempts === 1 ? '' : 's'} remaining before 20-min lockout).`
+                : errText
+            );
+          }
         }
       } finally {
         setIsBiometricLoading(false);
       }
     },
-    [enrolledProfile]
+    [enrolledProfile, isLockedOut]
   );
 
-  // Gracefully auto-prompt Face ID once when an enrolled returning user lands on the unlock screen
+  // AUTOMATIC BIOMETRIC AUTHENTICATION ON APP LAUNCH:
+  // If an enrolled profile exists on this device, immediately trigger native Face ID / Passkey prompt!
   useEffect(() => {
-    if (!showReturningUnlockScreen || autoPromptAttemptedRef.current) return;
+    if (!enrolledProfile || autoPromptAttemptedRef.current || isLockedOut) return;
     autoPromptAttemptedRef.current = true;
     const timer = window.setTimeout(() => {
-      void triggerReturningBiometricUnlock(true);
-    }, 350);
+      void triggerBiometricUnlock(true);
+    }, 150);
     return () => window.clearTimeout(timer);
-  }, [showReturningUnlockScreen, triggerReturningBiometricUnlock]);
+  }, [enrolledProfile, triggerBiometricUnlock, isLockedOut]);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -236,7 +251,7 @@ export function LoginPortal({ sessionExpiredNotice, onDismissNotice }: LoginPort
           rememberMe ? browserLocalPersistence : browserSessionPersistence
         );
       } catch {
-        // Fallback safely to Firebase's default in-memory persistence inside restricted iframes
+        // Fallback safely to Firebase default persistence inside restricted iframes
       }
 
       if (mode === 'signin') {
@@ -264,6 +279,7 @@ export function LoginPortal({ sessionExpiredNotice, onDismissNotice }: LoginPort
         const cleanEmail = resolved.trim().toLowerCase();
 
         await signInWithEmailAndPassword(auth, cleanEmail, password);
+        clearBiometricAttempts();
 
         if (rememberMe) {
           try {
@@ -299,442 +315,337 @@ export function LoginPortal({ sessionExpiredNotice, onDismissNotice }: LoginPort
           }
         }
 
+        const { createUserWithEmailAndPassword, updateProfile } = await import('firebase/auth');
         const cred = await createUserWithEmailAndPassword(auth, cleanEmail, password);
-        const displayName = rawName || cleanEmail.split('@')[0] || 'Twele User';
-        await updateProfile(cred.user, { displayName });
-
-        if (normalizedUsername) {
-          saveLocalUsernameMapping(normalizedUsername, cleanEmail);
-          void registerUsernameDirectory(normalizedUsername, cleanEmail, cred.user.uid);
+        if (rawName) {
+          await updateProfile(cred.user, { displayName: rawName }).catch(() => {});
         }
-
-        if (rememberMe) {
-          try {
-            localStorage.setItem(REMEMBER_KEY, cleanEmail);
-          } catch {
-            // Ignore storage errors
-          }
-        }
+        clearBiometricAttempts();
       }
-    } catch (err) {
-      setAuthError(formatAuthError(err));
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : String(err || '');
+      let friendly = msg;
+      if (/invalid-credential|wrong-password|user-not-found|invalid-email/i.test(msg)) {
+        friendly = 'Incorrect email address or password. Please check your details and try again.';
+      } else if (/email-already-in-use/i.test(msg)) {
+        friendly = 'An account with this email address already exists. Please sign in instead.';
+      } else if (/weak-password/i.test(msg)) {
+        friendly = 'Password should be at least 6 characters long.';
+      } else if (/network-request-failed/i.test(msg)) {
+        friendly = 'Network connection error. Please check your internet connection.';
+      }
+      setAuthError(friendly);
     } finally {
       setIsSubmitting(false);
     }
   };
 
-  const handleForgotPassword = () => {
-    setAuthError(null);
-    setInfoMessage(null);
-    setIsResettingPassword(true);
-  };
-
-  const switchToPasswordMode = () => {
-    setAuthError(null);
-    setInfoMessage(null);
-    if (enrolledProfile?.email && !identifier.trim()) {
-      setIdentifier(enrolledProfile.email);
-    }
-    setMode('signin');
-    setUsePasswordMode(true);
-  };
+  const lockoutMinutes = Math.ceil(lockoutMsLeft / (60 * 1000));
+  const greetingName = enrolledProfile
+    ? enrolledProfile.username
+      ? `@${enrolledProfile.username}`
+      : getGreetingFirstName(enrolledProfile.displayName)
+    : '';
 
   return (
-    <div className="relative min-h-screen w-full max-w-full overflow-x-hidden text-slate-900 flex flex-col justify-center px-4 py-10">
+    <div className="relative min-h-[100dvh] w-full flex flex-col items-center justify-center p-4 sm:p-6 text-slate-900">
       <AppBackground />
-
-      <div className="relative z-10 w-full max-w-md mx-auto space-y-6">
-        {/* Brand Header */}
-        <div className="text-center space-y-3">
-          <div className="w-20 h-20 rounded-[18px] overflow-hidden shadow-lg shadow-purple-500/25 mx-auto">
+      <div className="relative z-10 w-full max-w-sm sm:max-w-md bg-white border border-purple-100/80 rounded-3xl p-6 sm:p-8 shadow-xl shadow-purple-900/10 space-y-6">
+        {/* Brand Header with Original SMS Logo */}
+        <div className="flex flex-col items-center text-center space-y-3">
+          <div className="w-20 h-20 rounded-2xl overflow-hidden shadow-md">
             <img
               src="/email-logo.png"
               alt="Twele SMS logo"
               className="w-full h-full object-contain"
             />
           </div>
-          <div className="space-y-1">
-            <h1 className="text-2xl font-bold tracking-tight font-display text-slate-900">
-              Twele <span className="text-[#7C3AED]">SMS</span>
+          <div className="space-y-0.5">
+            <h1 className="text-2xl sm:text-3xl font-extrabold tracking-tight text-slate-900 font-display">
+              Twele <span className="text-[#6D28D9]">SMS</span>
             </h1>
-            <p className="text-xs font-medium text-slate-500">
-              Send · Receive · Stay Connected
+            <p className="text-xs text-slate-500 font-medium">
+              Send &bull; Receive &bull; Stay Connected
             </p>
           </div>
         </div>
 
-        {/* Auth Card */}
-        <div className="bg-white/95 backdrop-blur-md border border-purple-100 rounded-3xl p-6 sm:p-7 shadow-xl shadow-purple-500/10 space-y-5">
-          {sessionExpiredNotice && (
-            <div className="rounded-2xl bg-amber-50 border border-amber-200 px-3.5 py-3 text-xs text-amber-900 flex items-start gap-2.5">
-              <Clock className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
-              <div className="flex-1 space-y-0.5 leading-relaxed">
-                <div className="font-bold text-amber-950">Session Timed Out</div>
-                <div>{sessionExpiredNotice}</div>
-              </div>
-              {onDismissNotice && (
-                <button
-                  type="button"
-                  onClick={onDismissNotice}
-                  className="text-[11px] font-bold text-amber-700 hover:text-amber-950 cursor-pointer shrink-0"
-                >
-                  Dismiss
-                </button>
-              )}
+        {sessionExpiredNotice && (
+          <div className="rounded-2xl bg-amber-50 border border-amber-200/80 px-4 py-3 text-xs text-amber-900 flex items-start justify-between gap-3">
+            <div className="space-y-0.5 min-w-0">
+              <div className="font-bold">Session Notice</div>
+              <div className="leading-relaxed">{sessionExpiredNotice}</div>
             </div>
-          )}
+            {onDismissNotice && (
+              <button
+                type="button"
+                onClick={onDismissNotice}
+                className="text-amber-800 hover:text-amber-950 font-bold shrink-0 cursor-pointer"
+              >
+                Dismiss
+              </button>
+            )}
+          </div>
+        )}
 
-          {isResettingPassword ? (
-            <PasswordResetFlow
-              initialIdentifier={identifier}
-              onCancel={() => {
-                setIsResettingPassword(false);
-                setAuthError(null);
-              }}
-              onSuccess={(resetEmail) => {
-                setIsResettingPassword(false);
-                setUsePasswordMode(true);
-                setMode('signin');
-                setIdentifier(resetEmail);
-                setPassword('');
-                setAuthError(null);
-                setInfoMessage('Your password has been updated. Sign in with your new password.');
-              }}
-            />
-          ) : showReturningUnlockScreen && enrolledProfile ? (
-            /* Returning User Face ID Unlock Screen */
-            <div className="space-y-5 text-center">
-              <div className="space-y-1.5 pt-1">
-                <h2 className="text-xl font-bold tracking-tight font-display text-slate-900 text-balance">
-                  Welcome Back
-                </h2>
-                <div className="text-sm font-semibold text-slate-800">
-                  {enrolledProfile.username
-                    ? `@${enrolledProfile.username}`
-                    : getGreetingFirstName(enrolledProfile.displayName)}
+        {isLockedOut && (
+          <div className="rounded-2xl bg-rose-50 border border-rose-200 px-4 py-3 text-xs text-rose-800 flex items-center gap-3">
+            <ScanFace className="w-5 h-5 text-rose-600 shrink-0" />
+            <div className="leading-relaxed">
+              Biometric lockout active. Try again in {lockoutMinutes} minute{lockoutMinutes === 1 ? '' : 's'}, or sign in with your password below.
+            </div>
+          </div>
+        )}
+
+        {isResettingPassword ? (
+          <PasswordResetFlow
+            initialIdentifier={identifier}
+            onCancel={() => {
+              setIsResettingPassword(false);
+              setAuthError(null);
+            }}
+            onSuccess={(resetEmail) => {
+              setIsResettingPassword(false);
+              setMode('signin');
+              setIdentifier(resetEmail);
+              setPassword('');
+              setAuthError(null);
+              setInfoMessage('Your password has been updated. Sign in with your new password.');
+            }}
+          />
+        ) : (
+          <>
+            {/* Sign In / Create Account Toggle */}
+            <div className="grid grid-cols-2 gap-1 p-1 rounded-2xl bg-[#F8F7FD] border border-purple-100">
+              <button
+                type="button"
+                onClick={() => {
+                  setMode('signin');
+                  setConfirmPassword('');
+                  setAuthError(null);
+                  setInfoMessage(null);
+                }}
+                className={`min-h-[44px] py-2.5 rounded-xl text-sm font-bold transition-all cursor-pointer whitespace-nowrap active:scale-[0.98] ${
+                  mode === 'signin'
+                    ? 'bg-[#6D28D9] text-white shadow-sm'
+                    : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                Sign In
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setMode('signup');
+                  setConfirmPassword('');
+                  setAuthError(null);
+                  setInfoMessage(null);
+                }}
+                className={`min-h-[44px] py-2.5 rounded-xl text-sm font-bold transition-all cursor-pointer whitespace-nowrap active:scale-[0.98] ${
+                  mode === 'signup'
+                    ? 'bg-[#6D28D9] text-white shadow-sm'
+                    : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                Create Account
+              </button>
+            </div>
+
+            <form onSubmit={(e) => void handleSubmit(e)} className="space-y-4">
+              {mode === 'signup' && (
+                <div className="space-y-1.5">
+                  <label htmlFor="auth-fullname" className="block text-xs font-bold text-slate-700">
+                    Full Name
+                  </label>
+                  <div className="relative">
+                    <UserIcon className="absolute left-3.5 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-400 pointer-events-none" />
+                    <input
+                      id="auth-fullname"
+                      type="text"
+                      required
+                      placeholder="e.g. Adebayo Smith"
+                      value={fullName}
+                      onChange={(e) => setFullName(e.target.value)}
+                      className="w-full pl-10 pr-3.5 py-3 rounded-xl bg-slate-50 border border-slate-200 focus:bg-white focus:border-[#7C3AED] focus:ring-4 focus:ring-purple-500/15 text-base sm:text-sm text-slate-900 placeholder:text-slate-400 outline-none transition-all"
+                    />
+                  </div>
                 </div>
-                <div>
+              )}
+
+              {mode === 'signup' ? (
+                <div className="space-y-1.5">
+                  <label htmlFor="auth-signup-email" className="block text-xs font-bold text-slate-700">
+                    Email Address
+                  </label>
+                  <div className="relative">
+                    <Mail className="absolute left-3.5 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-400 pointer-events-none" />
+                    <input
+                      id="auth-signup-email"
+                      type="email"
+                      required
+                      placeholder="name@example.com"
+                      value={signupEmail}
+                      onChange={(e) => setSignupEmail(e.target.value)}
+                      className="w-full pl-10 pr-3.5 py-3 rounded-xl bg-slate-50 border border-slate-200 focus:bg-white focus:border-[#7C3AED] focus:ring-4 focus:ring-purple-500/15 text-base sm:text-sm text-slate-900 placeholder:text-slate-400 outline-none transition-all"
+                    />
+                  </div>
+                </div>
+              ) : (
+                <div className="space-y-1.5">
+                  <label htmlFor="auth-identifier" className="block text-xs font-bold text-slate-700">
+                    Email Address or Username
+                  </label>
+                  <div className="relative">
+                    <Mail className="absolute left-3.5 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-400 pointer-events-none" />
+                    <input
+                      id="auth-identifier"
+                      type="text"
+                      required
+                      autoComplete="username email"
+                      placeholder="you@example.com or @username"
+                      value={identifier}
+                      onChange={(e) => setIdentifier(e.target.value)}
+                      className="w-full pl-10 pr-3.5 py-3 rounded-xl bg-slate-50 border border-slate-200 focus:bg-white focus:border-[#7C3AED] focus:ring-4 focus:ring-purple-500/15 text-base sm:text-sm text-slate-900 placeholder:text-slate-400 outline-none transition-all"
+                    />
+                  </div>
+                </div>
+              )}
+
+              <div className="space-y-1.5">
+                <div className="flex items-center justify-between">
+                  <label htmlFor="auth-password" className="block text-xs font-bold text-slate-700">
+                    Password
+                  </label>
+                  {mode === 'signin' && (
+                    <button
+                      type="button"
+                      onClick={() => setIsResettingPassword(true)}
+                      className="text-xs font-bold text-[#7C3AED] hover:text-[#6D28D9] hover:underline cursor-pointer"
+                    >
+                      Forgot password?
+                    </button>
+                  )}
+                </div>
+                <div className="relative">
+                  <Lock className="absolute left-3.5 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-400 pointer-events-none" />
+                  <input
+                    id="auth-password"
+                    type={showPassword ? 'text' : 'password'}
+                    autoComplete={mode === 'signin' ? 'current-password' : 'new-password'}
+                    required
+                    minLength={6}
+                    placeholder="Enter your password"
+                    value={password}
+                    onChange={(e) => setPassword(e.target.value)}
+                    className="w-full pl-10 pr-11 py-3 rounded-xl bg-slate-50 border border-slate-200 focus:bg-white focus:border-[#7C3AED] focus:ring-4 focus:ring-purple-500/15 text-base sm:text-sm text-slate-900 placeholder:text-slate-400 outline-none transition-all"
+                  />
                   <button
                     type="button"
-                    disabled={isBiometricLoading}
-                    onClick={switchToPasswordMode}
-                    className="inline-flex items-center justify-center gap-1 text-xs font-medium text-[#7C3AED] hover:text-[#6D28D9] hover:underline cursor-pointer disabled:opacity-60"
+                    onClick={() => setShowPassword((prev) => !prev)}
+                    aria-label={showPassword ? 'Hide password' : 'Show password'}
+                    className="absolute right-3 top-1/2 -translate-y-1/2 p-1.5 text-slate-400 hover:text-slate-700 cursor-pointer"
                   >
-                    <Mail className="w-3.5 h-3.5 shrink-0" />
-                    <span>{maskEmailForUnlock(enrolledProfile.email)}</span>
+                    {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
                   </button>
                 </div>
               </div>
 
-              {/* Face ID Unlock Interactive Card */}
-              <button
-                type="button"
-                disabled={isBiometricLoading}
-                onClick={() => void triggerReturningBiometricUnlock(false)}
-                className="w-full py-7 px-5 rounded-2xl bg-purple-50/75 hover:bg-purple-50 border border-purple-200/80 active:scale-[0.99] transition-all cursor-pointer disabled:opacity-70 flex flex-col items-center justify-center gap-3 group focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#7C3AED] focus-visible:ring-offset-2"
-              >
-                <span className="w-16 h-16 rounded-2xl bg-white border border-purple-100 shadow-sm text-[#7C3AED] flex items-center justify-center group-hover:scale-105 transition-transform">
-                  {isBiometricLoading ? (
-                    <Loader2 className="w-8 h-8 animate-spin" />
-                  ) : (
-                    <ScanFace className="w-9 h-9" />
-                  )}
-                </span>
-                <div className="space-y-0.5">
-                  <div className="text-base font-bold text-slate-900 font-display">
-                    {isBiometricLoading ? 'Verifying Face ID...' : 'Face ID Unlock'}
-                  </div>
-                  <p className="text-xs text-slate-500">
-                    {isBiometricLoading
-                      ? 'Confirm biometrics on your device'
-                      : 'Tap to unlock your account'}
-                  </p>
-                </div>
-              </button>
-
-              {authError && (
-                <div className="rounded-xl bg-red-50 border border-red-200 px-3.5 py-2.5 text-xs text-red-700 leading-relaxed text-left break-words">
-                  {authError}
-                </div>
-              )}
-
-              <div className="pt-1 border-t border-slate-100 space-y-2.5">
-                <button
-                  type="button"
-                  disabled={isBiometricLoading}
-                  onClick={switchToPasswordMode}
-                  className="w-full min-h-[48px] py-3 px-4 rounded-2xl bg-white hover:bg-slate-50 border border-slate-200 text-slate-800 text-sm font-bold inline-flex items-center justify-center gap-2 cursor-pointer transition-colors disabled:opacity-60"
-                >
-                  <KeyRound className="w-4 h-4 text-slate-500 shrink-0" />
-                  <span>Use Password Instead</span>
-                </button>
-              </div>
-            </div>
-          ) : (
-            /* Clean Default Email/Username & Password Screen (Zero public biometric button) */
-            <>
-              {/* Segmented Mode Switcher */}
-              <div className="grid grid-cols-2 gap-1 p-1 rounded-2xl bg-purple-50/80 border border-purple-100">
-                <button
-                  type="button"
-                  onClick={() => {
-                    setMode('signin');
-                    setConfirmPassword('');
-                    setAuthError(null);
-                    setInfoMessage(null);
-                  }}
-                  className={`min-h-[42px] py-2 rounded-xl text-xs font-bold transition-all cursor-pointer whitespace-nowrap ${
-                    mode === 'signin'
-                      ? 'bg-[#7C3AED] text-white shadow-sm'
-                      : 'text-slate-600 hover:text-slate-900'
-                  }`}
-                >
-                  Sign In
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setMode('signup');
-                    setConfirmPassword('');
-                    setAuthError(null);
-                    setInfoMessage(null);
-                  }}
-                  className={`min-h-[42px] py-2 rounded-xl text-xs font-bold transition-all cursor-pointer whitespace-nowrap ${
-                    mode === 'signup'
-                      ? 'bg-[#7C3AED] text-white shadow-sm'
-                      : 'text-slate-600 hover:text-slate-900'
-                  }`}
-                >
-                  Create Account
-                </button>
-              </div>
-
-              <form onSubmit={handleSubmit} className="space-y-4">
-                {mode === 'signup' ? (
-                  <>
-                    <div className="space-y-1.5">
-                      <label
-                        htmlFor="signup-name"
-                        className="block text-xs font-semibold text-slate-700"
-                      >
-                        Full Name or Username
-                      </label>
-                      <div className="relative">
-                        <UserIcon className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
-                        <input
-                          id="signup-name"
-                          type="text"
-                          autoComplete="name"
-                          placeholder="e.g. Alex Carter"
-                          value={fullName}
-                          onChange={(e) => setFullName(e.target.value)}
-                          className="w-full pl-10 pr-4 py-3 rounded-xl bg-slate-50 border border-slate-200 focus:bg-white focus:border-[#7C3AED] focus:ring-4 focus:ring-purple-500/15 text-base sm:text-sm text-slate-900 placeholder:text-slate-400 outline-none transition-all"
-                        />
-                      </div>
-                    </div>
-
-                    <div className="space-y-1.5">
-                      <label
-                        htmlFor="signup-email"
-                        className="block text-xs font-semibold text-slate-700"
-                      >
-                        Email Address
-                      </label>
-                      <div className="relative">
-                        <Mail className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
-                        <input
-                          id="signup-email"
-                          type="email"
-                          inputMode="email"
-                          autoComplete="email"
-                          autoCapitalize="none"
-                          autoCorrect="off"
-                          spellCheck={false}
-                          required
-                          placeholder="you@example.com"
-                          value={signupEmail}
-                          onChange={(e) => setSignupEmail(e.target.value)}
-                          className="w-full pl-10 pr-4 py-3 rounded-xl bg-slate-50 border border-slate-200 focus:bg-white focus:border-[#7C3AED] focus:ring-4 focus:ring-purple-500/15 text-base sm:text-sm text-slate-900 placeholder:text-slate-400 outline-none transition-all"
-                        />
-                      </div>
-                    </div>
-                  </>
-                ) : (
-                  <div className="space-y-1.5">
-                    <label
-                      htmlFor="signin-id"
-                      className="block text-xs font-semibold text-slate-700"
-                    >
-                      Email Address or Username
-                    </label>
-                    <div className="relative">
-                      <Mail className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
-                      <input
-                        id="signin-id"
-                        type="text"
-                        inputMode="email"
-                        autoComplete="username"
-                        autoCapitalize="none"
-                        autoCorrect="off"
-                        spellCheck={false}
-                        required
-                        placeholder="you@example.com or @username"
-                        value={identifier}
-                        onChange={(e) => setIdentifier(e.target.value)}
-                        className="w-full pl-10 pr-4 py-3 rounded-xl bg-slate-50 border border-slate-200 focus:bg-white focus:border-[#7C3AED] focus:ring-4 focus:ring-purple-500/15 text-base sm:text-sm text-slate-900 placeholder:text-slate-400 outline-none transition-all"
-                      />
-                    </div>
-                  </div>
-                )}
-
+              {mode === 'signup' && (
                 <div className="space-y-1.5">
-                  <div className="flex items-center justify-between gap-2">
-                    <label
-                      htmlFor="auth-password"
-                      className="block text-xs font-semibold text-slate-700"
-                    >
-                      Password
-                    </label>
-                    {mode === 'signin' && (
-                      <button
-                        type="button"
-                        onClick={handleForgotPassword}
-                        className="text-xs font-semibold text-[#7C3AED] hover:text-purple-800 cursor-pointer whitespace-nowrap"
-                      >
-                        Forgot password?
-                      </button>
-                    )}
-                  </div>
+                  <label htmlFor="auth-confirm" className="block text-xs font-bold text-slate-700">
+                    Confirm Password
+                  </label>
                   <div className="relative">
-                    <Lock className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                    <Lock className="absolute left-3.5 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-400 pointer-events-none" />
                     <input
-                      id="auth-password"
-                      type={showPassword ? 'text' : 'password'}
-                      autoComplete={mode === 'signin' ? 'current-password' : 'new-password'}
-                      autoCapitalize="none"
-                      autoCorrect="off"
-                      spellCheck={false}
+                      id="auth-confirm"
+                      type={showConfirmPassword ? 'text' : 'password'}
+                      autoComplete="new-password"
                       required
                       minLength={6}
-                      placeholder={mode === 'signup' ? 'Create a password' : 'Enter your password'}
-                      value={password}
-                      onChange={(e) => setPassword(e.target.value)}
+                      placeholder="••••••••"
+                      value={confirmPassword}
+                      onChange={(e) => setConfirmPassword(e.target.value)}
                       className="w-full pl-10 pr-11 py-3 rounded-xl bg-slate-50 border border-slate-200 focus:bg-white focus:border-[#7C3AED] focus:ring-4 focus:ring-purple-500/15 text-base sm:text-sm text-slate-900 placeholder:text-slate-400 outline-none transition-all"
                     />
                     <button
                       type="button"
-                      onClick={() => setShowPassword((prev) => !prev)}
-                      aria-label={showPassword ? 'Hide password' : 'Show password'}
-                      className="absolute right-3 top-1/2 -translate-y-1/2 p-1 text-slate-400 hover:text-slate-700 cursor-pointer"
+                      onClick={() => setShowConfirmPassword((prev) => !prev)}
+                      aria-label={showConfirmPassword ? 'Hide confirm password' : 'Show confirm password'}
+                      className="absolute right-3 top-1/2 -translate-y-1/2 p-1.5 text-slate-400 hover:text-slate-700 cursor-pointer"
                     >
-                      {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                      {showConfirmPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
                     </button>
                   </div>
                 </div>
+              )}
 
-                {mode === 'signup' && (
-                  <div className="space-y-1.5">
-                    <label
-                      htmlFor="auth-confirm-password"
-                      className="block text-xs font-semibold text-slate-700"
-                    >
-                      Confirm Password
-                    </label>
-                    <div className="relative">
-                      <Lock className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
-                      <input
-                        id="auth-confirm-password"
-                        type={showConfirmPassword ? 'text' : 'password'}
-                        autoComplete="new-password"
-                        autoCapitalize="none"
-                        autoCorrect="off"
-                        spellCheck={false}
-                        required
-                        minLength={6}
-                        placeholder="Confirm password"
-                        value={confirmPassword}
-                        onChange={(e) => setConfirmPassword(e.target.value)}
-                        className="w-full pl-10 pr-11 py-3 rounded-xl bg-slate-50 border border-slate-200 focus:bg-white focus:border-[#7C3AED] focus:ring-4 focus:ring-purple-500/15 text-base sm:text-sm text-slate-900 placeholder:text-slate-400 outline-none transition-all"
-                      />
-                      <button
-                        type="button"
-                        onClick={() => setShowConfirmPassword((prev) => !prev)}
-                        aria-label={
-                          showConfirmPassword ? 'Hide confirm password' : 'Show confirm password'
-                        }
-                        className="absolute right-3 top-1/2 -translate-y-1/2 p-1 text-slate-400 hover:text-slate-700 cursor-pointer"
-                      >
-                        {showConfirmPassword ? (
-                          <EyeOff className="w-4 h-4" />
-                        ) : (
-                          <Eye className="w-4 h-4" />
-                        )}
-                      </button>
-                    </div>
-                  </div>
-                )}
+              <label className="flex items-center gap-2.5 text-xs font-medium text-slate-700 cursor-pointer select-none">
+                <input
+                  type="checkbox"
+                  checked={rememberMe}
+                  onChange={(e) => setRememberMe(e.target.checked)}
+                  className="w-4 h-4 rounded border-slate-300 text-[#7C3AED] accent-[#7C3AED] cursor-pointer"
+                />
+                <span>Keep me signed in on this device</span>
+              </label>
 
-                <label className="flex items-center gap-2.5 text-xs text-slate-600 cursor-pointer select-none">
-                  <input
-                    type="checkbox"
-                    checked={rememberMe}
-                    onChange={(e) => setRememberMe(e.target.checked)}
-                    className="w-4 h-4 rounded border-slate-300 accent-[#7C3AED]"
-                  />
-                  <span>Keep me signed in on this device</span>
-                </label>
-
-                {infoMessage && (
-                  <div className="rounded-xl bg-emerald-50 border border-emerald-200 px-3.5 py-2.5 text-xs text-emerald-800 flex items-start gap-2">
-                    <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0 mt-0.5" />
-                    <span className="leading-relaxed">{infoMessage}</span>
-                  </div>
-                )}
-
-                {authError && (
-                  <div className="rounded-xl bg-red-50 border border-red-200 px-3.5 py-2.5 text-xs text-red-700 leading-relaxed break-words">
-                    {authError}
-                  </div>
-                )}
-
-                <button
-                  type="submit"
-                  disabled={isSubmitting}
-                  className="w-full min-h-[48px] py-3.5 px-4 rounded-2xl bg-[#7C3AED] hover:bg-[#6D28D9] disabled:opacity-60 text-white text-sm font-bold shadow-md shadow-purple-500/20 flex items-center justify-center gap-2 cursor-pointer transition-colors"
-                >
-                  {isSubmitting ? (
-                    <>
-                      <Loader2 className="w-4 h-4 animate-spin" />
-                      <span>{mode === 'signup' ? 'Creating Account...' : 'Signing In...'}</span>
-                    </>
-                  ) : (
-                    <>
-                      <span>{mode === 'signup' ? 'Create Account' : 'Sign In'}</span>
-                      <ArrowRight className="w-4 h-4" />
-                    </>
-                  )}
-                </button>
-              </form>
-
-              {mode === 'signin' && enrolledProfile && biometricsAvailable && (
-                <div className="pt-1 text-center">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setAuthError(null);
-                      setInfoMessage(null);
-                      setUsePasswordMode(false);
-                    }}
-                    className="min-h-[40px] inline-flex items-center justify-center gap-1.5 text-xs font-semibold text-[#7C3AED] hover:text-purple-800 cursor-pointer"
-                  >
-                    <ScanFace className="w-4 h-4" />
-                    <span>Back to Face ID Unlock ({getGreetingFirstName(enrolledProfile.displayName)})</span>
-                  </button>
+              {infoMessage && (
+                <div className="rounded-xl bg-emerald-50 border border-emerald-200 px-3.5 py-2.5 text-xs text-emerald-800 flex items-start gap-2">
+                  <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0 mt-0.5" />
+                  <span className="leading-relaxed">{infoMessage}</span>
                 </div>
               )}
-            </>
-          )}
-        </div>
+
+              {authError && (
+                <div className="rounded-xl bg-red-50 border border-red-200 px-3.5 py-2.5 text-xs text-red-700 leading-relaxed break-words">
+                  {authError}
+                </div>
+              )}
+
+              <button
+                type="submit"
+                disabled={isSubmitting}
+                className="w-full min-h-[48px] py-3.5 px-4 rounded-2xl bg-[#6D28D9] hover:bg-[#5B21B6] active:scale-[0.98] transition-all disabled:opacity-60 text-white text-sm font-bold shadow-md shadow-purple-500/20 flex items-center justify-center gap-2 cursor-pointer"
+              >
+                {isSubmitting ? (
+                  <>
+                    <Loader2 className="w-4 h-4 animate-spin" />
+                    <span>{mode === 'signup' ? 'Creating Account...' : 'Signing In...'}</span>
+                  </>
+                ) : (
+                  <>
+                    <span>{mode === 'signup' ? 'Create Account' : 'Sign In'}</span>
+                    <ArrowRight className="w-4 h-4" />
+                  </>
+                )}
+              </button>
+            </form>
+
+            {/* Bottom link: "Back to Face ID Unlock (Name)" matching user screenshot IMG_6712.png */}
+            {mode === 'signin' && enrolledProfile && !isLockedOut && (
+              <div className="pt-2 text-center">
+                <button
+                  type="button"
+                  disabled={isBiometricLoading}
+                  onClick={() => void triggerBiometricUnlock(false)}
+                  className="min-h-[44px] inline-flex items-center justify-center gap-2 text-sm font-bold text-[#7C3AED] hover:text-[#6D28D9] active:scale-95 transition-all cursor-pointer disabled:opacity-60"
+                >
+                  {isBiometricLoading ? (
+                    <Loader2 className="w-4 h-4 animate-spin text-[#7C3AED]" />
+                  ) : (
+                    <ScanFace className="w-4 h-4 text-[#7C3AED]" />
+                  )}
+                  <span>
+                    {isBiometricLoading
+                      ? 'Verifying Face ID...'
+                      : `Back to Face ID Unlock (${greetingName})`}
+                  </span>
+                </button>
+              </div>
+            )}
+          </>
+        )}
 
         <AuthFooter />
       </div>
