@@ -37,9 +37,10 @@ export function toUserFriendlyError(error: unknown, fallback: string): string {
     return 'Unable to reach Twele SMS right now. Please check your connection and try again.';
   }
 
-  // Strip raw Firebase prefix and avoid leaking environment variable / console hints
+  // Strip raw Firebase prefix and avoid leaking HTML error pages or environment variable hints
   const cleaned = raw.replace(/^Firebase:\s*/i, '');
   if (
+    /<!doctype|<html|<head|<body|<title|<\/[a-z]+>/i.test(cleaned) ||
     /FIREBASE_SERVICE_ACCOUNT|firestore\.rules|Firebase Console|BREVO_API_KEY|SMS_API_KEY/i.test(
       cleaned
     )

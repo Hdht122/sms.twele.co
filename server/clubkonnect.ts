@@ -225,17 +225,21 @@ interface ClubkonnectRawResponse {
   unit?: string | number;
 }
 
+function looksLikeHtmlOrMarkup(text: string): boolean {
+  return /<!doctype|<html|<head|<body|<title|<\/[a-z]+>/i.test(text);
+}
+
 function parseClubkonnectBody(rawText: string): ClubkonnectRawResponse | null {
   const trimmed = rawText.trim();
-  if (!trimmed) return null;
+  if (!trimmed || looksLikeHtmlOrMarkup(trimmed)) return null;
   try {
     const parsed = JSON.parse(trimmed) as ClubkonnectRawResponse;
     if (parsed && typeof parsed === 'object') {
       return parsed;
     }
   } catch {
-    // Some Clubkonnect edge errors return plain text status tokens
-    return { status: trimmed };
+    // Some Clubkonnect edge errors return plain text status tokens (never HTML)
+    return { status: trimmed.slice(0, 120) };
   }
   return null;
 }
@@ -266,14 +270,20 @@ function formatClubkonnectFailure(data: ClubkonnectRawResponse | null, httpStatu
   const remark = String(data?.remark || data?.Remark || data?.message || data?.Message || '').trim();
   const combined = `${statusStr} ${remark}`.toUpperCase();
 
+  if (!data || looksLikeHtmlOrMarkup(statusStr) || looksLikeHtmlOrMarkup(remark)) {
+    return 'Bill payment service is temporarily unavailable. Please try again in a moment.';
+  }
   if (/INSUFFICIENT_BALANCE|LOW_BALANCE/.test(combined)) {
     return 'Service provider balance is temporarily low. Please try again shortly.';
   }
-  if (/INVALID_CREDENTIALS|MISSING_USERID|MISSING_APIKEY/.test(combined)) {
+  if (/INVALID_CREDENTIALS|MISSING_CREDENTIALS|MISSING_USERID|MISSING_APIKEY/.test(combined)) {
     return 'Bill payment gateway credentials could not be verified.';
   }
   if (/INVALID_MOBILENUMBER|INVALID_PHONE/.test(combined)) {
     return 'The phone number entered was rejected by the mobile network.';
+  }
+  if (/INVALID_AMOUNT|MINIMUM_AMOUNT|BELOW_MINIMUM/.test(combined)) {
+    return 'The entered amount is below the network minimum. Please enter at least ₦100.';
   }
   if (/INVALID_METER|INVALID_SMARTCARD|INVALID_CUSTOMER/.test(combined)) {
     return 'The meter or smartcard number could not be verified. Please double-check and try again.';
@@ -287,7 +297,7 @@ function formatClubkonnectFailure(data: ClubkonnectRawResponse | null, httpStatu
   if (statusStr) {
     return `Transaction could not be completed (${statusStr.slice(0, 60)}).`;
   }
-  return `Bill payment gateway returned HTTP ${httpStatus}.`;
+  return `Bill payment service returned an unexpected response (HTTP ${httpStatus}). Please try again.`;
 }
 
 export async function executeClubkonnectPurchase(
@@ -313,7 +323,7 @@ export async function executeClubkonnectPurchase(
     if (!mobileNetwork) {
       throw new Error('Unsupported Nigerian mobile network selected.');
     }
-    endpointPath = '/AirtimeV1.asp';
+    endpointPath = '/APIAirtimeV1.asp';
     params.set('MobileNetwork', mobileNetwork);
     params.set('Amount', String(Math.round(input.amountNgn)));
     params.set('MobileNumber', phone);
@@ -331,7 +341,7 @@ export async function executeClubkonnectPurchase(
     if (!dataPlan) {
       throw new Error('Selected data bundle plan is not available.');
     }
-    endpointPath = '/DataV1.asp';
+    endpointPath = '/APIDatabundleV1.asp';
     params.set('MobileNetwork', mobileNetwork);
     params.set('DataPlan', dataPlan);
     params.set('MobileNumber', phone);
@@ -347,7 +357,7 @@ export async function executeClubkonnectPurchase(
     if (customerId.length < 3) {
       throw new Error('Enter a valid betting account ID.');
     }
-    endpointPath = '/BettingV1.asp';
+    endpointPath = '/APIBettingV1.asp';
     params.set('BettingCompany', bettingCompany);
     params.set('CustomerID', customerId);
     params.set('Amount', String(Math.round(input.amountNgn)));
@@ -362,7 +372,7 @@ export async function executeClubkonnectPurchase(
 
     if (providerKey === 'dstv' || providerKey === 'gotv' || providerKey === 'startimes') {
       const pkg = resolveCablePackage(providerKey, input.cablePackageId, input.amountNgn);
-      endpointPath = '/CableTVV1.asp';
+      endpointPath = '/APICableTVV1.asp';
       params.set('CableTV', providerKey);
       params.set('Package', pkg.id);
       params.set('SmartCardNo', accountNo);
@@ -376,7 +386,7 @@ export async function executeClubkonnectPurchase(
       }
       isElectricity = true;
       discoName = disco.name;
-      endpointPath = '/ElectricityV1.asp';
+      endpointPath = '/APIElectricityV1.asp';
       params.set('ElectricCompany', disco.code);
       params.set('MeterNo', accountNo);
       params.set('Amount', String(Math.round(input.amountNgn)));
