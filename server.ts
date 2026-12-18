@@ -908,9 +908,11 @@ async function startServer() {
           verifiedCurrency: verified.currency,
           verifiedAmountSubunit: verified.amountSubunit,
           verifiedAmountMajor: verified.amountMajor,
+          verifiedRequestedAmountSubunit: verified.requestedAmountSubunit,
           channel: verified.channel,
           paidAt: verified.paidAt,
           customerEmail: verified.customerEmail,
+          metadataUserId: verified.metadataUserId,
         });
 
         if (settlement.status === 'not_found') {
@@ -4122,18 +4124,14 @@ async function startServer() {
     try {
       const db = getAdminDb();
       const txSnap = await db.collection('paystackTransactions').doc(reference).get();
-      if (!txSnap.exists) {
-        res.status(404).json({ error: 'Deposit record not found.' });
-        return;
-      }
+      const txData = txSnap.exists ? txSnap.data() || {} : null;
 
-      const txData = txSnap.data() || {};
-      if (String(txData.userId || '').trim() !== authUser.uid) {
+      if (txData && String(txData.userId || '').trim() !== authUser.uid) {
         res.status(403).json({ error: 'You do not have permission to verify this deposit.' });
         return;
       }
 
-      if (String(txData.status || '') === 'success') {
+      if (txData && String(txData.status || '') === 'success') {
         res.status(200).json({
           credited: true,
           alreadyProcessed: true,
@@ -4151,21 +4149,36 @@ async function startServer() {
           status: check.status,
           reference,
           message:
-            'We have not received confirmation from your bank yet. Please wait 30–60 seconds and tap again.',
+            'We have not received confirmation from your bank yet. Please wait a moment and try again.',
         });
         return;
       }
 
       const verified = check.transaction;
+
+      // If no pre-existing Firestore doc existed, enforce ownership via Paystack verified metadata/email
+      if (!txData) {
+        const metaMatches = verified.metadataUserId === authUser.uid;
+        const emailMatches =
+          Boolean(authUser.email) &&
+          verified.customerEmail.trim().toLowerCase() === authUser.email!.trim().toLowerCase();
+        if (!metaMatches && !emailMatches) {
+          res.status(403).json({ error: 'You do not have permission to verify this deposit.' });
+          return;
+        }
+      }
+
       const settlement = await settlePaystackTransactionAtomically({
         reference: verified.reference,
         paystackTransactionId: verified.id,
         verifiedCurrency: verified.currency,
         verifiedAmountSubunit: verified.amountSubunit,
         verifiedAmountMajor: verified.amountMajor,
+        verifiedRequestedAmountSubunit: verified.requestedAmountSubunit,
         channel: verified.channel,
         paidAt: verified.paidAt,
         customerEmail: verified.customerEmail,
+        metadataUserId: verified.metadataUserId || authUser.uid,
       });
 
       if (settlement.status === 'credited') {
@@ -4184,7 +4197,7 @@ async function startServer() {
           credited: true,
           alreadyProcessed: true,
           reference: settlement.reference,
-          amount: Number(txData.creditedAmountNaira ?? txData.amount ?? 0),
+          amount: Number(txData?.creditedAmountNaira ?? txData?.amount ?? verified.amountMajor ?? 0),
           message: 'Your deposit has been confirmed and credited to your wallet!',
         });
         return;
@@ -4228,14 +4241,14 @@ async function startServer() {
 
     try {
       const db = getAdminDb();
-      const pendingSnap = await db
+      // Fetch up to 100 pending/unsettled docs for this user so older unpaid attempts never hide new deposits
+      const userTxSnap = await db
         .collection('paystackTransactions')
         .where('userId', '==', authUser.uid)
-        .where('status', '==', 'pending')
-        .limit(8)
+        .limit(100)
         .get();
 
-      if (pendingSnap.empty) {
+      if (userTxSnap.empty) {
         res.status(200).json({
           ok: true,
           checkedCount: 0,
@@ -4246,24 +4259,37 @@ async function startServer() {
         return;
       }
 
-      const cutoffMs = Date.now() - 24 * 60 * 60 * 1000;
-      const candidates = pendingSnap.docs
+      const cutoffMs = Date.now() - 48 * 60 * 60 * 1000;
+      const candidates = userTxSnap.docs
         .map((docSnap) => {
           const d = docSnap.data() || {};
+          const status = String(d.status || '');
           const ref = String(d.reference || docSnap.id || '').trim();
           const rawCreated = d.createdAt;
-          let createdMs = Date.now();
+          let createdMs = 0;
           if (rawCreated && typeof rawCreated.toMillis === 'function') {
             createdMs = rawCreated.toMillis();
           } else if (typeof rawCreated === 'string') {
             const parsed = Date.parse(rawCreated);
             if (Number.isFinite(parsed)) createdMs = parsed;
           }
-          return { ref, createdMs };
+          if (!createdMs) {
+            const tsMatch = ref.match(/twelesms-(?:psk|momo)-(\d{12,14})-/);
+            if (tsMatch) {
+              const parsedTs = Number(tsMatch[1]);
+              if (Number.isFinite(parsedTs)) createdMs = parsedTs;
+            }
+          }
+          return { ref, status, createdMs };
         })
-        .filter((item) => isValidPaystackReference(item.ref) && item.createdMs >= cutoffMs)
+        .filter(
+          (item) =>
+            (item.status === 'pending' || item.status === 'amount_mismatch') &&
+            isValidPaystackReference(item.ref) &&
+            item.createdMs >= cutoffMs
+        )
         .sort((a, b) => b.createdMs - a.createdMs)
-        .slice(0, 5);
+        .slice(0, 8);
 
       let totalCreditedNaira = 0;
       let latestBalanceKobo: number | undefined;
@@ -4281,9 +4307,11 @@ async function startServer() {
             verifiedCurrency: verified.currency,
             verifiedAmountSubunit: verified.amountSubunit,
             verifiedAmountMajor: verified.amountMajor,
+            verifiedRequestedAmountSubunit: verified.requestedAmountSubunit,
             channel: verified.channel,
             paidAt: verified.paidAt,
             customerEmail: verified.customerEmail,
+            metadataUserId: verified.metadataUserId || authUser.uid,
           });
 
           if (settlement.status === 'credited') {
@@ -5506,6 +5534,7 @@ async function startServer() {
       esimStatus.configured || (process.env.AIRALO_API_KEY || '').trim()
     );
 
+    res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
     res.json({
       sms_gateway: {
         configured: Boolean(smsHealth?.configured),
@@ -5830,6 +5859,7 @@ async function startServer() {
 
   // Live Travel eSIM Catalog (eSIM Access — auto-unlocks as soon as ESIM_ACCESS_KEY is set)
   app.get('/api/services/esim/packages', async (req, res) => {
+    res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
     const status = getEsimAccessConfigStatus();
     if (!status.configured) {
       res.json({ configured: false, packages: [] });

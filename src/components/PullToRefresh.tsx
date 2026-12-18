@@ -173,7 +173,7 @@ export function PullToRefresh({ enabled, onRefresh }: PullToRefreshProps) {
         {isRefreshing ? (
           <>
             <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" />
-            <span>Checking deposits &amp; updating...</span>
+            <span>Refreshing...</span>
           </>
         ) : (
           <>

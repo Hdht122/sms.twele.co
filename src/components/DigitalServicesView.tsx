@@ -1,10 +1,9 @@
 import { useEffect, useState } from 'react';
 import {
   ArrowLeft,
+  BookOpen,
   Check,
   CheckCircle2,
-  ChevronDown,
-  ChevronUp,
   Clock,
   Copy,
   CreditCard,
@@ -12,6 +11,7 @@ import {
   EyeOff,
   Gamepad2,
   Gift,
+  HelpCircle,
   Plane,
   Plus,
   Receipt,
@@ -37,7 +37,8 @@ import {
   validateBettingOrder,
 } from '../lib/bettingProviders';
 import {
-  ESIM_BEGINNER_TIPS,
+  ESIM_HOW_IT_WORKS_GUIDE,
+  ESIM_WHAT_IS_GUIDE,
   TRAVEL_ESIM_DESTINATIONS,
   computeTravelEsimCostKobo,
   filterTravelEsimDestinations,
@@ -59,6 +60,7 @@ export type DigitalServiceKind =
 interface DigitalServicesViewProps {
   initialService: DigitalServiceKind;
   userProfile: UserProfile;
+  isOwner?: boolean;
   exchangeRateNgn: number;
   markupNgn: number;
   onDeductWallet?: (costCents: number) => Promise<void>;
@@ -298,6 +300,7 @@ const AIRTIME_PRESETS = [200, 500, 1000, 2000, 5000];
 export function DigitalServicesView({
   initialService,
   userProfile,
+  isOwner = false,
   exchangeRateNgn,
   markupNgn,
   onOpenFund,
@@ -312,7 +315,7 @@ export function DigitalServicesView({
 
   useEffect(() => {
     let active = true;
-    fetch('/api/services/status')
+    fetch('/api/services/status', { cache: 'no-store' })
       .then((r) => (r.ok ? r.json() : null))
       .then((data: DigitalServicesStatusResponse | null) => {
         if (active && data) setServicesStatus(data);
@@ -332,6 +335,7 @@ export function DigitalServicesView({
     if (initialService === 'travel-esim') {
       setEsimDestId(null);
       setEsimSearch('');
+      setActiveEsimGuide(null);
     }
   }, [initialService]);
 
@@ -398,9 +402,11 @@ export function DigitalServicesView({
     }>
   >([]);
   const [isLoadingLiveEsim, setIsLoadingLiveEsim] = useState(false);
+  const [liveEsimError, setLiveEsimError] = useState<string | null>(null);
+  const [liveEsimReloadTick, setLiveEsimReloadTick] = useState(0);
   const [esimDestId, setEsimDestId] = useState<string | null>(null);
   const [esimSearch, setEsimSearch] = useState('');
-  const [isEsimTipsOpen, setIsEsimTipsOpen] = useState(false);
+  const [activeEsimGuide, setActiveEsimGuide] = useState<'what' | 'how' | null>(null);
   const [esimPlanIdx, setEsimPlanIdx] = useState<number>(0);
   const [esimDeviceType, setEsimDeviceType] = useState<'iPhone / iPad' | 'Android'>('iPhone / iPad');
 
@@ -414,18 +420,37 @@ export function DigitalServicesView({
     if (activeService !== 'travel-esim' || !servicesStatus?.esim_gateway?.configured) {
       return;
     }
-    if (liveEsimPackages.length > 0) return;
+    if (liveEsimPackages.length > 0 && liveEsimReloadTick === 0) return;
     let active = true;
     setIsLoadingLiveEsim(true);
-    fetch('/api/services/esim/packages')
-      .then((r) => (r.ok ? r.json() : null))
-      .then((data) => {
-        if (active && data?.configured && Array.isArray(data.packages)) {
+    setLiveEsimError(null);
+    fetch('/api/services/esim/packages', { cache: 'no-store' })
+      .then(async (r) => {
+        const data = (await r.json().catch(() => null)) as {
+          configured?: boolean;
+          packages?: typeof liveEsimPackages;
+          error?: string;
+        } | null;
+        if (!active) return;
+        if (!r.ok) {
+          setLiveEsimError(
+            data?.error || 'Unable to load live Travel eSIM plans right now. Please retry.'
+          );
+          return;
+        }
+        if (data?.configured && Array.isArray(data.packages) && data.packages.length > 0) {
           setLiveEsimPackages(data.packages);
+          setLiveEsimError(null);
+        } else if (data?.configured) {
+          setLiveEsimError(
+            data?.error || 'No live Travel eSIM data plans were returned by the provider.'
+          );
         }
       })
       .catch(() => {
-        // Non-fatal fallback
+        if (active) {
+          setLiveEsimError('Unable to reach the Travel eSIM catalog. Please check your connection and retry.');
+        }
       })
       .finally(() => {
         if (active) setIsLoadingLiveEsim(false);
@@ -433,7 +458,12 @@ export function DigitalServicesView({
     return () => {
       active = false;
     };
-  }, [activeService, servicesStatus?.esim_gateway?.configured, liveEsimPackages.length]);
+  }, [
+    activeService,
+    servicesStatus?.esim_gateway?.configured,
+    liveEsimPackages.length,
+    liveEsimReloadTick,
+  ]);
 
   const effectiveEsimDestinations = (() => {
     if (liveEsimPackages.length === 0) return TRAVEL_ESIM_DESTINATIONS;
@@ -1808,58 +1838,164 @@ export function DigitalServicesView({
 
         {activeService === 'travel-esim' && (
           <>
-            {/* Beginner eSIM Tips Accordion */}
-            <div className="bg-slate-50 border border-slate-200 rounded-2xl overflow-hidden">
-              <button
-                type="button"
-                aria-expanded={isEsimTipsOpen}
-                onClick={() => setIsEsimTipsOpen((prev) => !prev)}
-                className="w-full min-h-[46px] px-3.5 py-2.5 flex items-center justify-between gap-2 text-left hover:bg-slate-100/70 transition-colors cursor-pointer"
-              >
-                <span className="flex items-center gap-2 text-xs font-bold text-slate-900">
-                  <Smartphone className="w-4 h-4 text-[#0891B2] shrink-0" />
-                  <span>New to eSIM? Read this first</span>
-                </span>
-                {isEsimTipsOpen ? (
-                  <ChevronUp className="w-4 h-4 text-slate-500 shrink-0" />
-                ) : (
-                  <ChevronDown className="w-4 h-4 text-slate-500 shrink-0" />
-                )}
-              </button>
+            {activeEsimGuide ? (
+              <div className="space-y-4">
+                <div className="flex items-center justify-between gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setActiveEsimGuide(null)}
+                    className="min-h-[44px] px-3 py-2 rounded-xl bg-slate-100 hover:bg-slate-200/80 text-xs font-bold text-slate-700 inline-flex items-center gap-1.5 transition-colors cursor-pointer"
+                  >
+                    <ArrowLeft className="w-4 h-4 shrink-0" />
+                    <span>Back to Travel eSIM</span>
+                  </button>
 
-              {isEsimTipsOpen && (
-                <div className="px-3.5 pb-3.5 pt-1 space-y-2 border-t border-slate-200 bg-white">
-                  {ESIM_BEGINNER_TIPS.map((tip) => (
-                    <div
-                      key={tip.title}
-                      className="rounded-xl bg-slate-50 border border-slate-100 p-2.5 space-y-0.5"
-                    >
-                      <div className="text-xs font-bold text-slate-900">{tip.title}</div>
-                      <p className="text-[11px] text-slate-600 leading-relaxed">{tip.body}</p>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setActiveEsimGuide((prev) => (prev === 'what' ? 'how' : 'what'))
+                    }
+                    className="min-h-[44px] px-3 py-2 rounded-xl bg-[#F5F3FF] hover:bg-purple-100 text-xs font-bold text-[#6D28D9] transition-colors cursor-pointer"
+                  >
+                    {activeEsimGuide === 'what' ? 'Read How eSIM Works' : 'Read What is eSIM?'}
+                  </button>
+                </div>
+
+                {activeEsimGuide === 'what' ? (
+                  <div className="space-y-3.5">
+                    <div className="space-y-1">
+                      <h2 className="text-lg font-extrabold text-slate-900 font-display tracking-tight">
+                        {ESIM_WHAT_IS_GUIDE.title}
+                      </h2>
+                      <p className="text-xs text-slate-500 leading-relaxed">
+                        {ESIM_WHAT_IS_GUIDE.subtitle}
+                      </p>
                     </div>
-                  ))}
-                </div>
-              )}
-            </div>
 
-            {!selectedEsimDest ? (
-              <div className="space-y-3">
-                <div className="relative">
-                  <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
-                  <input
-                    type="search"
-                    value={esimSearch}
-                    onChange={(e) => setEsimSearch(e.target.value)}
-                    placeholder="Search a country — United States, Nigeria..."
-                    aria-label="Search a country for Travel eSIM"
-                    className="w-full pl-10 pr-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-2xl text-base sm:text-sm text-slate-900 placeholder:text-slate-400 focus:outline-none focus:border-[#7C3AED]"
-                  />
+                    <div className="space-y-2.5">
+                      {ESIM_WHAT_IS_GUIDE.sections.map((section, idx) => (
+                        <div
+                          key={section.heading}
+                          className="rounded-2xl bg-slate-50 border border-slate-200/80 p-3.5 space-y-1"
+                        >
+                          <div className="text-xs font-bold text-slate-900">
+                            0{idx + 1}. {section.heading}
+                          </div>
+                          <p className="text-xs text-slate-600 leading-relaxed">{section.body}</p>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                ) : (
+                  <div className="space-y-3.5">
+                    <div className="space-y-1">
+                      <h2 className="text-lg font-extrabold text-slate-900 font-display tracking-tight">
+                        {ESIM_HOW_IT_WORKS_GUIDE.title}
+                      </h2>
+                      <p className="text-xs text-slate-500 leading-relaxed">
+                        {ESIM_HOW_IT_WORKS_GUIDE.subtitle}
+                      </p>
+                    </div>
+
+                    <div className="space-y-2.5">
+                      {ESIM_HOW_IT_WORKS_GUIDE.steps.map((item) => (
+                        <div
+                          key={item.step}
+                          className="rounded-2xl bg-slate-50 border border-slate-200/80 p-3.5 space-y-1"
+                        >
+                          <div className="text-xs font-bold text-slate-900">
+                            {item.step}. {item.title}
+                          </div>
+                          <p className="text-xs text-slate-600 leading-relaxed">{item.body}</p>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                )}
+
+                <button
+                  type="button"
+                  onClick={() => setActiveEsimGuide(null)}
+                  className="w-full min-h-[48px] py-3 px-4 bg-[#7C3AED] hover:bg-[#6D28D9] text-white text-sm font-bold rounded-2xl shadow-sm transition-colors flex items-center justify-center gap-2 cursor-pointer"
+                >
+                  <ArrowLeft className="w-4 h-4 shrink-0" />
+                  <span>Back to Buy eSIM</span>
+                </button>
+              </div>
+            ) : (
+              <>
+                {/* Top Two-Button eSIM Guide: What is eSIM? | How eSIM Works */}
+                <div className="grid grid-cols-2 gap-2.5">
+                  <button
+                    type="button"
+                    onClick={() => setActiveEsimGuide('what')}
+                    className="min-h-[68px] p-3 rounded-2xl bg-[#ECFEFF] hover:bg-cyan-100/70 border border-cyan-200/80 text-left flex items-start gap-2.5 transition-colors cursor-pointer"
+                  >
+                    <div className="w-9 h-9 rounded-xl bg-white text-[#0891B2] border border-cyan-200/70 flex items-center justify-center shrink-0">
+                      <HelpCircle className="w-4 h-4" />
+                    </div>
+                    <div className="min-w-0">
+                      <div className="text-xs font-extrabold text-slate-900 leading-snug">
+                        What is eSIM?
+                      </div>
+                      <div className="text-[11px] text-slate-600 mt-0.5 leading-tight">
+                        Learn before you buy
+                      </div>
+                    </div>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => setActiveEsimGuide('how')}
+                    className="min-h-[68px] p-3 rounded-2xl bg-[#F5F3FF] hover:bg-purple-100/70 border border-purple-200/80 text-left flex items-start gap-2.5 transition-colors cursor-pointer"
+                  >
+                    <div className="w-9 h-9 rounded-xl bg-white text-[#7C3AED] border border-purple-200/70 flex items-center justify-center shrink-0">
+                      <BookOpen className="w-4 h-4" />
+                    </div>
+                    <div className="min-w-0">
+                      <div className="text-xs font-extrabold text-slate-900 leading-snug">
+                        How eSIM Works
+                      </div>
+                      <div className="text-[11px] text-slate-600 mt-0.5 leading-tight">
+                        4 simple steps
+                      </div>
+                    </div>
+                  </button>
                 </div>
+
+                {!selectedEsimDest ? (
+                  <div className="space-y-3">
+                    <div className="relative">
+                      <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                      <input
+                        type="search"
+                        value={esimSearch}
+                        onChange={(e) => setEsimSearch(e.target.value)}
+                        placeholder="Search a country — Nigeria, UK, Canada..."
+                        aria-label="Search a country for Travel eSIM"
+                        className="w-full pl-10 pr-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-2xl text-base sm:text-sm text-slate-900 placeholder:text-slate-400 focus:outline-none focus:border-[#7C3AED]"
+                      />
+                    </div>
 
                 {isLoadingLiveEsim && (
-                  <div className="px-3.5 py-2 rounded-xl bg-purple-50 border border-purple-100 text-[11px] font-semibold text-[#6D28D9] flex items-center gap-2">
-                    <span className="w-2 h-2 rounded-full bg-[#7C3AED] animate-pulse shrink-0" />
-                    <span>Loading live Travel eSIM countries and data plans...</span>
+                  <div className="px-3.5 py-2.5 rounded-xl bg-purple-50 border border-purple-100 text-xs font-semibold text-[#6D28D9]">
+                    Loading live Travel eSIM countries and data plans...
+                  </div>
+                )}
+
+                {liveEsimError && !isLoadingLiveEsim && (
+                  <div
+                    role="alert"
+                    className="px-3.5 py-3 rounded-xl bg-amber-50 border border-amber-200 text-xs text-amber-900 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5"
+                  >
+                    <span className="font-medium leading-snug">{liveEsimError}</span>
+                    <button
+                      type="button"
+                      onClick={() => setLiveEsimReloadTick((n) => n + 1)}
+                      className="min-h-[44px] px-4 py-2 rounded-xl bg-white hover:bg-amber-100/70 border border-amber-300 text-xs font-bold text-amber-900 shrink-0 cursor-pointer"
+                    >
+                      Retry
+                    </button>
                   </div>
                 )}
 
@@ -1995,17 +2131,25 @@ export function DigitalServicesView({
                 </div>
               </div>
             )}
+              </>
+            )}
           </>
         )}
 
-        {isComingSoonService ? (
+        {activeService === 'travel-esim' && activeEsimGuide ? null : isComingSoonService ? (
           <div className="bg-slate-50 border border-slate-200 rounded-2xl p-4 text-center space-y-2.5">
-            <div className="inline-flex items-center gap-1.5 text-xs font-bold text-amber-800 bg-amber-100/80 border border-amber-200 px-3 py-1 rounded-full">
+            <div className="inline-flex items-center gap-1.5 text-xs font-bold text-amber-800">
               <Clock className="w-3.5 h-3.5" />
-              <span>Coming Soon · Checkout Paused</span>
+              <span>
+                {activeService === 'travel-esim' && isOwner
+                  ? 'Travel eSIM Standby · Key Not Active on This Server'
+                  : 'Coming Soon · Checkout Paused'}
+              </span>
             </div>
             <p className="text-xs text-slate-600 leading-relaxed">
-              {activeMeta.title} will unlock automatically as soon as our live partner integration goes live.
+              {activeService === 'travel-esim' && isOwner
+                ? 'This running server revision does not have ESIM_ACCESS_KEY active yet. Add ESIM_ACCESS_KEY and ESIM_ACCESS_SECRET in your live deployment environment, redeploy, and run Test Connection in Admin Dashboard.'
+                : `${activeMeta.title} will unlock automatically as soon as our live partner integration goes live.`}
             </p>
             <button
               type="button"
@@ -2056,6 +2200,22 @@ export function DigitalServicesView({
               )
             )}
 
+            {activeService === 'travel-esim' && liveEsimError && !isLoadingLiveEsim && (
+              <div
+                role="alert"
+                className="px-3.5 py-3 bg-amber-50 border border-amber-200 rounded-xl text-xs text-amber-900 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5"
+              >
+                <span className="font-medium leading-snug">{liveEsimError}</span>
+                <button
+                  type="button"
+                  onClick={() => setLiveEsimReloadTick((n) => n + 1)}
+                  className="min-h-[44px] px-4 py-2 rounded-xl bg-white hover:bg-amber-100/70 border border-amber-300 text-xs font-bold text-amber-900 shrink-0 cursor-pointer"
+                >
+                  Retry Loading Plans
+                </button>
+              </div>
+            )}
+
             {error && (
               <div className="px-3.5 py-2.5 bg-red-50 border border-red-200 rounded-xl text-xs font-medium text-red-700">
                 {error}
@@ -2064,7 +2224,13 @@ export function DigitalServicesView({
 
             <button
               type="submit"
-              disabled={isSubmitting || !isCurrentProviderConfigured || isCurrentProviderDown}
+              disabled={
+                isSubmitting ||
+                !isCurrentProviderConfigured ||
+                isCurrentProviderDown ||
+                (activeService === 'travel-esim' &&
+                  (isLoadingLiveEsim || liveEsimPackages.length === 0))
+              }
               className="w-full min-h-[48px] py-3 px-4 bg-[#7C3AED] hover:bg-[#6D28D9] disabled:opacity-50 disabled:cursor-not-allowed text-white text-sm font-bold rounded-2xl shadow-sm transition-colors flex items-center justify-center gap-2 cursor-pointer"
             >
               <ShieldCheck className="w-4 h-4" />
@@ -2079,7 +2245,11 @@ export function DigitalServicesView({
                       ? activeService === 'travel-esim'
                         ? 'Travel eSIM Standby'
                         : 'Service Gateway Standby'
-                      : `Pay ${formatNaira(currentCostKobo)}`}
+                      : activeService === 'travel-esim' && isLoadingLiveEsim
+                        ? 'Loading live eSIM plans...'
+                        : activeService === 'travel-esim' && liveEsimPackages.length === 0
+                          ? 'Live eSIM Plans Unavailable'
+                          : `Pay ${formatNaira(currentCostKobo)}`}
               </span>
             </button>
           </>

@@ -77,9 +77,11 @@ export interface VerifiedPaystackTransaction {
   currency: string;
   amountSubunit: number; // kobo for NGN, pesewas for GHS
   amountMajor: number; // Naira for NGN, Cedis for GHS
+  requestedAmountSubunit: number | null; // original pre-fee subunit when Paystack returns requested_amount
   channel: string;
   paidAt: string | null;
   customerEmail: string;
+  metadataUserId: string | null;
 }
 
 export function getGhsToNgnRate(): number {
@@ -451,9 +453,11 @@ export async function verifyPaystackTransaction(
       status?: string;
       currency?: string;
       amount?: number | string;
+      requested_amount?: number | string | null;
       channel?: string;
       paid_at?: string | null;
       customer?: { email?: string };
+      metadata?: { userId?: string } | string | null;
     };
   } | null;
 
@@ -477,6 +481,14 @@ export async function verifyPaystackTransaction(
     throw new Error('Paystack returned an invalid transaction amount.');
   }
 
+  const rawRequested = Number(data.requested_amount);
+  const requestedAmountSubunit =
+    Number.isFinite(rawRequested) && rawRequested > 0 ? Math.round(rawRequested) : null;
+  const rawMetaUserId =
+    data.metadata && typeof data.metadata === 'object' && typeof data.metadata.userId === 'string'
+      ? data.metadata.userId.trim()
+      : '';
+
   return {
     id: String(data.id ?? ''),
     reference: String(data.reference || reference),
@@ -484,9 +496,11 @@ export async function verifyPaystackTransaction(
     currency,
     amountSubunit: Math.round(amountSubunit),
     amountMajor: Math.round(amountSubunit) / 100,
+    requestedAmountSubunit,
     channel: String(data.channel || ''),
     paidAt: typeof data.paid_at === 'string' ? data.paid_at : null,
     customerEmail: String(data.customer?.email || ''),
+    metadataUserId: rawMetaUserId || null,
   };
 }
 
@@ -526,9 +540,11 @@ export async function checkPaystackTransactionStatus(rawReference: string): Prom
       gateway_response?: string;
       currency?: string;
       amount?: number | string;
+      requested_amount?: number | string | null;
       channel?: string;
       paid_at?: string | null;
       customer?: { email?: string };
+      metadata?: { userId?: string } | string | null;
     };
   } | null;
 
@@ -556,6 +572,14 @@ export async function checkPaystackTransactionStatus(rawReference: string): Prom
     throw new Error('Paystack returned an invalid transaction response.');
   }
 
+  const rawRequested = Number(data.requested_amount);
+  const requestedAmountSubunit =
+    Number.isFinite(rawRequested) && rawRequested > 0 ? Math.round(rawRequested) : null;
+  const rawMetaUserId =
+    data.metadata && typeof data.metadata === 'object' && typeof data.metadata.userId === 'string'
+      ? data.metadata.userId.trim()
+      : '';
+
   return {
     verified: true,
     transaction: {
@@ -565,9 +589,11 @@ export async function checkPaystackTransactionStatus(rawReference: string): Prom
       currency,
       amountSubunit: Math.round(amountSubunit),
       amountMajor: Math.round(amountSubunit) / 100,
+      requestedAmountSubunit,
       channel: String(data.channel || ''),
       paidAt: typeof data.paid_at === 'string' ? data.paid_at : null,
       customerEmail: String(data.customer?.email || ''),
+      metadataUserId: rawMetaUserId || null,
     },
   };
 }

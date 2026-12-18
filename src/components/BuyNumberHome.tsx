@@ -273,7 +273,7 @@ export function BuyNumberHome({
                 type="text"
                 value={countrySearch}
                 onChange={(e) => setCountrySearch(e.target.value)}
-                placeholder="Search USA, UK, Nigeria, +44, +234..."
+                placeholder="Search Nigeria, UK, USA, +234, +44..."
                 className="w-full pl-8 pr-3 py-2 text-xs bg-slate-50 border border-slate-200 rounded-lg text-slate-900 placeholder:text-slate-400 focus:outline-none focus:border-[#7C3AED]"
               />
             </div>

@@ -54,6 +54,9 @@ const PACKAGE_CACHE_TTL_MS = 10 * 60 * 1000;
 export interface EsimAccessDiagnosticResult {
   keyDetected: boolean;
   secretDetected: boolean;
+  matchedKeyEnvName: string | null;
+  matchedSecretEnvName: string | null;
+  detectedEsimEnvNames: string[];
   configured: boolean;
   balanceAvailable: boolean;
   balanceUsd: number | null;
@@ -63,26 +66,62 @@ export interface EsimAccessDiagnosticResult {
   error: string | null;
 }
 
+const ACCESS_KEY_ENV_CANDIDATES = [
+  'ESIM_ACCESS_KEY',
+  'ESIM_ACCESS_CODE',
+  'ESIMACCESS_ACCESS_CODE',
+  'ESIMACCESS_KEY',
+  'ESIM_ACCESS_API_KEY',
+  'ESIMACCESS_API_KEY',
+  'ESIM_API_KEY',
+  'ESIM_KEY',
+  'RT_ACCESS_CODE',
+] as const;
+
+const SECRET_KEY_ENV_CANDIDATES = [
+  'ESIM_ACCESS_SECRET',
+  'ESIM_ACCESS_SECRET_KEY',
+  'ESIM_SECRET_KEY',
+  'ESIMACCESS_SECRET_KEY',
+  'ESIMACCESS_SECRET',
+  'ESIM_SECRET',
+  'RT_SECRET_KEY',
+] as const;
+
 function cleanEnvValue(raw?: string): string {
   const trimmed = (raw || '').trim().replace(/^['"]|['"]$/g, '').trim();
   return PLACEHOLDERS.has(trimmed) ? '' : trimmed;
 }
 
+function resolveEnvCandidate(candidates: readonly string[]): {
+  value: string;
+  envName: string | null;
+} {
+  for (const name of candidates) {
+    const cleaned = cleanEnvValue(process.env[name]);
+    if (cleaned) {
+      return { value: cleaned, envName: name };
+    }
+  }
+  return { value: '', envName: null };
+}
+
+function listDetectedEsimEnvNames(): string[] {
+  return Object.keys(process.env)
+    .filter((name) => {
+      if (!/esim|airalo|rt_access|rt_secret/i.test(name)) return false;
+      return cleanEnvValue(process.env[name]).length > 0;
+    })
+    .sort()
+    .slice(0, 12);
+}
+
 function readAccessKey(): string {
-  return (
-    cleanEnvValue(process.env.ESIM_ACCESS_KEY) ||
-    cleanEnvValue(process.env.ESIM_ACCESS_CODE) ||
-    cleanEnvValue(process.env.ESIMACCESS_ACCESS_CODE) ||
-    cleanEnvValue(process.env.ESIM_API_KEY)
-  );
+  return resolveEnvCandidate(ACCESS_KEY_ENV_CANDIDATES).value;
 }
 
 function readSecretKey(): string {
-  return (
-    cleanEnvValue(process.env.ESIM_ACCESS_SECRET) ||
-    cleanEnvValue(process.env.ESIM_SECRET_KEY) ||
-    cleanEnvValue(process.env.ESIMACCESS_SECRET_KEY)
-  );
+  return resolveEnvCandidate(SECRET_KEY_ENV_CANDIDATES).value;
 }
 
 export function getEsimAccessConfigStatus(): EsimAccessConfigStatus {
@@ -108,11 +147,12 @@ function buildEsimAccessHeaders(rawBody: string): Record<string, string> {
   };
   if (secretKey) {
     const signInput = `${timestamp}${requestId}${accessCode}${rawBody}`;
+    // eSIM Access API requires lowercase hexadecimal HMAC-SHA256 digest
     const signature = crypto
       .createHmac('sha256', secretKey)
       .update(signInput)
       .digest('hex')
-      .toUpperCase();
+      .toLowerCase();
     headers['RT-Signature'] = signature;
   }
   return headers;
@@ -210,19 +250,28 @@ export async function getEsimAccessBalance(): Promise<EsimAccessBalanceResult> {
 
 export async function runEsimAccessDiagnostic(): Promise<EsimAccessDiagnosticResult> {
   const startedAt = Date.now();
-  const status = getEsimAccessConfigStatus();
-  if (!status.configured) {
+  const keyMatch = resolveEnvCandidate(ACCESS_KEY_ENV_CANDIDATES);
+  const secretMatch = resolveEnvCandidate(SECRET_KEY_ENV_CANDIDATES);
+  const detectedEsimEnvNames = listDetectedEsimEnvNames();
+
+  if (!keyMatch.value) {
+    const extraHint =
+      detectedEsimEnvNames.length > 0
+        ? ` Found unrecognized eSIM env var(s): ${detectedEsimEnvNames.join(', ')}. Rename to ESIM_ACCESS_KEY and ESIM_ACCESS_SECRET.`
+        : ' No eSIM env vars exist on this running server revision yet. Add ESIM_ACCESS_KEY and ESIM_ACCESS_SECRET in your deployment environment and deploy a new revision.';
     return {
       keyDetected: false,
-      secretDetected: status.hasSecret,
+      secretDetected: Boolean(secretMatch.value),
+      matchedKeyEnvName: null,
+      matchedSecretEnvName: secretMatch.envName,
+      detectedEsimEnvNames,
       configured: false,
       balanceAvailable: false,
       balanceUsd: null,
       balanceFormatted: 'Not configured',
       packageCount: 0,
       latencyMs: Date.now() - startedAt,
-      error:
-        'ESIM_ACCESS_KEY is not detected on this running server yet. Save ESIM_ACCESS_KEY and ESIM_ACCESS_SECRET in your deployment environment and redeploy.',
+      error: `ESIM_ACCESS_KEY is not detected on this server.${extraHint}`,
     };
   }
 
@@ -256,9 +305,16 @@ export async function runEsimAccessDiagnostic(): Promise<EsimAccessDiagnosticRes
     }
   }
 
+  if (error && !secretMatch.value && /sign|auth|header|token|101001|101002|101003/i.test(error)) {
+    error = `${error} Also set ESIM_ACCESS_SECRET so signed requests succeed.`;
+  }
+
   return {
     keyDetected: true,
-    secretDetected: status.hasSecret,
+    secretDetected: Boolean(secretMatch.value),
+    matchedKeyEnvName: keyMatch.envName,
+    matchedSecretEnvName: secretMatch.envName,
+    detectedEsimEnvNames,
     configured: true,
     balanceAvailable,
     balanceUsd,

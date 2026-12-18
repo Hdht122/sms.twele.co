@@ -25,6 +25,7 @@ interface PlusVerifyHomeProps {
   userProfile: UserProfile;
   activeChannels: Channel[];
   showGetApp?: boolean;
+  isOwner?: boolean;
   serviceAvailability?: Partial<Record<DigitalServiceKind, boolean>>;
   onOpenFund: () => void;
   onGoBuyNumber: () => void;
@@ -39,6 +40,7 @@ export function PlusVerifyHome({
   userProfile,
   activeChannels,
   showGetApp = true,
+  isOwner = false,
   serviceAvailability,
   onOpenFund,
   onGoBuyNumber,
@@ -213,7 +215,8 @@ export function PlusVerifyHome({
               },
             ] as const
           ).map(({ id, label, Icon, tint }) => {
-            const isUnlocked = Boolean(serviceAvailability?.[id]);
+            const isLive = Boolean(serviceAvailability?.[id]);
+            const isUnlocked = isLive || (id === 'travel-esim' && isOwner);
             if (isUnlocked) {
               return (
                 <button
@@ -228,6 +231,11 @@ export function PlusVerifyHome({
                   <span className="text-[11px] font-semibold text-slate-800 leading-tight">
                     {label}
                   </span>
+                  {!isLive && (
+                    <span className="text-[10px] font-medium text-amber-700 leading-none">
+                      Standby
+                    </span>
+                  )}
                 </button>
               );
             }

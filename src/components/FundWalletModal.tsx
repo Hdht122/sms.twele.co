@@ -254,6 +254,11 @@ export function FundWalletModal({
         });
 
         if (!cancelled && res.ok && data?.credited) {
+          try {
+            localStorage.removeItem('twelesms_pending_paystack_ref_v1');
+          } catch {
+            // Ignore storage errors
+          }
           setIsBankTransferCredited(true);
           playSuccessDing();
           const amt = Number(data.amount ?? expectedAmount);
@@ -453,6 +458,21 @@ export function FundWalletModal({
         throw new Error(data?.error || 'Unable to start instant deposit right now.');
       }
 
+      if (data.reference) {
+        try {
+          localStorage.setItem(
+            'twelesms_pending_paystack_ref_v1',
+            JSON.stringify({
+              reference: data.reference,
+              amount: Number(data.amount ?? parsedNaira),
+              createdAt: Date.now(),
+            })
+          );
+        } catch {
+          // Ignore storage restrictions
+        }
+      }
+
       if (data.mode === 'bank_transfer' && data.accountNumber && data.reference) {
         setIsBankTransferCredited(false);
         setDirectBankTransfer({
@@ -519,6 +539,11 @@ export function FundWalletModal({
       }
 
       if (data?.credited) {
+        try {
+          localStorage.removeItem('twelesms_pending_paystack_ref_v1');
+        } catch {
+          // Ignore storage errors
+        }
         setIsBankTransferCredited(true);
         playSuccessDing();
         setBankTransferStatus({
@@ -994,16 +1019,6 @@ export function FundWalletModal({
                           from your bank app to the account above, then tap the button below.
                         </p>
 
-                        {!isBankTransferCredited && (
-                          <div className="flex items-center justify-center gap-2 text-[11px] font-medium text-[#6D28D9] bg-purple-50/80 border border-purple-200/70 rounded-xl px-3 py-2">
-                            <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" />
-                            <span>
-                              Listening for your transfer — wallet credits automatically once
-                              confirmed
-                            </span>
-                          </div>
-                        )}
-
                         {bankTransferStatus && (
                           <div
                             className={`p-3 rounded-xl text-xs font-medium border ${
@@ -1038,7 +1053,7 @@ export function FundWalletModal({
                               {isVerifyingBankTransfer ? (
                                 <>
                                   <Loader2 className="w-4 h-4 animate-spin" />
-                                  <span>Checking Transfer...</span>
+                                  <span>Confirming...</span>
                                 </>
                               ) : (
                                 <>
@@ -1516,13 +1531,6 @@ export function FundWalletModal({
                               </div>
                             </div>
 
-                            {!isBankTransferCredited && (
-                              <div className="flex items-center justify-center gap-2 text-[11px] font-medium text-[#6D28D9] bg-purple-50/80 border border-purple-200/70 rounded-xl px-3 py-2">
-                                <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" />
-                                <span>Checking automatically — credits as soon as confirmed</span>
-                              </div>
-                            )}
-
                             {bankTransferStatus && (
                               <div
                                 className={`p-2.5 rounded-xl text-xs font-medium border ${
@@ -1557,7 +1565,7 @@ export function FundWalletModal({
                                   {isVerifyingBankTransfer ? (
                                     <>
                                       <Loader2 className="w-4 h-4 animate-spin" />
-                                      <span>Checking Transfer...</span>
+                                      <span>Confirming...</span>
                                     </>
                                   ) : (
                                     <>

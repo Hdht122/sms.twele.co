@@ -677,13 +677,55 @@ export default function App() {
     [refreshCustomerWorkspace, showToast]
   );
 
+  const lastServiceStatusFetchRef = useRef<number>(0);
+
+  const refreshServiceAvailability = useCallback(async () => {
+    lastServiceStatusFetchRef.current = Date.now();
+    try {
+      const res = await fetch('/api/services/status', { cache: 'no-store' });
+      if (!res.ok) return;
+      const data = (await res.json()) as {
+        serviceAvailability?: Partial<Record<DigitalServiceKind, boolean>>;
+        gift_card_gateway?: { configured?: boolean };
+        virtual_card_gateway?: { configured?: boolean };
+        esim_gateway?: { configured?: boolean };
+      } | null;
+      if (!data) return;
+      setServiceAvailability({
+        'airtime-bills': true,
+        'game-topup': Boolean(
+          data.serviceAvailability?.['game-topup'] ?? data.gift_card_gateway?.configured
+        ),
+        'gift-card': Boolean(
+          data.serviceAvailability?.['gift-card'] ?? data.gift_card_gateway?.configured
+        ),
+        'virtual-card': Boolean(
+          data.serviceAvailability?.['virtual-card'] ?? data.virtual_card_gateway?.configured
+        ),
+        'travel-esim': Boolean(
+          data.serviceAvailability?.['travel-esim'] ?? data.esim_gateway?.configured
+        ),
+      });
+    } catch {
+      // Non-fatal
+    }
+  }, []);
+
   const handlePullToRefresh = useCallback(async () => {
-    const creditedNaira = await syncPendingPaystackDeposits({ silent: true });
+    const [creditedNaira] = await Promise.all([
+      syncPendingPaystackDeposits({ silent: true }),
+      refreshServiceAvailability(),
+    ]);
     await refreshCustomerWorkspace();
     if (creditedNaira <= 0) {
       showToast('Balance, deposits & orders updated');
     }
-  }, [refreshCustomerWorkspace, showToast, syncPendingPaystackDeposits]);
+  }, [
+    refreshCustomerWorkspace,
+    refreshServiceAvailability,
+    showToast,
+    syncPendingPaystackDeposits,
+  ]);
 
   useEffect(() => {
     if (!isProfileReady || !user) return;
@@ -705,18 +747,14 @@ export default function App() {
 
       if (!callbackRef) {
         void (async () => {
-          const credited = await syncPendingPaystackDeposits({ silent: true });
+          await syncPendingPaystackDeposits({ silent: true });
           await refreshCustomerWorkspace();
-          if (credited <= 0) {
-            showToast('Payment submitted! Checking for bank confirmation...');
-          }
         })();
         return;
       }
 
       let cancelled = false;
       void (async () => {
-        showToast('Confirming your Paystack deposit...');
         const retryDelaysMs = [0, 2500, 4500];
         for (const delay of retryDelaysMs) {
           if (cancelled) return;
@@ -734,6 +772,11 @@ export default function App() {
               body: JSON.stringify({ reference: callbackRef }),
             });
             if (res.ok && data?.credited) {
+              try {
+                window.localStorage.removeItem('twelesms_pending_paystack_ref_v1');
+              } catch {
+                // Ignore storage errors
+              }
               playSuccessDing();
               await refreshCustomerWorkspace();
               const amt = Number(data.amount ?? 0);
@@ -785,44 +828,124 @@ export default function App() {
     void syncPendingPaystackDeposits({ silent: true });
   }, [authReady, uid, isProfileReady, isUserOtpVerified, adminRole, syncPendingPaystackDeposits]);
 
+  // Silent background watcher for any recent Paystack deposit (survives modal close / bank app switch)
   useEffect(() => {
     if (!authReady || !uid || !isProfileReady || !isUserOtpVerified || adminRole) return;
 
-    void refreshCustomerWorkspace();
+    let cancelled = false;
+    let inFlight = false;
+    const PENDING_REF_KEY = 'twelesms_pending_paystack_ref_v1';
+    const MAX_AGE_MS = 15 * 60 * 1000;
+
+    const readPendingRef = (): { reference: string; amount: number; createdAt: number } | null => {
+      try {
+        const raw = localStorage.getItem(PENDING_REF_KEY);
+        if (!raw) return null;
+        const parsed = JSON.parse(raw) as {
+          reference?: string;
+          amount?: number;
+          createdAt?: number;
+        };
+        const ref = typeof parsed?.reference === 'string' ? parsed.reference.trim() : '';
+        const createdAt = Number(parsed?.createdAt ?? 0);
+        if (!ref || !Number.isFinite(createdAt) || Date.now() - createdAt > MAX_AGE_MS) {
+          localStorage.removeItem(PENDING_REF_KEY);
+          return null;
+        }
+        return { reference: ref, amount: Number(parsed?.amount ?? 0), createdAt };
+      } catch {
+        return null;
+      }
+    };
+
+    const verifyQuietly = async (alsoSyncAll = false) => {
+      if (cancelled || inFlight) return;
+      if (document.visibilityState !== 'visible') return;
+      const pending = readPendingRef();
+      if (!pending && !alsoSyncAll) return;
+
+      inFlight = true;
+      try {
+        if (pending) {
+          const { res, data } = await authedFetchJson<{
+            credited?: boolean;
+            amount?: number;
+          }>('/api/paystack/verify', {
+            method: 'POST',
+            body: JSON.stringify({ reference: pending.reference }),
+          });
+          if (!cancelled && res.ok && data?.credited) {
+            try {
+              localStorage.removeItem(PENDING_REF_KEY);
+            } catch {
+              // Ignore storage errors
+            }
+            playSuccessDing();
+            await refreshCustomerWorkspace();
+            const amt = Number(data.amount ?? pending.amount);
+            showToast(
+              amt > 0
+                ? `₦${amt.toLocaleString('en-NG')} credited to your wallet!`
+                : 'Deposit credited to your wallet!'
+            );
+            return;
+          }
+        }
+        if (alsoSyncAll && !cancelled) {
+          await syncPendingPaystackDeposits({ silent: true });
+        }
+      } catch {
+        // Silent background retry
+      } finally {
+        inFlight = false;
+      }
+    };
+
+    void verifyQuietly(false);
+
+    const intervalId = window.setInterval(() => {
+      void verifyQuietly(false);
+    }, 4_000);
+
+    const handleReturnFromBank = () => {
+      if (document.visibilityState === 'visible') {
+        void verifyQuietly(true);
+      }
+    };
+
+    document.addEventListener('visibilitychange', handleReturnFromBank);
+    window.addEventListener('focus', handleReturnFromBank);
+
+    return () => {
+      cancelled = true;
+      window.clearInterval(intervalId);
+      document.removeEventListener('visibilitychange', handleReturnFromBank);
+      window.removeEventListener('focus', handleReturnFromBank);
+    };
+  }, [
+    authReady,
+    uid,
+    isProfileReady,
+    isUserOtpVerified,
+    adminRole,
+    refreshCustomerWorkspace,
+    showToast,
+    syncPendingPaystackDeposits,
+  ]);
+
+  useEffect(() => {
+    if (!authReady || !uid || !isProfileReady || !isUserOtpVerified || adminRole) return;
 
     let alive = true;
-    fetch('/api/services/status')
-      .then((r) => (r.ok ? r.json() : null))
-      .then(
-        (
-          data: {
-            serviceAvailability?: Partial<Record<DigitalServiceKind, boolean>>;
-            gift_card_gateway?: { configured?: boolean };
-            virtual_card_gateway?: { configured?: boolean };
-            esim_gateway?: { configured?: boolean };
-          } | null
-        ) => {
-          if (!alive || !data) return;
-          setServiceAvailability({
-            'airtime-bills': true,
-            'game-topup': Boolean(
-              data.serviceAvailability?.['game-topup'] ?? data.gift_card_gateway?.configured
-            ),
-            'gift-card': Boolean(
-              data.serviceAvailability?.['gift-card'] ?? data.gift_card_gateway?.configured
-            ),
-            'virtual-card': Boolean(
-              data.serviceAvailability?.['virtual-card'] ?? data.virtual_card_gateway?.configured
-            ),
-            'travel-esim': Boolean(
-              data.serviceAvailability?.['travel-esim'] ?? data.esim_gateway?.configured
-            ),
-          });
-        }
-      )
-      .catch(() => {
-        // Non-fatal
-      });
+    void refreshCustomerWorkspace();
+    void refreshServiceAvailability();
+
+    const handleVisibilityRefresh = () => {
+      if (document.visibilityState !== 'visible') return;
+      if (Date.now() - lastServiceStatusFetchRef.current < 30_000) return;
+      void refreshServiceAvailability();
+    };
+    document.addEventListener('visibilitychange', handleVisibilityRefresh);
 
     const userUnsub = onSnapshot(
       doc(db, 'users', uid),
@@ -959,6 +1082,7 @@ export default function App() {
 
     return () => {
       alive = false;
+      document.removeEventListener('visibilitychange', handleVisibilityRefresh);
       userUnsub();
       channelsUnsub();
       messagesUnsub();
@@ -973,6 +1097,7 @@ export default function App() {
     isEmailVerified,
     adminRole,
     refreshCustomerWorkspace,
+    refreshServiceAvailability,
   ]);
 
   // Listen for live external SMS/OTP deliveries via SSE (customer sessions only)
@@ -1755,7 +1880,10 @@ export default function App() {
   };
 
   const openDigitalService = (service: DigitalServiceKind) => {
-    const isUnlocked = service === 'airtime-bills' || Boolean(serviceAvailability[service]);
+    const isUnlocked =
+      service === 'airtime-bills' ||
+      Boolean(serviceAvailability[service]) ||
+      (service === 'travel-esim' && isOwnerEmailMatch);
     if (!isUnlocked) {
       showToast('This service is coming soon.');
       return;
@@ -1948,6 +2076,7 @@ export default function App() {
             userProfile={userProfile}
             activeChannels={activeChannelsList}
             showGetApp={!isPwaInstalled}
+            isOwner={isOwnerEmailMatch}
             serviceAvailability={serviceAvailability}
             onOpenFund={() => setIsFundModalOpen(true)}
             onGoBuyNumber={() => setActiveTab('buy-numbers')}
@@ -1977,6 +2106,7 @@ export default function App() {
           <DigitalServicesView
             initialService={digitalService}
             userProfile={userProfile}
+            isOwner={isOwnerEmailMatch}
             exchangeRateNgn={platformSettings.exchangeRateNgn}
             markupNgn={platformSettings.markupNgn}
             onDeductWallet={handleDeductWallet}
@@ -2177,6 +2307,7 @@ export default function App() {
         isOpen={isDrawerOpen}
         activeNumbersCount={activeNumbersCount}
         showGetApp={!isPwaInstalled}
+        isOwner={isOwnerEmailMatch}
         serviceAvailability={serviceAvailability}
         onClose={() => setIsDrawerOpen(false)}
         onGoHome={() => navigateHomeSection('dashboard')}

@@ -15,7 +15,7 @@ const TUTORIAL_STEPS = [
     duration: '1 min guide',
     steps: [
       'Tap Buy Number from Quick Services on the Home dashboard.',
-      'Select your target Country first (USA, UK, Canada, or 196 countries), then select the App (WhatsApp, Telegram, TikTok, etc.).',
+      'Select your target Country first (Nigeria, UK, Canada, or 196 countries), then select the App (WhatsApp, Telegram, TikTok, etc.).',
       'Tap Get Number to rent the line and receive your verification code within seconds.',
       'If no OTP arrives within 20 minutes (or you cancel early), your held funds are automatically returned to your Naira wallet.',
     ],

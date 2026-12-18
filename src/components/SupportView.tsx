@@ -377,7 +377,7 @@ export function SupportView({
                 maxLength={140}
                 value={complaintSubject}
                 onChange={(e) => setComplaintSubject(e.target.value)}
-                placeholder="e.g. OTP code did not arrive for US WhatsApp number"
+                placeholder="e.g. OTP code did not arrive for Nigeria WhatsApp number"
                 className="w-full px-3.5 py-2.5 text-sm bg-slate-50 border border-slate-200 rounded-xl text-slate-900 placeholder:text-slate-400 focus:outline-none focus:border-[#7C3AED]"
               />
             </div>
@@ -396,7 +396,7 @@ export function SupportView({
                   maxLength={80}
                   value={orderReference}
                   onChange={(e) => setOrderReference(e.target.value)}
-                  placeholder="e.g. +1 (415) 890-4102"
+                  placeholder="e.g. +234 803 123 4567"
                   className="w-full px-3.5 py-2.5 text-sm font-mono bg-slate-50 border border-slate-200 rounded-xl text-slate-900 placeholder:text-slate-400 focus:outline-none focus:border-[#7C3AED]"
                 />
               </div>
@@ -550,7 +550,7 @@ export function SupportView({
                 maxLength={160}
                 value={targetCountries}
                 onChange={(e) => setTargetCountries(e.target.value)}
-                placeholder="e.g. USA, UK, Canada — WhatsApp, Telegram, Google"
+                placeholder="e.g. Nigeria, UK, Canada — WhatsApp, Telegram, Google"
                 className="w-full px-3.5 py-2.5 text-sm bg-slate-50 border border-slate-200 rounded-xl text-slate-900 placeholder:text-slate-400 focus:outline-none focus:border-[#7C3AED]"
               />
             </div>

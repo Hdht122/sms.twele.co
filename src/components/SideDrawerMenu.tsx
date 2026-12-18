@@ -21,6 +21,7 @@ interface SideDrawerMenuProps {
   isOpen: boolean;
   activeNumbersCount: number;
   showGetApp?: boolean;
+  isOwner?: boolean;
   serviceAvailability?: Partial<Record<DigitalServiceKind, boolean>>;
   onClose: () => void;
   onGoHome: () => void;
@@ -39,6 +40,7 @@ export function SideDrawerMenu({
   isOpen,
   activeNumbersCount,
   showGetApp = false,
+  isOwner = false,
   serviceAvailability,
   onClose,
   onGoHome,
@@ -148,7 +150,7 @@ export function SideDrawerMenu({
               navItem('Game Top-Up', Gamepad2, () => onOpenDigitalService('game-topup'))}
             {serviceAvailability?.['gift-card'] &&
               navItem('Gift Cards', Gift, () => onOpenDigitalService('gift-card'))}
-            {serviceAvailability?.['travel-esim'] &&
+            {(serviceAvailability?.['travel-esim'] || isOwner) &&
               navItem('Travel eSIM', Plane, () => onOpenDigitalService('travel-esim'))}
             {navItem('History', FileText, onGoHistory)}
             {navItem('Tutorial', PlaySquare, onGoTutorial)}

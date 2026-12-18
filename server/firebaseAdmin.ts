@@ -1700,9 +1700,11 @@ export interface SettlePaystackInput {
   verifiedCurrency: string;
   verifiedAmountSubunit: number;
   verifiedAmountMajor: number;
+  verifiedRequestedAmountSubunit?: number | null;
   channel: string;
   paidAt: string | null;
   customerEmail: string;
+  metadataUserId?: string | null;
 }
 
 export type SettlePaystackResult =
@@ -1737,15 +1739,99 @@ export async function settlePaystackTransactionAtomically(
   const db = getAdminDb();
   const txDocRef = db.collection('paystackTransactions').doc(input.reference);
 
+  // Pre-resolve a fallback user ID only if the transaction doc does not exist yet
+  // (e.g., Paystack webhook arrived for a valid transfer/checkout before or without a pending doc).
+  let fallbackUserId = String(input.metadataUserId || '').trim();
+  const preSnap = await txDocRef.get();
+  if (!preSnap.exists && !fallbackUserId && input.customerEmail) {
+    const cleanEmail = input.customerEmail.trim().toLowerCase();
+    if (cleanEmail) {
+      const emailSnap = await db
+        .collection('users')
+        .where('email', '==', cleanEmail)
+        .limit(2)
+        .get()
+        .catch(() => null);
+      if (emailSnap && emailSnap.size === 1) {
+        fallbackUserId = emailSnap.docs[0].id;
+      }
+    }
+  }
+
   return db.runTransaction(async (tx) => {
     const txSnap = await tx.get(txDocRef);
+    const verifiedCurrency = input.verifiedCurrency.toUpperCase();
+    const paidMajor = input.verifiedAmountSubunit / 100;
+    const requestedSubunit =
+      typeof input.verifiedRequestedAmountSubunit === 'number' &&
+      Number.isFinite(input.verifiedRequestedAmountSubunit) &&
+      input.verifiedRequestedAmountSubunit > 0
+        ? Math.round(input.verifiedRequestedAmountSubunit)
+        : null;
+
+    // Case 1: Paystack confirmed payment for a reference not yet stored in Firestore
     if (!txSnap.exists) {
-      return { status: 'not_found', reference: input.reference };
+      if (!fallbackUserId || verifiedCurrency !== 'NGN') {
+        return { status: 'not_found', reference: input.reference };
+      }
+      const creditKobo = Math.min(
+        input.verifiedAmountSubunit,
+        requestedSubunit ?? input.verifiedAmountSubunit
+      );
+      if (!Number.isFinite(creditKobo) || creditKobo < 10_000) {
+        return { status: 'not_found', reference: input.reference };
+      }
+      const userRef = db.collection('users').doc(fallbackUserId);
+      const userSnap = await tx.get(userRef);
+      if (!userSnap.exists) {
+        return { status: 'not_found', reference: input.reference };
+      }
+      const creditNaira = Math.round(creditKobo / 100);
+      const previousBalanceKobo = Number(userSnap.data()?.balanceCents ?? 0);
+      const newBalanceKobo = previousBalanceKobo + creditKobo;
+
+      tx.set(txDocRef, {
+        userId: fallbackUserId,
+        email: String(userSnap.data()?.email || input.customerEmail || '').trim(),
+        amount: creditNaira,
+        amountSubunit: creditKobo,
+        currency: 'NGN',
+        creditAmountNaira: creditNaira,
+        creditAmountKobo: creditKobo,
+        reference: input.reference,
+        provider: 'paystack',
+        status: 'success',
+        paystackTransactionId: input.paystackTransactionId,
+        paidAmountMajor: paidMajor,
+        paidAmountSubunit: input.verifiedAmountSubunit,
+        creditedAmountNaira: creditNaira,
+        creditedAmountKobo: creditKobo,
+        channel: input.channel,
+        paidAt: input.paidAt,
+        customerEmail: input.customerEmail,
+        creditedAt: FieldValue.serverTimestamp(),
+        createdAt: FieldValue.serverTimestamp(),
+        updatedAt: FieldValue.serverTimestamp(),
+      });
+
+      tx.update(userRef, {
+        balanceCents: FieldValue.increment(creditKobo),
+        updatedAt: FieldValue.serverTimestamp(),
+      });
+
+      return {
+        status: 'credited',
+        reference: input.reference,
+        userId: fallbackUserId,
+        amountNaira: creditNaira,
+        amountKobo: creditKobo,
+        newBalanceKobo,
+      };
     }
 
     const txData = txSnap.data() || {};
     const currentStatus = String(txData.status || '');
-    const userId = String(txData.userId || '').trim();
+    const userId = String(txData.userId || fallbackUserId || '').trim();
     const expectedCurrency = String(txData.currency || 'NGN').toUpperCase();
     const expectedAmount = Number(txData.amount);
 
@@ -1757,7 +1843,13 @@ export async function settlePaystackTransactionAtomically(
       };
     }
 
-    if (currentStatus !== 'pending') {
+    // Allow atomic settlement from pending, failed (e.g. init timeout), or prior amount_mismatch
+    // because Paystack live verification has confirmed status === 'success'.
+    if (
+      currentStatus !== 'pending' &&
+      currentStatus !== 'failed' &&
+      currentStatus !== 'amount_mismatch'
+    ) {
       return {
         status: 'invalid_state',
         reference: input.reference,
@@ -1766,13 +1858,11 @@ export async function settlePaystackTransactionAtomically(
     }
 
     const expectedSubunit = Math.round(expectedAmount * 100);
-    const paidMajor = input.verifiedAmountSubunit / 100;
-
     if (
-      input.verifiedCurrency.toUpperCase() !== expectedCurrency ||
+      verifiedCurrency !== expectedCurrency ||
       !Number.isFinite(expectedAmount) ||
       expectedAmount <= 0 ||
-      input.verifiedAmountSubunit !== expectedSubunit
+      input.verifiedAmountSubunit <= 0
     ) {
       tx.update(txDocRef, {
         status: 'amount_mismatch',
@@ -1791,11 +1881,65 @@ export async function settlePaystackTransactionAtomically(
       };
     }
 
-    const creditNaira =
-      expectedCurrency === 'NGN'
-        ? expectedAmount
-        : Number(txData.creditAmountNaira ?? 0);
-    const creditKobo = Math.round(creditNaira * 100);
+    let creditNaira = 0;
+    let creditKobo = 0;
+
+    if (expectedCurrency === 'NGN') {
+      // Handle exact match, fee-inclusive Paystack payments (amount >= expected or requested_amount == expected),
+      // and never credit more than Paystack verified receiving.
+      const coversExpected =
+        input.verifiedAmountSubunit >= expectedSubunit ||
+        (requestedSubunit !== null && requestedSubunit === expectedSubunit);
+
+      if (coversExpected) {
+        creditKobo = expectedSubunit;
+        creditNaira = expectedAmount;
+      } else if (input.verifiedAmountSubunit >= 10_000) {
+        // Underpayment still confirmed as paid by Paystack: credit the verified paid amount only.
+        creditKobo = input.verifiedAmountSubunit;
+        creditNaira = Math.round(creditKobo / 100);
+      } else {
+        tx.update(txDocRef, {
+          status: 'amount_mismatch',
+          paidAmountMajor: paidMajor,
+          paidAmountSubunit: input.verifiedAmountSubunit,
+          paidCurrency: input.verifiedCurrency,
+          paystackTransactionId: input.paystackTransactionId,
+          updatedAt: FieldValue.serverTimestamp(),
+        });
+        return {
+          status: 'amount_mismatch',
+          reference: input.reference,
+          expectedAmount,
+          paidAmount: paidMajor,
+          currency: expectedCurrency,
+        };
+      }
+    } else {
+      // GHS Mobile Money: require verified paid subunit >= expected (covers customer-borne fees)
+      if (
+        input.verifiedAmountSubunit < expectedSubunit &&
+        requestedSubunit !== expectedSubunit
+      ) {
+        tx.update(txDocRef, {
+          status: 'amount_mismatch',
+          paidAmountMajor: paidMajor,
+          paidAmountSubunit: input.verifiedAmountSubunit,
+          paidCurrency: input.verifiedCurrency,
+          paystackTransactionId: input.paystackTransactionId,
+          updatedAt: FieldValue.serverTimestamp(),
+        });
+        return {
+          status: 'amount_mismatch',
+          reference: input.reference,
+          expectedAmount,
+          paidAmount: paidMajor,
+          currency: expectedCurrency,
+        };
+      }
+      creditNaira = Number(txData.creditAmountNaira ?? 0);
+      creditKobo = Math.round(creditNaira * 100);
+    }
 
     if (!Number.isFinite(creditKobo) || creditKobo <= 0) {
       throw new Error(`Invalid credit amount configured for transaction ${input.reference}.`);
@@ -1818,7 +1962,7 @@ export async function settlePaystackTransactionAtomically(
       status: 'success',
       paystackTransactionId: input.paystackTransactionId,
       paidAmountMajor: paidMajor,
-      paidAmountSubunit: expectedSubunit,
+      paidAmountSubunit: input.verifiedAmountSubunit,
       creditedAmountNaira: creditNaira,
       creditedAmountKobo: creditKobo,
       channel: input.channel,

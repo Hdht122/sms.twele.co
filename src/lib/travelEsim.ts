@@ -202,6 +202,64 @@ export const ESIM_BEGINNER_TIPS: Array<{ title: string; body: string }> = [
   },
 ];
 
+export const ESIM_WHAT_IS_GUIDE: {
+  title: string;
+  subtitle: string;
+  sections: Array<{ heading: string; body: string }>;
+} = {
+  title: 'What is eSIM?',
+  subtitle: 'Everything you need to know before buying your first Travel eSIM.',
+  sections: [
+    {
+      heading: 'A digital SIM already inside your phone',
+      body: 'An eSIM works just like a regular MTN, Airtel, or Glo SIM card, except there is no plastic card to insert. You download a mobile data plan directly onto your phone in minutes.',
+    },
+    {
+      heading: 'Fast internet when you travel abroad',
+      body: 'Instead of paying expensive roaming charges or queueing at the airport for a local SIM, a Travel eSIM connects you to top 4G/5G networks the moment your flight lands.',
+    },
+    {
+      heading: 'Your Nigerian SIM and WhatsApp stay active',
+      body: 'You do not have to remove your Nigerian SIM card. Your Nigerian number keeps receiving calls and bank OTPs while your Travel eSIM handles affordable data abroad — and your WhatsApp number stays exactly the same.',
+    },
+    {
+      heading: 'How to check if your phone supports eSIM',
+      body: 'Open your phone dialer and dial *#06#. If you see an EID number on screen (and your phone is unlocked), your iPhone or Android device supports eSIM.',
+    },
+  ],
+};
+
+export const ESIM_HOW_IT_WORKS_GUIDE: {
+  title: string;
+  subtitle: 'Four simple steps from purchase to fast 4G/5G data.',
+  steps: Array<{ step: string; title: string; body: string }>;
+} = {
+  title: 'How eSIM Works',
+  subtitle: 'Four simple steps from purchase to fast 4G/5G data.',
+  steps: [
+    {
+      step: '01',
+      title: 'Choose your destination and data plan',
+      body: 'Search for the country you are visiting (such as Nigeria, UK, Canada, UAE, or USA), choose iPhone or Android, and select the GB bundle that fits your trip.',
+    },
+    {
+      step: '02',
+      title: 'Pay instantly from your Twele SMS wallet',
+      body: 'Confirm your order in Naira. Your Travel eSIM QR code and manual SM-DP+ activation code are delivered immediately on your receipt.',
+    },
+    {
+      step: '03',
+      title: 'Install on Wi-Fi before you travel',
+      body: 'Go to Settings → Mobile Service / SIMs → Add eSIM, then scan the QR code or paste the SM-DP+ address and activation code while connected to Wi-Fi.',
+    },
+    {
+      step: '04',
+      title: 'Turn on Data Roaming when you land',
+      body: 'Once you arrive at your destination, select your new Travel eSIM for Mobile Data and switch on Data Roaming. Your phone connects automatically within seconds.',
+    },
+  ],
+};
+
 export function filterTravelEsimDestinations(
   destinations: TravelEsimDestination[],
   rawQuery: string

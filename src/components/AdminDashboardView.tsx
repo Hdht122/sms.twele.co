@@ -228,6 +228,9 @@ export function AdminDashboardView({
   const [esimDiag, setEsimDiag] = useState<{
     keyDetected: boolean;
     secretDetected: boolean;
+    matchedKeyEnvName?: string | null;
+    matchedSecretEnvName?: string | null;
+    detectedEsimEnvNames?: string[];
     configured: boolean;
     balanceAvailable: boolean;
     balanceFormatted: string | null;
@@ -455,6 +458,9 @@ export function AdminDashboardView({
         ok?: boolean;
         keyDetected?: boolean;
         secretDetected?: boolean;
+        matchedKeyEnvName?: string | null;
+        matchedSecretEnvName?: string | null;
+        detectedEsimEnvNames?: string[];
         configured?: boolean;
         balanceAvailable?: boolean;
         balanceFormatted?: string | null;
@@ -465,6 +471,11 @@ export function AdminDashboardView({
       setEsimDiag({
         keyDetected: Boolean(data.keyDetected),
         secretDetected: Boolean(data.secretDetected),
+        matchedKeyEnvName: data.matchedKeyEnvName ?? null,
+        matchedSecretEnvName: data.matchedSecretEnvName ?? null,
+        detectedEsimEnvNames: Array.isArray(data.detectedEsimEnvNames)
+          ? data.detectedEsimEnvNames
+          : [],
         configured: Boolean(data.configured),
         balanceAvailable: Boolean(data.balanceAvailable),
         balanceFormatted: data.balanceFormatted ?? null,
@@ -2878,37 +2889,61 @@ export function AdminDashboardView({
                           type="button"
                           disabled={isTestingEsim}
                           onClick={() => void handleTestEsimConnection()}
-                          className="h-7 px-2.5 rounded-lg bg-white hover:bg-purple-50 border border-slate-200 text-[11px] font-bold text-[#6D28D9] inline-flex items-center gap-1 shrink-0 cursor-pointer disabled:opacity-60"
+                          className="min-h-[40px] px-3 rounded-lg bg-white hover:bg-purple-50 border border-slate-200 text-xs font-bold text-[#6D28D9] inline-flex items-center gap-1.5 shrink-0 cursor-pointer disabled:opacity-60 whitespace-nowrap"
                         >
-                          <RefreshCw className={`w-3 h-3 ${isTestingEsim ? 'animate-spin' : ''}`} />
+                          <RefreshCw className={`w-3.5 h-3.5 ${isTestingEsim ? 'animate-spin' : ''}`} />
                           <span>{isTestingEsim ? 'Testing...' : 'Test Connection'}</span>
                         </button>
                       </div>
 
                       {esimDiag && (
                         <div
-                          className={`rounded-lg px-2.5 py-2 text-[11px] leading-snug border ${
+                          className={`rounded-lg px-2.5 py-2 text-[11px] leading-snug border space-y-1 ${
                             esimDiag.configured && esimDiag.balanceAvailable
                               ? 'bg-emerald-50 border-emerald-200 text-emerald-900'
                               : 'bg-amber-50 border-amber-200 text-amber-900'
                           }`}
                         >
-                          <div className="flex flex-wrap items-center gap-x-3 gap-y-0.5 font-semibold">
+                          <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 font-semibold">
                             <span>
-                              KEY: {esimDiag.keyDetected ? 'Detected' : 'Missing'}
+                              Key:{' '}
+                              {esimDiag.keyDetected
+                                ? esimDiag.matchedKeyEnvName || 'Detected'
+                                : 'Missing'}
                             </span>
+                            <span aria-hidden="true">·</span>
                             <span>
-                              SECRET: {esimDiag.secretDetected ? 'Detected' : 'Not set'}
+                              Secret:{' '}
+                              {esimDiag.secretDetected
+                                ? esimDiag.matchedSecretEnvName || 'Detected'
+                                : 'Not set'}
                             </span>
                             {esimDiag.balanceFormatted && (
-                              <span className="font-mono">Bal: {esimDiag.balanceFormatted}</span>
+                              <>
+                                <span aria-hidden="true">·</span>
+                                <span className="font-mono tabular-nums">
+                                  Bal: {esimDiag.balanceFormatted}
+                                </span>
+                              </>
                             )}
                             {typeof esimDiag.packageCount === 'number' && (
-                              <span>US Plans: {esimDiag.packageCount}</span>
+                              <>
+                                <span aria-hidden="true">·</span>
+                                <span className="tabular-nums">
+                                  US Plans: {esimDiag.packageCount}
+                                </span>
+                              </>
                             )}
                           </div>
+                          {esimDiag.detectedEsimEnvNames &&
+                            esimDiag.detectedEsimEnvNames.length > 0 &&
+                            !esimDiag.keyDetected && (
+                              <div className="text-[10.5px] font-mono opacity-90">
+                                Server env vars found: {esimDiag.detectedEsimEnvNames.join(', ')}
+                              </div>
+                            )}
                           {esimDiag.error && (
-                            <div className="mt-1 text-[10.5px] opacity-90">{esimDiag.error}</div>
+                            <div className="text-[10.5px] opacity-90">{esimDiag.error}</div>
                           )}
                         </div>
                       )}
