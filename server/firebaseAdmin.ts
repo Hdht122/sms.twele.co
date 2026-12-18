@@ -10,6 +10,16 @@ import {
 } from 'firebase-admin/app';
 import { getAuth, type Auth } from 'firebase-admin/auth';
 import { FieldValue, getFirestore, type Firestore } from 'firebase-admin/firestore';
+import {
+  computeCompletedSpendKobo,
+  computeTierProgressState,
+  evaluateTierClaimEligibility,
+  isRewardTierId,
+  type ClaimedTierRecord,
+  type RewardTierDefinition,
+  type RewardTierId,
+  type SanitizedRewardTierSummary,
+} from './rewardTiers.ts';
 
 const DEFAULT_PROJECT_ID = 'twele-sms';
 
@@ -2917,6 +2927,7 @@ export async function getUserWorkspaceAdmin(uid: string): Promise<{
     monnifySnap,
     cryptoSnap,
     serviceOrdersSnap,
+    rewardClaimsSnap,
   ] = await Promise.all([
     userDocRef.get(),
     userDocRef.collection('channels').limit(60).get(),
@@ -2928,6 +2939,7 @@ export async function getUserWorkspaceAdmin(uid: string): Promise<{
     db.collection('monnifyTransactions').where('userId', '==', uid).limit(40).get().catch(() => null),
     db.collection('cryptoTransactions').where('userId', '==', uid).limit(40).get().catch(() => null),
     db.collection('serviceOrders').where('userId', '==', uid).limit(40).get().catch(() => null),
+    db.collection('rewardTierClaims').where('userId', '==', uid).limit(10).get().catch(() => null),
   ]);
 
   let profile: UserProfileSnapshotAdmin | null = null;
@@ -3247,6 +3259,27 @@ export async function getUserWorkspaceAdmin(uid: string): Promise<{
         fulfillmentCode: d.fulfillmentCode ? String(d.fulfillmentCode) : null,
         serviceCategory: d.kind ? String(d.kind) : null,
         createdAt: tsToIsoAdmin(d.createdAt),
+      });
+    }
+  }
+
+  if (rewardClaimsSnap) {
+    for (const docSnap of rewardClaimsSnap.docs) {
+      const d = docSnap.data() || {};
+      const amountKobo = Math.max(0, Math.round(Number(d.rewardKobo ?? 0)));
+      if (amountKobo <= 0) continue;
+      walletTransactions.push({
+        id: `reward-${docSnap.id}`,
+        reference: String(d.claimId || docSnap.id),
+        kind: 'deposit',
+        direction: 'credit',
+        title: `${String(d.tierName || 'Milestone Reward')} Bonus`,
+        subtitle: 'Reward Credit · Platform Spend Only',
+        provider: 'reward_tier',
+        amountKobo,
+        status: 'completed',
+        paymentChannel: 'Mystery Milestone Bonus',
+        createdAt: tsToIsoAdmin(d.claimedAt || d.createdAt),
       });
     }
   }
@@ -4583,3 +4616,193 @@ export async function updateOwnerPayoutStatusByReferenceAdmin(input: {
     status: input.status,
   };
 }
+
+// ============================================================================
+// Customer Reward Tiers (Server-Side Silent Spend Tracking & Atomic Claims)
+// ============================================================================
+
+async function loadUserCompletedSpendAndClaimsAdmin(uid: string): Promise<{
+  completedSpendKobo: number;
+  claimedRecords: ClaimedTierRecord[];
+}> {
+  const db = getAdminDb();
+  const userRef = db.collection('users').doc(uid);
+
+  const [virtualOrdersSnap, serviceOrdersSnap, claimsSnap] = await Promise.all([
+    userRef.collection('orders').get(),
+    db.collection('serviceOrders').where('userId', '==', uid).get(),
+    db.collection('rewardTierClaims').where('userId', '==', uid).get(),
+  ]);
+
+  const virtualOrders = virtualOrdersSnap.docs.map((docSnap) => docSnap.data() || {});
+  const serviceOrders = serviceOrdersSnap.docs.map((docSnap) => docSnap.data() || {});
+  const completedSpendKobo = computeCompletedSpendKobo(virtualOrders, serviceOrders);
+
+  const claimedRecords: ClaimedTierRecord[] = [];
+  for (const docSnap of claimsSnap.docs) {
+    const d = docSnap.data() || {};
+    if (isRewardTierId(d.tierId)) {
+      claimedRecords.push({
+        tierId: d.tierId,
+        claimedAt: tsToIsoAdmin(d.claimedAt || d.createdAt),
+        rewardNaira: typeof d.rewardNaira === 'number' ? d.rewardNaira : null,
+      });
+    }
+  }
+
+  return { completedSpendKobo, claimedRecords };
+}
+
+/**
+ * Returns ONLY sanitized reward tier progress (no raw Naira spend or target amounts).
+ */
+export async function getUserRewardTierSummaryAdmin(
+  uid: string
+): Promise<SanitizedRewardTierSummary> {
+  if (!isAdminFirestoreConfigured()) {
+    throw new Error(
+      'Firebase Admin credentials (FIREBASE_SERVICE_ACCOUNT) are not configured on the server.'
+    );
+  }
+  const cleanUid = uid.trim();
+  const { completedSpendKobo, claimedRecords } =
+    await loadUserCompletedSpendAndClaimsAdmin(cleanUid);
+  return computeTierProgressState(completedSpendKobo, claimedRecords);
+}
+
+export type ClaimRewardTierAdminResult =
+  | {
+      outcome: 'claimed';
+      tier: RewardTierDefinition;
+      previousBalanceKobo: number;
+      newBalanceKobo: number;
+      tierState: SanitizedRewardTierSummary;
+    }
+  | {
+      outcome: 'already_claimed' | 'locked' | 'all_claimed' | 'invalid_tier';
+      tier?: RewardTierDefinition;
+      tierState: SanitizedRewardTierSummary;
+    };
+
+/**
+ * Atomically verifies completed spend, guarantees one-time idempotent claim per
+ * (uid, tierId) inside a Firestore transaction, and credits non-withdrawable bonus
+ * funds directly into `users/{uid}.balanceCents`.
+ */
+export async function claimUserRewardTierAtomicallyAdmin(
+  uid: string,
+  requestedTierId?: string
+): Promise<ClaimRewardTierAdminResult> {
+  if (!isAdminFirestoreConfigured()) {
+    throw new Error(
+      'Firebase Admin credentials (FIREBASE_SERVICE_ACCOUNT) are not configured on the server.'
+    );
+  }
+  const cleanUid = uid.trim();
+  const db = getAdminDb();
+
+  const { completedSpendKobo, claimedRecords } =
+    await loadUserCompletedSpendAndClaimsAdmin(cleanUid);
+  const claimedSet = new Set<string>(claimedRecords.map((r) => r.tierId));
+
+  const eligibility = evaluateTierClaimEligibility(
+    completedSpendKobo,
+    claimedSet,
+    requestedTierId
+  );
+
+  if (!eligibility.eligible) {
+    return {
+      outcome: eligibility.reason,
+      tier: eligibility.tier,
+      tierState: computeTierProgressState(completedSpendKobo, claimedRecords),
+    };
+  }
+
+  const targetTier = eligibility.tier;
+  const claimDocId = `${cleanUid}_${targetTier.id}`;
+  const userRef = db.collection('users').doc(cleanUid);
+  const claimRef = db.collection('rewardTierClaims').doc(claimDocId);
+
+  const txResult = await db.runTransaction(async (tx) => {
+    const [userSnap, claimSnap] = await Promise.all([
+      tx.get(userRef),
+      tx.get(claimRef),
+    ]);
+
+    // Race-condition safeguard: deterministic doc ID guarantees single-claim idempotency
+    if (claimSnap.exists) {
+      return { outcome: 'already_claimed' as const };
+    }
+
+    if (!userSnap.exists) {
+      throw new Error('User wallet profile not found.');
+    }
+
+    const previousBalanceKobo = Math.max(0, Math.round(Number(userSnap.data()?.balanceCents ?? 0)));
+    const newBalanceKobo = previousBalanceKobo + targetTier.rewardKobo;
+
+    tx.set(claimRef, {
+      claimId: claimDocId,
+      userId: cleanUid,
+      tierId: targetTier.id as RewardTierId,
+      tierNumber: targetTier.tierNumber,
+      tierName: targetTier.tierName,
+      rewardKobo: targetTier.rewardKobo,
+      rewardNaira: targetTier.rewardNaira,
+      nonWithdrawable: true,
+      spendOnly: true,
+      status: 'claimed',
+      claimedAt: FieldValue.serverTimestamp(),
+      createdAt: FieldValue.serverTimestamp(),
+      updatedAt: FieldValue.serverTimestamp(),
+    });
+
+    tx.update(userRef, {
+      balanceCents: FieldValue.increment(targetTier.rewardKobo),
+      updatedAt: FieldValue.serverTimestamp(),
+    });
+
+    return {
+      outcome: 'claimed' as const,
+      previousBalanceKobo,
+      newBalanceKobo,
+    };
+  });
+
+  if (txResult.outcome === 'already_claimed') {
+    const updatedRecords: ClaimedTierRecord[] = claimedSet.has(targetTier.id)
+      ? claimedRecords
+      : [
+          ...claimedRecords,
+          {
+            tierId: targetTier.id,
+            claimedAt: new Date().toISOString(),
+            rewardNaira: targetTier.rewardNaira,
+          },
+        ];
+    return {
+      outcome: 'already_claimed',
+      tier: targetTier,
+      tierState: computeTierProgressState(completedSpendKobo, updatedRecords),
+    };
+  }
+
+  const nextClaimedRecords: ClaimedTierRecord[] = [
+    ...claimedRecords,
+    {
+      tierId: targetTier.id,
+      claimedAt: new Date().toISOString(),
+      rewardNaira: targetTier.rewardNaira,
+    },
+  ];
+
+  return {
+    outcome: 'claimed',
+    tier: targetTier,
+    previousBalanceKobo: txResult.previousBalanceKobo,
+    newBalanceKobo: txResult.newBalanceKobo,
+    tierState: computeTierProgressState(completedSpendKobo, nextClaimedRecords),
+  };
+}
+

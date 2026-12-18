@@ -28,6 +28,7 @@ import {
 } from '../lib/webauthnClient';
 import type { UserProfile } from '../types';
 import { BiometricPasskeyCard } from './BiometricPasskeyCard';
+import { MysteryMilestoneCard } from './MysteryMilestoneCard';
 import { PasswordResetFlow } from './PasswordResetFlow';
 import { UserAvatar } from './UserAvatar';
 
@@ -36,6 +37,7 @@ interface ProfileViewProps {
   onUpdateDisplayName: (displayName: string) => Promise<void>;
   onUpdateUsername: (username: string) => Promise<string>;
   onUpdatePhotoURL: (photoURL: string | null) => Promise<void>;
+  onRewardBalanceUpdated: (newBalanceKobo: number) => void;
   onBackHome: () => void;
   onCopyToast: (msg: string) => void;
   onSignOut: () => Promise<void>;
@@ -74,6 +76,7 @@ export function ProfileView({
   onUpdateDisplayName,
   onUpdateUsername,
   onUpdatePhotoURL,
+  onRewardBalanceUpdated,
   onBackHome,
   onCopyToast,
   onSignOut,
@@ -384,6 +387,12 @@ export function ProfileView({
           </div>
         )}
       </section>
+
+      {/* Gamified Mystery Milestone Reward Progress Card */}
+      <MysteryMilestoneCard
+        onRewardClaimed={onRewardBalanceUpdated}
+        onToast={onCopyToast}
+      />
 
       {/* Personal Information */}
       <section className="bg-white border border-slate-100 shadow-sm rounded-3xl p-5 space-y-4">

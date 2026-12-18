@@ -210,6 +210,11 @@ service cloud.firestore {
       allow read, write: if false;
     }
 
+    // Customer Reward Tier Claims (server-only via Firebase Admin SDK; prevents client tampering or spend leaks)
+    match /rewardTierClaims/{claimId} {
+      allow read, write: if false;
+    }
+
     // Global Pricing & Platform Settings (Owner-only reads & writes; customers fetch sanitized pricing via /api/pricing/public)
     match /settings/{settingId} {
       allow get: if isOwnerAdmin() && settingId == 'pricing';

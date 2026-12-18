@@ -6,6 +6,7 @@ import crypto from 'crypto';
 import dotenv from 'dotenv';
 import {
   attachCryptoDepositDetails,
+  claimUserRewardTierAtomicallyAdmin,
   clearChannelMessagesAdmin,
   completeOrderAdmin,
   completeServiceOrder,
@@ -34,6 +35,7 @@ import {
   getOwnerProfitDashboardAdmin,
   getPlatformPricingAdmin,
   getStoredMoniepointAccount,
+  getUserRewardTierSummaryAdmin,
   getUserRoleAdmin,
   getUserWorkspaceAdmin,
   getVerifiedStaffUidsAdmin,
@@ -4986,6 +4988,95 @@ async function startServer() {
       const errMsg =
         err instanceof Error ? err.message : 'Unable to cancel and refund this order right now.';
       res.status(400).json({ error: errMsg });
+    }
+  });
+
+  // Gamified Customer Reward Tiers (Server-Side Silent Spend Tracking — Privacy-Safe Responses Only)
+  app.get('/api/user/tiers', async (req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    const authUser = await verifyFirebaseBearerToken(req);
+    if (!authUser) {
+      res.status(401).json({ error: 'Please sign in to view your milestone progress.' });
+      return;
+    }
+    if (!isAdminFirestoreConfigured()) {
+      res.status(503).json({ error: 'Service unavailable.', code: 'ADMIN_SDK_NOT_CONFIGURED' });
+      return;
+    }
+    try {
+      const tierState = await getUserRewardTierSummaryAdmin(authUser.uid);
+      res.json({ ok: true, tierState });
+    } catch (err) {
+      console.error('[RewardTiers] Failed to load tier summary:', err);
+      res.status(500).json({ error: 'Unable to load milestone progress right now.' });
+    }
+  });
+
+  app.post('/api/user/tiers/claim', async (req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    const authUser = await verifyFirebaseBearerToken(req);
+    if (!authUser) {
+      res.status(401).json({ error: 'Please sign in to unlock your milestone reward.' });
+      return;
+    }
+    if (!isAdminFirestoreConfigured()) {
+      res.status(503).json({ error: 'Service unavailable.', code: 'ADMIN_SDK_NOT_CONFIGURED' });
+      return;
+    }
+
+    const rawTierId = req.body?.tierId;
+    const requestedTierId =
+      typeof rawTierId === 'string' && rawTierId.trim() ? rawTierId.trim() : undefined;
+
+    try {
+      const result = await claimUserRewardTierAtomicallyAdmin(authUser.uid, requestedTierId);
+
+      if (result.outcome === 'invalid_tier') {
+        res.status(400).json({
+          ok: false,
+          code: 'INVALID_TIER',
+          error: 'Invalid milestone tier selected.',
+          tierState: result.tierState,
+        });
+        return;
+      }
+
+      if (result.outcome === 'already_claimed' || result.outcome === 'all_claimed') {
+        res.status(409).json({
+          ok: false,
+          code: 'ALREADY_CLAIMED',
+          error: 'This milestone reward has already been unlocked.',
+          tierState: result.tierState,
+        });
+        return;
+      }
+
+      if (result.outcome !== 'claimed') {
+        res.status(400).json({
+          ok: false,
+          code: 'THRESHOLD_NOT_MET',
+          error: 'Keep completing orders to reach 100% and unlock this reward.',
+          tierState: result.tierState,
+        });
+        return;
+      }
+
+      res.json({
+        ok: true,
+        claimed: true,
+        tierId: result.tier.id,
+        tierNumber: result.tier.tierNumber,
+        tierName: result.tier.tierName,
+        shortLabel: result.tier.shortLabel,
+        rewardKobo: result.tier.rewardKobo,
+        rewardNaira: result.tier.rewardNaira,
+        nonWithdrawable: true,
+        newBalanceKobo: result.newBalanceKobo,
+        tierState: result.tierState,
+      });
+    } catch (err) {
+      console.error('[RewardTiers] Failed to claim tier reward:', err);
+      res.status(500).json({ error: 'Unable to unlock reward right now. Please try again.' });
     }
   });
 

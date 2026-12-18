@@ -2240,6 +2240,12 @@ export default function App() {
               await updateUserPhotoURL(user.uid, photoURL);
               setUserProfile((prev) => (prev ? { ...prev, photoURL } : prev));
             }}
+            onRewardBalanceUpdated={(newBalanceKobo) => {
+              setUserProfile((prev) =>
+                prev ? { ...prev, balanceCents: newBalanceKobo } : prev
+              );
+              void refreshCustomerWorkspace().catch(() => {});
+            }}
             onBackHome={() => navigateHomeSection('dashboard')}
             onCopyToast={showToast}
             onSignOut={handleSignOut}
