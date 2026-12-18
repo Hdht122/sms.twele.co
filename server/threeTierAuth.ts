@@ -477,6 +477,117 @@ export async function sendStaffLoginNotificationEmail(params: {
   });
 }
 
+export async function sendServicePurchaseNotificationEmail(params: {
+  to: string;
+  recipientName?: string;
+  title: string;
+  subtitle: string;
+  targetLabel: string;
+  amountNgn: number;
+  reference: string;
+  token?: string | null;
+  units?: string | null;
+}): Promise<void> {
+  const cfg = getThreeTierEmailConfig();
+  if (!cfg.configured || !params.to || !params.to.includes('@')) {
+    return;
+  }
+
+  const customerName = (params.recipientName || params.to.split('@')[0] || 'Customer').trim();
+  const formattedAmount = `₦${Math.max(0, Math.round(params.amountNgn)).toLocaleString('en-NG')}`;
+  const timestamp = new Date().toLocaleString('en-NG', {
+    timeZone: 'Africa/Lagos',
+    dateStyle: 'medium',
+    timeStyle: 'short',
+  });
+
+  const safeName = escapeHtml(customerName);
+  const safeTitle = escapeHtml(params.title);
+  const safeSubtitle = escapeHtml(params.subtitle);
+  const safeTarget = escapeHtml(params.targetLabel);
+  const safeAmount = escapeHtml(formattedAmount);
+  const safeRef = escapeHtml(params.reference);
+  const safeTime = escapeHtml(`${timestamp} WAT`);
+  const safeToken = params.token ? escapeHtml(params.token) : '';
+  const safeUnits = params.units ? escapeHtml(params.units) : '';
+
+  const subject = `${params.title} Delivered — Twele SMS`;
+  const textLines = [
+    `Hello ${customerName},`,
+    '',
+    `Your purchase on Twele SMS was delivered successfully.`,
+    '',
+    `Service: ${params.title}`,
+    `Details: ${params.subtitle}`,
+    `Recipient: ${params.targetLabel}`,
+    `Amount Paid: ${formattedAmount}`,
+    `Reference: ${params.reference}`,
+    ...(params.token ? [`Meter Token: ${params.token}`] : []),
+    ...(params.units ? [`Units: ${params.units}`] : []),
+    `Date: ${timestamp} WAT`,
+    '',
+    'Thank you for using Twele SMS.',
+  ];
+
+  const tokenRowHtml = safeToken
+    ? `
+        <tr>
+          <td style="padding: 8px 0; font-size: 13px; color: #64748b; border-bottom: 1px solid #f1f5f9;">Meter Token</td>
+          <td style="padding: 8px 0; font-size: 14px; font-weight: 700; color: #5b21b6; text-align: right; font-family: monospace; border-bottom: 1px solid #f1f5f9;">${safeToken}${safeUnits ? ` (${safeUnits} units)` : ''}</td>
+        </tr>`
+    : '';
+
+  const html = buildTweleEmailShell({
+    preheader: `${params.title} (${formattedAmount}) delivered to ${params.targetLabel}.`,
+    bodyHtml: `
+      <div style="font-size: 11px; font-weight: 700; color: #059669; text-transform: uppercase; letter-spacing: 0.08em; margin-bottom: 6px;">Delivery Confirmation</div>
+      <h2 style="margin: 0 0 12px; font-size: 18px; font-weight: 700; color: #0f172a;">${safeTitle}</h2>
+      <p style="font-size: 14px; line-height: 1.6; color: #334155; margin: 0 0 18px;">
+        Hello ${safeName}, your order on <strong>Twele SMS</strong> has been delivered successfully.
+      </p>
+      <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="border-collapse: collapse; margin: 0 0 18px; background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 12px;">
+        <tr>
+          <td style="padding: 14px 16px;">
+            <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="border-collapse: collapse;">
+              <tr>
+                <td style="padding: 8px 0; font-size: 13px; color: #64748b; border-bottom: 1px solid #f1f5f9;">Service</td>
+                <td style="padding: 8px 0; font-size: 13px; font-weight: 600; color: #0f172a; text-align: right; border-bottom: 1px solid #f1f5f9;">${safeSubtitle}</td>
+              </tr>
+              <tr>
+                <td style="padding: 8px 0; font-size: 13px; color: #64748b; border-bottom: 1px solid #f1f5f9;">Recipient</td>
+                <td style="padding: 8px 0; font-size: 13px; font-weight: 600; color: #0f172a; text-align: right; font-family: monospace; border-bottom: 1px solid #f1f5f9;">${safeTarget}</td>
+              </tr>
+              <tr>
+                <td style="padding: 8px 0; font-size: 13px; color: #64748b; border-bottom: 1px solid #f1f5f9;">Amount Paid</td>
+                <td style="padding: 8px 0; font-size: 13px; font-weight: 700; color: #059669; text-align: right; border-bottom: 1px solid #f1f5f9;">${safeAmount}</td>
+              </tr>${tokenRowHtml}
+              <tr>
+                <td style="padding: 8px 0; font-size: 13px; color: #64748b; border-bottom: 1px solid #f1f5f9;">Reference</td>
+                <td style="padding: 8px 0; font-size: 12px; font-weight: 600; color: #334155; text-align: right; font-family: monospace; border-bottom: 1px solid #f1f5f9;">${safeRef}</td>
+              </tr>
+              <tr>
+                <td style="padding: 8px 0; font-size: 13px; color: #64748b;">Time</td>
+                <td style="padding: 8px 0; font-size: 12px; color: #475569; text-align: right;">${safeTime}</td>
+              </tr>
+            </table>
+          </td>
+        </tr>
+      </table>
+      <p style="font-size: 13px; line-height: 1.5; color: #64748b; margin: 0;">
+        You can view or download this receipt anytime inside <strong>History</strong> on Twele SMS.
+      </p>
+    `,
+  });
+
+  await sendTransactionalEmail({
+    to: params.to,
+    toName: customerName,
+    subject,
+    html,
+    text: textLines.join('\n'),
+  });
+}
+
 export async function sendStaffInviteEmail(params: {
   to: string;
   inviteUrl: string;

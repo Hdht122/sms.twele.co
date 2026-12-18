@@ -11,6 +11,7 @@ export interface ClubkonnectPurchaseInput {
   requestId: string;
   telco?: string;
   bundleId?: string;
+  dataPlanCode?: string;
   phone: string;
   billProviderId?: string;
   billAccountNumber?: string;
@@ -53,15 +54,15 @@ export const CLUBKONNECT_NETWORK_CODES: Record<string, string> = {
   Airtel: '04',
 };
 
-// Clubkonnect standard DataPlan numeric codes per network & bundle tier
+// Fallback Direct DataPlan codes per network (used only if live Clubkonnect plan catalog is unreachable)
 const DEFAULT_DATA_PLAN_CODES: Record<string, Record<string, string>> = {
   '01': {
-    '500mb': '500.0',
-    '1gb': '1000.0',
-    '2gb': '2000.0',
-    '5gb': '5000.0',
-    '10gb': '10000.0',
-    '20gb': '20000.0',
+    '500mb': '500.01',
+    '1gb': '1000.01',
+    '2gb': '2000.01',
+    '5gb': '5000.01',
+    '10gb': '10000.01',
+    '20gb': '20000.01',
   },
   '02': {
     '500mb': '500.01',
@@ -160,6 +161,200 @@ function getClubkonnectCredentials(): { userId: string; apiKey: string } {
     throw new Error('Bill payment gateway is not connected on this server yet.');
   }
   return { userId, apiKey };
+}
+
+export interface ClubkonnectDataPlanItem {
+  id: string;
+  telco: string;
+  label: string;
+  rawName: string;
+  wholesaleNgn: number;
+  priceNgn: number;
+  isDirect: boolean;
+}
+
+interface DataPlansCacheEntry {
+  fetchedAt: number;
+  plansByNetwork: Record<string, ClubkonnectDataPlanItem[]>;
+}
+
+let dataPlansCache: DataPlansCacheEntry | null = null;
+const DATA_PLANS_CACHE_TTL_MS = 15 * 60 * 1000;
+
+const NON_DIRECT_PLAN_PATTERN =
+  /\b(sme|data\s*share|share|cg|c\.g|corporate|gifting|coupon|awoof|transfer|sme2|sme\s*2)\b/i;
+
+function normalizeClubkonnectNetworkKey(rawKey: string): string | null {
+  const cleaned = rawKey.trim().toLowerCase();
+  if (cleaned === 'mtn' || cleaned === '01' || cleaned.includes('mtn')) return 'MTN';
+  if (cleaned === 'glo' || cleaned === '02' || cleaned.includes('glo')) return 'Glo';
+  if (
+    cleaned === '9mobile' ||
+    cleaned === 'm_9mobile' ||
+    cleaned === '03' ||
+    cleaned.includes('9mobile') ||
+    cleaned.includes('etisalat')
+  ) {
+    return '9mobile';
+  }
+  if (cleaned === 'airtel' || cleaned === '04' || cleaned.includes('airtel')) return 'Airtel';
+  return null;
+}
+
+function cleanDataPlanLabel(rawName: string, telco: string): string {
+  const withoutNetwork = rawName
+    .replace(new RegExp(`^${telco}\\s*[-:]?\\s*`, 'i'), '')
+    .replace(/\s*\(\s*direct\s*\)/gi, '')
+    .replace(/\s*-\s*direct\b/gi, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+  return withoutNetwork || rawName.trim();
+}
+
+function computeRetailDataPriceNgn(wholesaleNgn: number): number {
+  const base = Math.max(50, wholesaleNgn);
+  // Keep a small sustainable margin (~4% + ₦20) rounded cleanly to the nearest ₦10
+  return Math.ceil((base * 1.04 + 20) / 10) * 10;
+}
+
+function extractProductsFromNetworkBucket(bucket: unknown): Array<Record<string, unknown>> {
+  const out: Array<Record<string, unknown>> = [];
+  const visit = (node: unknown) => {
+    if (!node) return;
+    if (Array.isArray(node)) {
+      for (const item of node) visit(item);
+      return;
+    }
+    if (typeof node === 'object') {
+      const rec = node as Record<string, unknown>;
+      if (rec.PRODUCT_ID !== undefined || rec.product_id !== undefined) {
+        out.push(rec);
+        return;
+      }
+      if (Array.isArray(rec.PRODUCT)) {
+        visit(rec.PRODUCT);
+      } else if (Array.isArray(rec.product)) {
+        visit(rec.product);
+      } else if (Array.isArray(rec.DATA)) {
+        visit(rec.DATA);
+      }
+    }
+  };
+  visit(bucket);
+  return out;
+}
+
+async function fetchRawClubkonnectPlansPayload(userId: string): Promise<Record<string, unknown> | null> {
+  const endpoints = [
+    `${CLUBKONNECT_BASE_URL}/APIDatabundlePlansV2.asp?UserID=${encodeURIComponent(userId)}`,
+    `${CLUBKONNECT_BASE_URL}/APIDatabundlePlansV3.asp?UserID=${encodeURIComponent(userId)}`,
+  ];
+
+  for (const url of endpoints) {
+    try {
+      const res = await fetch(url, {
+        method: 'GET',
+        headers: {
+          Accept: 'application/json, text/plain;q=0.9',
+          'User-Agent': 'TweleSMS/1.0',
+        },
+        signal: AbortSignal.timeout(15000),
+      });
+      if (!res.ok) continue;
+      const text = await res.text();
+      if (!text.trim() || looksLikeHtmlOrMarkup(text)) continue;
+      const parsed = JSON.parse(text) as Record<string, unknown>;
+      if (parsed && typeof parsed === 'object' && parsed.MOBILE_NETWORK) {
+        return parsed;
+      }
+    } catch {
+      // Try next endpoint version
+    }
+  }
+  return null;
+}
+
+export async function fetchClubkonnectDataPlans(
+  telco: string,
+  options?: { forceRefresh?: boolean }
+): Promise<ClubkonnectDataPlanItem[]> {
+  const normalizedTelco = normalizeClubkonnectNetworkKey(telco) || 'MTN';
+  const status = getClubkonnectConfigStatus();
+  if (!status.configured) {
+    return [];
+  }
+
+  if (
+    !options?.forceRefresh &&
+    dataPlansCache &&
+    Date.now() - dataPlansCache.fetchedAt < DATA_PLANS_CACHE_TTL_MS
+  ) {
+    return dataPlansCache.plansByNetwork[normalizedTelco] || [];
+  }
+
+  const { userId } = getClubkonnectCredentials();
+  const payload = await fetchRawClubkonnectPlansPayload(userId);
+  if (!payload || !payload.MOBILE_NETWORK || typeof payload.MOBILE_NETWORK !== 'object') {
+    return dataPlansCache?.plansByNetwork[normalizedTelco] || [];
+  }
+
+  const mobileNetworkObj = payload.MOBILE_NETWORK as Record<string, unknown>;
+  const plansByNetwork: Record<string, ClubkonnectDataPlanItem[]> = {
+    MTN: [],
+    Glo: [],
+    '9mobile': [],
+    Airtel: [],
+  };
+
+  for (const [rawNetKey, bucket] of Object.entries(mobileNetworkObj)) {
+    const netName = normalizeClubkonnectNetworkKey(rawNetKey);
+    if (!netName) continue;
+
+    const rawProducts = extractProductsFromNetworkBucket(bucket);
+    const parsedAll: ClubkonnectDataPlanItem[] = [];
+    const seenIds = new Set<string>();
+
+    for (const prod of rawProducts) {
+      const rawId = String(prod.PRODUCT_ID ?? prod.product_id ?? '').trim();
+      const rawName = String(prod.PRODUCT_NAME ?? prod.product_name ?? '').trim();
+      const rawAmt = Number(
+        String(prod.PRODUCT_AMOUNT ?? prod.product_amount ?? '').replace(/[^0-9.]/g, '')
+      );
+      if (!rawId || !rawName || !Number.isFinite(rawAmt) || rawAmt <= 0) continue;
+      if (seenIds.has(rawId)) continue;
+      seenIds.add(rawId);
+
+      const hasExplicitDirect = /\bdirect\b/i.test(rawName);
+      const isNonDirectName = NON_DIRECT_PLAN_PATTERN.test(rawName);
+      // On Clubkonnect, numeric IDs ending strictly in ".0" (e.g. 500.0, 1000.0, 2000.0) are SME / Data Share
+      const isLegacySmeCode = /^\d+\.0$/.test(rawId) && !hasExplicitDirect;
+      const isDirect = hasExplicitDirect || (!isNonDirectName && !isLegacySmeCode);
+
+      parsedAll.push({
+        id: rawId,
+        telco: netName,
+        label: cleanDataPlanLabel(rawName, netName),
+        rawName,
+        wholesaleNgn: Math.round(rawAmt),
+        priceNgn: computeRetailDataPriceNgn(rawAmt),
+        isDirect,
+      });
+    }
+
+    const directPlans = parsedAll.filter((p) => p.isDirect);
+    // Serve Direct plans across all 4 Nigerian networks (MTN, Airtel, Glo, 9mobile) so customers receive official carrier activation SMS
+    const chosen = directPlans.length > 0 ? directPlans : parsedAll;
+
+    chosen.sort((a, b) => a.priceNgn - b.priceNgn);
+    plansByNetwork[netName] = chosen.slice(0, 24);
+  }
+
+  dataPlansCache = {
+    fetchedAt: Date.now(),
+    plansByNetwork,
+  };
+
+  return plansByNetwork[normalizedTelco] || [];
 }
 
 export function buildClubkonnectRequestId(): string {
@@ -328,14 +523,16 @@ export async function executeClubkonnectPurchase(
     params.set('Amount', String(Math.round(input.amountNgn)));
     params.set('MobileNumber', phone);
     fulfillmentLabel = 'Airtime Reference';
-    subtitle = `${input.telco || 'Mobile'} airtime delivered`;
+    subtitle = `${input.telco || 'Mobile'} direct airtime delivered`;
   } else if (input.mode === 'data') {
     const mobileNetwork = CLUBKONNECT_NETWORK_CODES[input.telco || 'MTN'];
     if (!mobileNetwork) {
       throw new Error('Unsupported Nigerian mobile network selected.');
     }
+    const explicitCode = (input.dataPlanCode || '').trim();
     const bundleKey = (input.bundleId || '1gb').trim().toLowerCase();
     const dataPlan =
+      explicitCode ||
       DEFAULT_DATA_PLAN_CODES[mobileNetwork]?.[bundleKey] ||
       DEFAULT_DATA_PLAN_CODES['01'][bundleKey];
     if (!dataPlan) {
@@ -346,7 +543,7 @@ export async function executeClubkonnectPurchase(
     params.set('DataPlan', dataPlan);
     params.set('MobileNumber', phone);
     fulfillmentLabel = 'Data Plan Reference';
-    subtitle = `${input.telco || 'Mobile'} data plan activated`;
+    subtitle = `${input.telco || 'Mobile'} direct data plan activated`;
   } else if (input.mode === 'betting') {
     const providerKey = (input.bettingProviderId || '').trim().toLowerCase();
     const bettingCompany = CLUBKONNECT_BETTING_COMPANIES[providerKey];

@@ -134,6 +134,7 @@ import {
   issuePasswordResetOtp,
   issueTierEmailOtp,
   resolveEmailTier,
+  sendServicePurchaseNotificationEmail,
   sendStaffInviteEmail,
   sendStaffLoginNotificationEmail,
   sendStaffWelcomeEmail,
@@ -202,6 +203,7 @@ import {
   CLUBKONNECT_CABLE_PACKAGES,
   CLUBKONNECT_DISCOS,
   executeClubkonnectPurchase,
+  fetchClubkonnectDataPlans,
   getClubkonnectConfigStatus,
   getClubkonnectWalletBalance,
   normalizeNigerianPhone,
@@ -5577,6 +5579,59 @@ async function startServer() {
     });
   });
 
+  // Live Nigerian Direct data bundle plans per network (MTN strictly Direct plans, never SME Data Share)
+  app.get('/api/services/vtu/data-plans', async (req, res) => {
+    res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
+    const rawTelco = typeof req.query?.telco === 'string' ? req.query.telco.trim() : 'MTN';
+    const telco = VTU_NETWORKS.has(rawTelco) ? rawTelco : 'MTN';
+    const ckStatus = getClubkonnectConfigStatus();
+
+    const fallbackPlans = Object.entries(VTU_DATA_BUNDLES).map(([id, spec]) => ({
+      id,
+      telco,
+      label: spec.label,
+      priceNgn: spec.priceNgn,
+      isDirect: true,
+    }));
+
+    if (!ckStatus.configured) {
+      res.status(200).json({
+        configured: false,
+        telco,
+        planType: 'Direct',
+        plans: fallbackPlans,
+      });
+      return;
+    }
+
+    try {
+      const livePlans = await fetchClubkonnectDataPlans(telco);
+      res.status(200).json({
+        configured: true,
+        telco,
+        planType: 'Direct',
+        plans:
+          livePlans.length > 0
+            ? livePlans.map((p) => ({
+                id: p.id,
+                telco: p.telco,
+                label: p.label,
+                priceNgn: p.priceNgn,
+                isDirect: p.isDirect,
+              }))
+            : fallbackPlans,
+      });
+    } catch (err) {
+      console.error('[Clubkonnect] Failed to fetch live data plans:', err);
+      res.status(200).json({
+        configured: true,
+        telco,
+        planType: 'Direct',
+        plans: fallbackPlans,
+      });
+    }
+  });
+
   app.post('/api/services/vtu/purchase', async (req, res) => {
     const authUser = await verifyFirebaseBearerToken(req);
     if (!authUser) {
@@ -5625,9 +5680,10 @@ async function startServer() {
     let amountNgn = 0;
     let title = '';
     let targetLabel = '';
+    let resolvedDataPlanCode: string | undefined;
     const telco = typeof req.body?.telco === 'string' ? req.body.telco.trim() : 'MTN';
-    const bundleId =
-      typeof req.body?.bundleId === 'string' ? req.body.bundleId.trim().toLowerCase() : '';
+    const rawBundleId = typeof req.body?.bundleId === 'string' ? req.body.bundleId.trim() : '';
+    const bundleId = rawBundleId.toLowerCase();
     const rawPhone = typeof req.body?.phone === 'string' ? req.body.phone.trim() : '';
     const normalizedPhone = rawPhone ? normalizeNigerianPhone(rawPhone) : '08011111111';
     const billProviderId =
@@ -5678,13 +5734,28 @@ async function startServer() {
         res.status(400).json({ error: 'Enter a valid Nigerian phone number (e.g. 08031234567).' });
         return;
       }
-      const bundle = VTU_DATA_BUNDLES[bundleId];
-      if (!bundle) {
-        res.status(400).json({ error: 'Select a valid data bundle plan.' });
+      const livePlans = await fetchClubkonnectDataPlans(telco).catch(() => []);
+      const matchedLive = livePlans.find(
+        (p) => p.id === rawBundleId || p.id.toLowerCase() === bundleId
+      );
+      if (matchedLive) {
+        amountNgn = matchedLive.priceNgn;
+        title = `${telco} Data · ${matchedLive.label}`;
+        resolvedDataPlanCode = matchedLive.id;
+      } else if (livePlans.length > 0) {
+        res.status(400).json({
+          error: `Please select a current ${telco} Direct data plan and try again.`,
+        });
         return;
+      } else {
+        const bundle = VTU_DATA_BUNDLES[bundleId];
+        if (!bundle) {
+          res.status(400).json({ error: 'Select a valid data bundle plan.' });
+          return;
+        }
+        amountNgn = bundle.priceNgn;
+        title = `${telco} Data · ${bundle.label}`;
       }
-      amountNgn = bundle.priceNgn;
-      title = `${telco} Data · ${bundle.label}`;
       targetLabel = normalizedPhone;
     } else if (mode === 'betting') {
       const providerName = VTU_BETTING_NAMES[bettingProviderId];
@@ -5763,6 +5834,7 @@ async function startServer() {
         requestId,
         telco,
         bundleId,
+        dataPlanCode: resolvedDataPlanCode,
         phone: normalizedPhone,
         billProviderId,
         billAccountNumber,
@@ -5792,6 +5864,20 @@ async function startServer() {
       console.log(
         `[Clubkonnect] Delivered ${mode} order ${requestId} (₦${amountNgn}) for user ${authUser.uid}.`
       );
+      if (authUser.email) {
+        void sendServicePurchaseNotificationEmail({
+          to: authUser.email,
+          title,
+          subtitle: result.subtitle,
+          targetLabel,
+          amountNgn,
+          reference: result.providerRef || requestId,
+          token: result.meterToken || null,
+          units: result.units || null,
+        }).catch((mailErr) => {
+          console.error('[Clubkonnect] Purchase receipt email failed:', mailErr);
+        });
+      }
       res.status(201).json({
         orderId: requestId,
         provider: 'clubkonnect',
@@ -6013,6 +6099,18 @@ async function startServer() {
       console.log(
         `[eSIMAccess] Delivered Travel eSIM ${selectedPkg.packageCode} (${orderId}) for user ${authUser.uid}.`
       );
+      if (authUser.email) {
+        void sendServicePurchaseNotificationEmail({
+          to: authUser.email,
+          title,
+          subtitle: `${selectedPkg.locationName} · ${planLabel} (${deviceType})`,
+          targetLabel: `${selectedPkg.locationName} · ${deviceType}`,
+          amountNgn: Math.round(costKobo / 100),
+          reference: provisioned.orderNo || orderId,
+        }).catch((mailErr) => {
+          console.error('[eSIMAccess] Purchase receipt email failed:', mailErr);
+        });
+      }
       res.status(201).json({
         orderId,
         provider: 'esimaccess',

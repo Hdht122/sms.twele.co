@@ -1858,9 +1858,31 @@ export default function App() {
       target: ord.status === 'active' ? ('inbox' as const) : ('history' as const),
       channelId: ord.channelId,
     })),
+    ...walletTransactions
+      .filter((tx) => tx.kind === 'bill' || (tx.kind === 'deposit' && tx.status === 'success'))
+      .slice(0, 12)
+      .map((tx) => {
+        const isDeposit = tx.kind === 'deposit';
+        const isRefunded = tx.status === 'refunded';
+        return {
+          id: `tx-${tx.id}`,
+          title: isDeposit
+            ? `Wallet Credited · +${formatNaira(tx.amountKobo)}`
+            : isRefunded
+              ? `Refunded: ${tx.title}`
+              : `${tx.title} Delivered`,
+          subtitle: isDeposit
+            ? `${tx.title} • ${tx.reference}`
+            : `${tx.subtitle} • ${formatNaira(tx.amountKobo)}`,
+          timestamp: tx.createdAt,
+          tsMs: new Date(tx.createdAt).getTime() || 0,
+          target: 'history' as const,
+          channelId: undefined as string | undefined,
+        };
+      }),
   ]
     .sort((a, b) => b.tsMs - a.tsMs)
-    .slice(0, 12);
+    .slice(0, 16);
 
   const unreadNotificationsCount = notifications.filter((n) => n.tsMs > lastSeenNotifMs).length;
 
@@ -2011,7 +2033,7 @@ export default function App() {
 
               {notifications.length === 0 ? (
                 <div className="px-4 py-8 text-center text-xs text-slate-500">
-                  No notifications yet. Incoming OTP codes and number activity will appear here.
+                  No notifications yet. Airtime, data, deposits, and incoming OTP alerts will appear here.
                 </div>
               ) : (
                 <div className="max-h-80 overflow-y-auto divide-y divide-slate-100">

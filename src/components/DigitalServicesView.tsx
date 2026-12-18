@@ -363,6 +363,10 @@ export function DigitalServicesView({
   const [phoneInput, setPhoneInput] = useState('');
   const [airtimeNgn, setAirtimeNgn] = useState<number>(1000);
   const [selectedBundleId, setSelectedBundleId] = useState(DATA_BUNDLES[2].id);
+  const [liveDataPlansByTelco, setLiveDataPlansByTelco] = useState<
+    Record<string, Array<{ id: string; label: string; priceNgn: number; isDirect?: boolean }>>
+  >({});
+  const [isLoadingDataPlans, setIsLoadingDataPlans] = useState(false);
   const [billProviderId, setBillProviderId] = useState(BILL_PROVIDERS[0].id);
   const [billAccountNumber, setBillAccountNumber] = useState('');
   const [billMeterType, setBillMeterType] = useState<'01' | '02'>('01');
@@ -415,6 +419,45 @@ export function DigitalServicesView({
   const [latestReceipt, setLatestReceipt] = useState<DigitalPurchaseReceipt | null>(null);
   const [revealedCards, setRevealedCards] = useState<Record<string, boolean>>({});
   const [copiedId, setCopiedId] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (activeService !== 'airtime-bills' || billMode !== 'data') return;
+    const cached = liveDataPlansByTelco[telco];
+    if (cached && cached.length > 0) {
+      if (!cached.some((p) => p.id === selectedBundleId)) {
+        setSelectedBundleId(cached[0].id);
+      }
+      return;
+    }
+    let active = true;
+    setIsLoadingDataPlans(true);
+    fetch(`/api/services/vtu/data-plans?telco=${encodeURIComponent(telco)}`, {
+      cache: 'no-store',
+    })
+      .then((r) => (r.ok ? r.json() : null))
+      .then(
+        (
+          data: {
+            plans?: Array<{ id: string; label: string; priceNgn: number; isDirect?: boolean }>;
+          } | null
+        ) => {
+          if (!active || !data || !Array.isArray(data.plans) || data.plans.length === 0) return;
+          setLiveDataPlansByTelco((prev) => ({ ...prev, [telco]: data.plans! }));
+          setSelectedBundleId((prevId) =>
+            data.plans!.some((p) => p.id === prevId) ? prevId : data.plans![0].id
+          );
+        }
+      )
+      .catch(() => {
+        // Keep fallback plans if offline
+      })
+      .finally(() => {
+        if (active) setIsLoadingDataPlans(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [activeService, billMode, telco, liveDataPlansByTelco, selectedBundleId]);
 
   useEffect(() => {
     if (activeService !== 'travel-esim' || !servicesStatus?.esim_gateway?.configured) {
@@ -520,7 +563,12 @@ export function DigitalServicesView({
       .sort((a, b) => a.name.localeCompare(b.name));
   })();
 
-  const selectedBundle = DATA_BUNDLES.find((b) => b.id === selectedBundleId) || DATA_BUNDLES[0];
+  const effectiveDataBundles =
+    liveDataPlansByTelco[telco] && liveDataPlansByTelco[telco].length > 0
+      ? liveDataPlansByTelco[telco]
+      : DATA_BUNDLES;
+  const selectedBundle =
+    effectiveDataBundles.find((b) => b.id === selectedBundleId) || effectiveDataBundles[0];
   const selectedBillProvider =
     BILL_PROVIDERS.find((p) => p.id === billProviderId) || BILL_PROVIDERS[0];
   const selectedBettingProvider = getBettingProvider(bettingProviderId);
@@ -583,18 +631,19 @@ export function DigitalServicesView({
 
   const isComingSoonService = (() => {
     if (activeService === 'airtime-bills') return false;
-    const avail = servicesStatus?.serviceAvailability;
+    if (!servicesStatus) return false;
+    const avail = servicesStatus.serviceAvailability;
     if (avail && typeof avail[activeService] === 'boolean') {
       return !avail[activeService];
     }
     if (activeService === 'game-topup' || activeService === 'gift-card') {
-      return servicesStatus?.gift_card_gateway?.configured !== true;
+      return servicesStatus.gift_card_gateway?.configured !== true;
     }
     if (activeService === 'virtual-card') {
-      return servicesStatus?.virtual_card_gateway?.configured !== true;
+      return servicesStatus.virtual_card_gateway?.configured !== true;
     }
     if (activeService === 'travel-esim') {
-      return servicesStatus?.esim_gateway?.configured !== true;
+      return servicesStatus.esim_gateway?.configured !== true;
     }
     return true;
   })();
@@ -715,7 +764,7 @@ export function DigitalServicesView({
         payload = {
           mode: billMode,
           telco,
-          bundleId: selectedBundleId,
+          bundleId: selectedBundle.id,
           phone: phoneInput.trim(),
           billProviderId,
           billAccountNumber: billAccountNumber.trim(),
@@ -852,7 +901,16 @@ export function DigitalServicesView({
       setReceipts((prev) => [newReceipt, ...prev]);
       playSuccessDing();
       onOrderCompleted?.();
-      onCopyToast(`${newReceipt.title} completed`);
+      try {
+        window.scrollTo({ top: 0, behavior: 'smooth' });
+      } catch {
+        // Ignore scroll errors
+      }
+      onCopyToast(
+        newReceipt.targetLabel
+          ? `${newReceipt.title} delivered to ${newReceipt.targetLabel}`
+          : `${newReceipt.title} delivered`
+      );
     } catch (err) {
       setError(
         toUserFriendlyError(err, 'Unable to complete purchase right now. Please try again.')
@@ -945,33 +1003,22 @@ export function DigitalServicesView({
         </div>
       </div>
 
-      {isComingSoonService && (
-        <section className="bg-amber-50 border border-amber-200 rounded-3xl p-4 flex items-start gap-3">
-          <div className="w-9 h-9 rounded-xl bg-amber-100 text-amber-700 flex items-center justify-center shrink-0">
-            <Clock className="w-4 h-4" />
-          </div>
-          <div className="space-y-1">
-            <div className="text-sm font-bold text-amber-950">
-              {activeMeta.title} is launching soon
-            </div>
-            <p className="text-xs text-amber-800 leading-relaxed">
-              Browse available plans and pricing below. Checkout is paused while we finalize our issuing partner — your wallet will not be charged.
-            </p>
-          </div>
-        </section>
-      )}
-
-      {/* Latest Purchase Success Banner */}
+      {/* Latest Purchase Delivery Notification Banner */}
       {latestReceipt && latestReceipt.kind === activeService && (
-        <section className="bg-emerald-50 border border-emerald-200 rounded-3xl p-4 space-y-3">
+        <section className="bg-emerald-50 border border-emerald-200 rounded-3xl p-4 space-y-3 shadow-xs">
           <div className="flex items-start gap-2.5">
             <CheckCircle2 className="w-5 h-5 text-emerald-600 shrink-0 mt-0.5" />
             <div className="min-w-0 flex-1">
-              <div className="text-sm font-bold text-emerald-950">{latestReceipt.title}</div>
-              <div className="text-xs text-emerald-800">{latestReceipt.subtitle}</div>
-              <div className="text-[11px] font-mono text-emerald-700 mt-0.5 truncate">
-                {latestReceipt.targetLabel}
+              <div className="text-[10px] font-bold uppercase tracking-wider text-emerald-700">
+                Delivered Successfully · {formatNaira(latestReceipt.costCents)}
               </div>
+              <div className="text-sm font-bold text-emerald-950 mt-0.5">{latestReceipt.title}</div>
+              <div className="text-xs text-emerald-800">{latestReceipt.subtitle}</div>
+              {latestReceipt.targetLabel && (
+                <div className="text-[11px] font-mono text-emerald-700 mt-0.5 truncate">
+                  Recipient: {latestReceipt.targetLabel}
+                </div>
+              )}
             </div>
             <button
               type="button"
@@ -1310,31 +1357,59 @@ export function DigitalServicesView({
                   </div>
                 ) : (
                   <div>
-                    <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-400 mb-2">
-                      Select Data Plan
-                    </label>
-                    <div className="grid grid-cols-2 gap-2">
-                      {DATA_BUNDLES.map((bundle) => {
-                        const active = bundle.id === selectedBundleId;
-                        return (
-                          <button
-                            key={bundle.id}
-                            type="button"
-                            onClick={() => setSelectedBundleId(bundle.id)}
-                            className={`p-3 rounded-2xl border text-left transition-colors cursor-pointer ${
-                              active
-                                ? 'border-[#7C3AED] bg-[#F5F3FF]'
-                                : 'border-slate-200 bg-slate-50 hover:border-[#DDD6FE]'
-                            }`}
-                          >
-                            <div className="text-xs font-bold text-slate-900">{bundle.label}</div>
-                            <div className="text-xs font-mono font-bold text-[#7C3AED] tabular-nums mt-0.5">
-                              ₦{bundle.priceNgn.toLocaleString('en-NG')}
-                            </div>
-                          </button>
-                        );
-                      })}
+                    <div className="flex items-center justify-between gap-2 mb-2">
+                      <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-400">
+                        Select Data Plan
+                      </label>
+                      <span
+                        className={`text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded-md border ${
+                          telco === 'MTN'
+                            ? 'bg-amber-50 text-amber-800 border-amber-200'
+                            : telco === 'Airtel'
+                              ? 'bg-red-50 text-red-700 border-red-200'
+                              : telco === 'Glo'
+                                ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                                : 'bg-lime-50 text-lime-800 border-lime-200'
+                        }`}
+                      >
+                        {telco} Direct Plan
+                      </span>
                     </div>
+                    {isLoadingDataPlans && !liveDataPlansByTelco[telco] ? (
+                      <div className="grid grid-cols-2 gap-2">
+                        {[0, 1, 2, 3].map((idx) => (
+                          <div
+                            key={idx}
+                            className="h-[62px] rounded-2xl border border-slate-200 bg-slate-100 animate-pulse"
+                          />
+                        ))}
+                      </div>
+                    ) : (
+                      <div className="grid grid-cols-2 gap-2 max-h-[300px] overflow-y-auto pr-0.5">
+                        {effectiveDataBundles.map((bundle) => {
+                          const active = bundle.id === selectedBundle.id;
+                          return (
+                            <button
+                              key={bundle.id}
+                              type="button"
+                              onClick={() => setSelectedBundleId(bundle.id)}
+                              className={`p-3 rounded-2xl border text-left transition-colors cursor-pointer ${
+                                active
+                                  ? 'border-[#7C3AED] bg-[#F5F3FF]'
+                                  : 'border-slate-200 bg-slate-50 hover:border-[#DDD6FE]'
+                              }`}
+                            >
+                              <div className="text-xs font-bold text-slate-900 leading-snug">
+                                {bundle.label}
+                              </div>
+                              <div className="text-xs font-mono font-bold text-[#7C3AED] tabular-nums mt-0.5">
+                                ₦{bundle.priceNgn.toLocaleString('en-NG')}
+                              </div>
+                            </button>
+                          );
+                        })}
+                      </div>
+                    )}
                   </div>
                 )}
               </>
