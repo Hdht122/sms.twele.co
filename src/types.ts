@@ -68,6 +68,7 @@ export interface OrderRecord {
   address: string;
   rentalMode: RentalMode;
   costCents: number;
+  customerPriceNgn?: number;
   markupKobo?: number;
   wholesaleKobo?: number;
   status: 'active' | 'completed' | 'refunded' | 'pending_owner_approval' | 'rejected_by_owner';
@@ -112,6 +113,7 @@ export interface SupportTicket {
   targetCountries?: string | null;
   status: 'open' | 'in_review' | 'resolved';
   adminReply?: string | null;
+  adminReplyByName?: string | null;
   createdAt: string;
 }
 

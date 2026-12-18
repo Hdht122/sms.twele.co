@@ -100,9 +100,25 @@ export function FundWalletModal({
 
   // Paystack NGN Instant checkout inside Nigeria deposit view
   const [showPaystack, setShowPaystack] = useState(false);
+  const [paystackChannel, setPaystackChannel] = useState<'bank_transfer' | 'card'>('bank_transfer');
   const [amountNaira, setAmountNaira] = useState<string>('5000');
   const [isInitiatingPaystack, setIsInitiatingPaystack] = useState(false);
   const [paystackError, setPaystackError] = useState<string | null>(null);
+  const [directBankTransfer, setDirectBankTransfer] = useState<{
+    reference: string;
+    amount: number;
+    bankName: string;
+    accountNumber: string;
+    accountName: string;
+    expiresAt: string | null;
+  } | null>(null);
+  const [copiedDirectBankAccount, setCopiedDirectBankAccount] = useState(false);
+  const [isVerifyingBankTransfer, setIsVerifyingBankTransfer] = useState(false);
+  const [isBankTransferCredited, setIsBankTransferCredited] = useState(false);
+  const [bankTransferStatus, setBankTransferStatus] = useState<{
+    tone: 'info' | 'success' | 'error';
+    text: string;
+  } | null>(null);
 
   // Crypto Transfer (Global • 24/7 • Instant) — Strictly 3 verified coins: USDC, USDT, LTC (BTC removed)
   const [selectedCryptoCoin, setSelectedCryptoCoin] = useState<CryptoCoinId>('usdc');
@@ -155,6 +171,10 @@ export function FundWalletModal({
       setMethod('select');
       setAccountError(null);
       setPaystackError(null);
+      setDirectBankTransfer(null);
+      setCopiedDirectBankAccount(false);
+      setIsBankTransferCredited(false);
+      setBankTransferStatus(null);
       setCryptoError(null);
       setGeneratedDeposit(null);
       setCryptoQrDataUrl(null);
@@ -209,6 +229,75 @@ export function FundWalletModal({
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [isOpen, onClose]);
+
+  // Auto-check Paystack Bank Transfer every 5 seconds & immediately when user returns from bank app
+  useEffect(() => {
+    if (!isOpen || !directBankTransfer?.reference || isBankTransferCredited) return;
+
+    let cancelled = false;
+    let inFlight = false;
+    const ref = directBankTransfer.reference;
+    const expectedAmount = directBankTransfer.amount;
+
+    const checkTransfer = async () => {
+      if (cancelled || inFlight) return;
+      if (typeof document !== 'undefined' && document.visibilityState !== 'visible') return;
+      inFlight = true;
+      try {
+        const { res, data } = await authedFetchJson<{
+          credited?: boolean;
+          amount?: number;
+          message?: string;
+        }>('/api/paystack/verify', {
+          method: 'POST',
+          body: JSON.stringify({ reference: ref }),
+        });
+
+        if (!cancelled && res.ok && data?.credited) {
+          setIsBankTransferCredited(true);
+          playSuccessDing();
+          const amt = Number(data.amount ?? expectedAmount);
+          setBankTransferStatus({
+            tone: 'success',
+            text:
+              data.message ||
+              `₦${amt.toLocaleString('en-NG')} has been confirmed and credited to your wallet!`,
+          });
+          onDepositActivity?.();
+        }
+      } catch {
+        // Silent retry on next tick or user return
+      } finally {
+        inFlight = false;
+      }
+    };
+
+    const intervalId = window.setInterval(() => {
+      void checkTransfer();
+    }, 5_000);
+
+    const handleVisibilityOrFocus = () => {
+      if (document.visibilityState === 'visible') {
+        void checkTransfer();
+      }
+    };
+
+    document.addEventListener('visibilitychange', handleVisibilityOrFocus);
+    window.addEventListener('focus', handleVisibilityOrFocus);
+
+    return () => {
+      cancelled = true;
+      window.clearInterval(intervalId);
+      document.removeEventListener('visibilitychange', handleVisibilityOrFocus);
+      window.removeEventListener('focus', handleVisibilityOrFocus);
+    };
+  }, [
+    isOpen,
+    directBankTransfer?.reference,
+    directBankTransfer?.amount,
+    isBankTransferCredited,
+    onDepositActivity,
+  ]);
 
   if (!isOpen) return null;
 
@@ -332,22 +421,55 @@ export function FundWalletModal({
     }
   };
 
-  const handlePaystackCheckout = async () => {
+  const handlePaystackCheckout = async (channelOverride?: 'bank_transfer' | 'card') => {
     if (!isValidNaira || isInitiatingPaystack) return;
+    const selectedChannel = channelOverride ?? paystackChannel;
+    primeNotificationAudio();
     setPaystackError(null);
+    setBankTransferStatus(null);
     setIsInitiatingPaystack(true);
 
     try {
       const { res, data } = await authedFetchJson<{
+        mode?: 'bank_transfer' | 'checkout';
         authorization_url?: string;
+        reference?: string;
+        amount?: number;
+        bankName?: string;
+        accountNumber?: string;
+        accountName?: string;
+        expiresAt?: string | null;
         error?: string;
       }>('/api/paystack/initialize', {
         method: 'POST',
-        body: JSON.stringify({ amount: parsedNaira }),
+        body: JSON.stringify({
+          amount: parsedNaira,
+          channels: [selectedChannel],
+          paymentMethod: selectedChannel,
+        }),
       });
 
-      if (!res.ok || !data?.authorization_url) {
+      if (!res.ok || !data) {
         throw new Error(data?.error || 'Unable to start instant deposit right now.');
+      }
+
+      if (data.mode === 'bank_transfer' && data.accountNumber && data.reference) {
+        setIsBankTransferCredited(false);
+        setDirectBankTransfer({
+          reference: data.reference,
+          amount: Number(data.amount ?? parsedNaira),
+          bankName: data.bankName || 'Wema Bank',
+          accountNumber: data.accountNumber,
+          accountName: data.accountName || 'Paystack - Twele SMS',
+          expiresAt: data.expiresAt ?? null,
+        });
+        setIsInitiatingPaystack(false);
+        onDepositActivity?.();
+        return;
+      }
+
+      if (!data.authorization_url) {
+        throw new Error(data.error || 'Unable to start instant deposit right now.');
       }
 
       const checkoutUrl = new URL(data.authorization_url);
@@ -361,6 +483,69 @@ export function FundWalletModal({
         toUserFriendlyError(err, 'Unable to connect to instant checkout right now.')
       );
       setIsInitiatingPaystack(false);
+    }
+  };
+
+  const handleCopyDirectBankAccount = async () => {
+    if (!directBankTransfer?.accountNumber) return;
+    try {
+      await navigator.clipboard.writeText(directBankTransfer.accountNumber);
+      setCopiedDirectBankAccount(true);
+      window.setTimeout(() => setCopiedDirectBankAccount(false), 2000);
+    } catch {
+      // Ignore clipboard restrictions
+    }
+  };
+
+  const handleConfirmBankTransferSent = async () => {
+    if (!directBankTransfer?.reference || isVerifyingBankTransfer) return;
+    setIsVerifyingBankTransfer(true);
+    setBankTransferStatus(null);
+
+    try {
+      const { res, data } = await authedFetchJson<{
+        credited?: boolean;
+        alreadyProcessed?: boolean;
+        amount?: number;
+        message?: string;
+        error?: string;
+      }>('/api/paystack/verify', {
+        method: 'POST',
+        body: JSON.stringify({ reference: directBankTransfer.reference }),
+      });
+
+      if (!res.ok) {
+        throw new Error(data?.error || 'Unable to verify your transfer right now.');
+      }
+
+      if (data?.credited) {
+        setIsBankTransferCredited(true);
+        playSuccessDing();
+        setBankTransferStatus({
+          tone: 'success',
+          text:
+            data.message ||
+            `₦${directBankTransfer.amount.toLocaleString('en-NG')} has been credited to your wallet!`,
+        });
+        onDepositActivity?.();
+      } else {
+        setBankTransferStatus({
+          tone: 'info',
+          text:
+            data?.message ||
+            'We have not received confirmation from your bank yet. Please wait 30–60 seconds and tap again.',
+        });
+      }
+    } catch (err) {
+      setBankTransferStatus({
+        tone: 'error',
+        text: toUserFriendlyError(
+          err,
+          'Unable to check transfer confirmation right now. Please try again.'
+        ),
+      });
+    } finally {
+      setIsVerifyingBankTransfer(false);
     }
   };
 
@@ -740,79 +925,270 @@ export function FundWalletModal({
                       </div>
                     </div>
 
-                    <div className="grid grid-cols-4 gap-2">
-                      {QUICK_NGN_CHIPS.map((amt) => {
-                        const active = parsedNaira === amt;
-                        return (
+                    {directBankTransfer ? (
+                      <div className="space-y-3.5">
+                        <div className="bg-gradient-to-br from-[#4C1D95] via-[#6D28D9] to-[#7C3AED] rounded-2xl p-4 text-white space-y-3.5 shadow-md shadow-purple-500/20">
+                          <div className="flex items-center justify-between gap-2">
+                            <div>
+                              <span className="text-[10px] font-bold uppercase tracking-wider text-purple-200 block">
+                                Bank Name
+                              </span>
+                              <span className="text-sm font-bold text-white">
+                                {directBankTransfer.bankName}
+                              </span>
+                            </div>
+                            <span className="px-2.5 py-1 rounded-lg bg-white/15 text-[11px] font-bold text-white">
+                              Bank Transfer
+                            </span>
+                          </div>
+
+                          <div className="bg-white/10 rounded-xl p-3 flex items-center justify-between gap-2">
+                            <div className="min-w-0">
+                              <span className="text-[10px] font-bold uppercase tracking-wider text-purple-200 block">
+                                Account Number
+                              </span>
+                              <div className="font-mono text-2xl font-bold tracking-wider tabular-nums text-white">
+                                {directBankTransfer.accountNumber}
+                              </div>
+                            </div>
+                            <button
+                              type="button"
+                              onClick={() => void handleCopyDirectBankAccount()}
+                              className="min-h-[40px] px-3 py-2 rounded-xl bg-white text-[#6D28D9] text-xs font-bold flex items-center gap-1.5 shrink-0 hover:bg-purple-50 cursor-pointer transition-colors"
+                            >
+                              {copiedDirectBankAccount ? (
+                                <>
+                                  <Check className="w-3.5 h-3.5 text-emerald-600" />
+                                  <span>Copied</span>
+                                </>
+                              ) : (
+                                <>
+                                  <Copy className="w-3.5 h-3.5" />
+                                  <span>Copy Account Number</span>
+                                </>
+                              )}
+                            </button>
+                          </div>
+
+                          <div className="pt-2 border-t border-white/15 space-y-1.5 text-xs">
+                            <div className="flex items-center justify-between gap-2">
+                              <span className="text-purple-100">Account Name</span>
+                              <span className="font-semibold text-right truncate max-w-[65%]">
+                                {directBankTransfer.accountName}
+                              </span>
+                            </div>
+                            <div className="flex items-center justify-between gap-2">
+                              <span className="text-purple-100">Exact Amount</span>
+                              <span className="font-mono font-bold text-sm tabular-nums text-white">
+                                ₦{directBankTransfer.amount.toLocaleString('en-NG')}
+                              </span>
+                            </div>
+                          </div>
+                        </div>
+
+                        <p className="text-[11px] text-slate-600 leading-relaxed text-center">
+                          Transfer exactly{' '}
+                          <span className="font-bold text-slate-900">
+                            ₦{directBankTransfer.amount.toLocaleString('en-NG')}
+                          </span>{' '}
+                          from your bank app to the account above, then tap the button below.
+                        </p>
+
+                        {!isBankTransferCredited && (
+                          <div className="flex items-center justify-center gap-2 text-[11px] font-medium text-[#6D28D9] bg-purple-50/80 border border-purple-200/70 rounded-xl px-3 py-2">
+                            <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" />
+                            <span>
+                              Listening for your transfer — wallet credits automatically once
+                              confirmed
+                            </span>
+                          </div>
+                        )}
+
+                        {bankTransferStatus && (
+                          <div
+                            className={`p-3 rounded-xl text-xs font-medium border ${
+                              bankTransferStatus.tone === 'success'
+                                ? 'bg-emerald-50 border-emerald-200 text-emerald-800'
+                                : bankTransferStatus.tone === 'error'
+                                  ? 'bg-red-50 border-red-200 text-red-700'
+                                  : 'bg-amber-50 border-amber-200 text-amber-900'
+                            }`}
+                          >
+                            {bankTransferStatus.text}
+                          </div>
+                        )}
+
+                        {isBankTransferCredited ? (
                           <button
-                            key={amt}
+                            type="button"
+                            onClick={onClose}
+                            className="w-full min-h-[48px] py-3.5 px-4 text-sm font-bold text-white bg-emerald-600 hover:bg-emerald-700 rounded-2xl shadow-md shadow-emerald-500/20 flex items-center justify-center gap-2 cursor-pointer transition-colors"
+                          >
+                            <Check className="w-4 h-4" />
+                            <span>Deposit Credited — Done</span>
+                          </button>
+                        ) : (
+                          <>
+                            <button
+                              type="button"
+                              disabled={isVerifyingBankTransfer}
+                              onClick={() => void handleConfirmBankTransferSent()}
+                              className="w-full min-h-[48px] py-3.5 px-4 text-sm font-bold text-white bg-emerald-600 hover:bg-emerald-700 disabled:opacity-60 rounded-2xl shadow-md shadow-emerald-500/20 flex items-center justify-center gap-2 cursor-pointer transition-colors"
+                            >
+                              {isVerifyingBankTransfer ? (
+                                <>
+                                  <Loader2 className="w-4 h-4 animate-spin" />
+                                  <span>Checking Transfer...</span>
+                                </>
+                              ) : (
+                                <>
+                                  <Check className="w-4 h-4" />
+                                  <span>I have sent the money</span>
+                                </>
+                              )}
+                            </button>
+
+                            <button
+                              type="button"
+                              disabled={isVerifyingBankTransfer}
+                              onClick={() => {
+                                setDirectBankTransfer(null);
+                                setIsBankTransferCredited(false);
+                                setBankTransferStatus(null);
+                                setPaystackError(null);
+                              }}
+                              className="w-full py-2 text-xs font-semibold text-slate-500 hover:text-slate-800 cursor-pointer"
+                            >
+                              Change amount or payment method
+                            </button>
+                          </>
+                        )}
+                      </div>
+                    ) : (
+                      <>
+                        {/* Payment Channel Selector */}
+                        <div className="grid grid-cols-2 gap-2 p-1 bg-slate-100 rounded-xl">
+                          <button
                             type="button"
                             disabled={isInitiatingPaystack}
                             onClick={() => {
+                              setPaystackChannel('bank_transfer');
                               setPaystackError(null);
-                              setAmountNaira(String(amt));
                             }}
-                            className={`min-h-[44px] py-2 px-1.5 text-xs font-mono font-bold tabular-nums rounded-xl border transition-colors cursor-pointer ${
-                              active
-                                ? 'bg-[#7C3AED] border-[#7C3AED] text-white'
-                                : 'bg-slate-50 border-slate-200 text-slate-800 hover:border-slate-300'
+                            className={`min-h-[40px] px-3 py-2 rounded-lg text-xs font-bold flex items-center justify-center gap-1.5 cursor-pointer transition-colors ${
+                              paystackChannel === 'bank_transfer'
+                                ? 'bg-white text-[#7C3AED] shadow-xs'
+                                : 'text-slate-600 hover:text-slate-900'
                             }`}
                           >
-                            ₦{amt.toLocaleString('en-NG')}
+                            <Landmark className="w-3.5 h-3.5 shrink-0" />
+                            <span>Bank Transfer</span>
                           </button>
-                        );
-                      })}
-                    </div>
+                          <button
+                            type="button"
+                            disabled={isInitiatingPaystack}
+                            onClick={() => {
+                              setPaystackChannel('card');
+                              setPaystackError(null);
+                            }}
+                            className={`min-h-[40px] px-3 py-2 rounded-lg text-xs font-bold flex items-center justify-center gap-1.5 cursor-pointer transition-colors ${
+                              paystackChannel === 'card'
+                                ? 'bg-white text-[#7C3AED] shadow-xs'
+                                : 'text-slate-600 hover:text-slate-900'
+                            }`}
+                          >
+                            <ShieldCheck className="w-3.5 h-3.5 shrink-0" />
+                            <span>Card</span>
+                          </button>
+                        </div>
 
-                    <div>
-                      <label
-                        htmlFor="custom-ngn-input-primary"
-                        className="block text-xs font-medium text-slate-700 mb-1"
-                      >
-                        Custom Amount (₦100 – ₦500,000)
-                      </label>
-                      <input
-                        id="custom-ngn-input-primary"
-                        type="number"
-                        min={100}
-                        max={500000}
-                        step={50}
-                        disabled={isInitiatingPaystack}
-                        value={amountNaira}
-                        onChange={(e) => {
-                          setPaystackError(null);
-                          setAmountNaira(e.target.value);
-                        }}
-                        className="w-full px-3.5 py-2.5 text-base sm:text-sm font-mono tabular-nums bg-slate-50 border border-slate-200 rounded-xl text-slate-900 focus:outline-none focus:border-[#7C3AED]"
-                      />
-                    </div>
+                        <div className="grid grid-cols-4 gap-2">
+                          {QUICK_NGN_CHIPS.map((amt) => {
+                            const active = parsedNaira === amt;
+                            return (
+                              <button
+                                key={amt}
+                                type="button"
+                                disabled={isInitiatingPaystack}
+                                onClick={() => {
+                                  setPaystackError(null);
+                                  setAmountNaira(String(amt));
+                                }}
+                                className={`min-h-[44px] py-2 px-1.5 text-xs font-mono font-bold tabular-nums rounded-xl border transition-colors cursor-pointer ${
+                                  active
+                                    ? 'bg-[#7C3AED] border-[#7C3AED] text-white'
+                                    : 'bg-slate-50 border-slate-200 text-slate-800 hover:border-slate-300'
+                                }`}
+                              >
+                                ₦{amt.toLocaleString('en-NG')}
+                              </button>
+                            );
+                          })}
+                        </div>
 
-                    {paystackError && (
-                      <div className="p-3 text-xs text-red-700 bg-red-50 border border-red-200 rounded-xl">
-                        {paystackError}
-                      </div>
+                        <div>
+                          <label
+                            htmlFor="custom-ngn-input-primary"
+                            className="block text-xs font-medium text-slate-700 mb-1"
+                          >
+                            Custom Amount (₦100 – ₦500,000)
+                          </label>
+                          <input
+                            id="custom-ngn-input-primary"
+                            type="number"
+                            min={100}
+                            max={500000}
+                            step={50}
+                            disabled={isInitiatingPaystack}
+                            value={amountNaira}
+                            onChange={(e) => {
+                              setPaystackError(null);
+                              setAmountNaira(e.target.value);
+                            }}
+                            className="w-full px-3.5 py-2.5 text-base sm:text-sm font-mono tabular-nums bg-slate-50 border border-slate-200 rounded-xl text-slate-900 focus:outline-none focus:border-[#7C3AED]"
+                          />
+                        </div>
+
+                        {paystackError && (
+                          <div className="p-3 text-xs text-red-700 bg-red-50 border border-red-200 rounded-xl">
+                            {paystackError}
+                          </div>
+                        )}
+
+                        <button
+                          type="button"
+                          disabled={!isValidNaira || isInitiatingPaystack}
+                          onClick={() => void handlePaystackCheckout(paystackChannel)}
+                          className="w-full min-h-[48px] py-3.5 px-4 text-sm font-bold text-white bg-[#7C3AED] hover:bg-[#6D28D9] disabled:opacity-60 rounded-2xl shadow-md shadow-purple-500/20 flex items-center justify-center gap-2 cursor-pointer transition-colors"
+                        >
+                          {isInitiatingPaystack ? (
+                            <>
+                              <Loader2 className="w-4 h-4 animate-spin" />
+                              <span>
+                                {paystackChannel === 'bank_transfer'
+                                  ? 'Generating Bank Details...'
+                                  : 'Opening Checkout...'}
+                              </span>
+                            </>
+                          ) : paystackChannel === 'bank_transfer' ? (
+                            <>
+                              <Landmark className="w-4 h-4" />
+                              <span>
+                                Pay ₦{isValidNaira ? parsedNaira.toLocaleString('en-NG') : '0'} by
+                                Bank Transfer
+                              </span>
+                            </>
+                          ) : (
+                            <>
+                              <span>
+                                Deposit ₦{isValidNaira ? parsedNaira.toLocaleString('en-NG') : '0'}
+                              </span>
+                              <ExternalLink className="w-4 h-4" />
+                            </>
+                          )}
+                        </button>
+                      </>
                     )}
-
-                    <button
-                      type="button"
-                      disabled={!isValidNaira || isInitiatingPaystack}
-                      onClick={() => void handlePaystackCheckout()}
-                      className="w-full min-h-[48px] py-3.5 px-4 text-sm font-bold text-white bg-[#7C3AED] hover:bg-[#6D28D9] disabled:opacity-60 rounded-2xl shadow-md shadow-purple-500/20 flex items-center justify-center gap-2 cursor-pointer transition-colors"
-                    >
-                      {isInitiatingPaystack ? (
-                        <>
-                          <Loader2 className="w-4 h-4 animate-spin" />
-                          <span>Opening Checkout...</span>
-                        </>
-                      ) : (
-                        <>
-                          <span>
-                            Deposit ₦{isValidNaira ? parsedNaira.toLocaleString('en-NG') : '0'}
-                          </span>
-                          <ExternalLink className="w-4 h-4" />
-                        </>
-                      )}
-                    </button>
                   </div>
                 </>
               ) : (
@@ -1079,79 +1455,258 @@ export function FundWalletModal({
 
                     {showPaystack && (
                       <div className="px-4 pb-4 pt-2 border-t border-slate-100 space-y-3">
-                        <div className="grid grid-cols-4 gap-2">
-                          {QUICK_NGN_CHIPS.map((amt) => {
-                            const active = parsedNaira === amt;
-                            return (
+                        {directBankTransfer ? (
+                          <div className="space-y-3">
+                            <div className="bg-gradient-to-br from-[#4C1D95] via-[#6D28D9] to-[#7C3AED] rounded-2xl p-4 text-white space-y-3 shadow-md shadow-purple-500/20">
+                              <div className="flex items-center justify-between gap-2">
+                                <div>
+                                  <span className="text-[10px] font-bold uppercase tracking-wider text-purple-200 block">
+                                    Bank Name
+                                  </span>
+                                  <span className="text-sm font-bold text-white">
+                                    {directBankTransfer.bankName}
+                                  </span>
+                                </div>
+                                <span className="px-2 py-0.5 rounded-md bg-white/15 text-[10px] font-bold text-white">
+                                  Bank Transfer
+                                </span>
+                              </div>
+
+                              <div className="bg-white/10 rounded-xl p-3 flex items-center justify-between gap-2">
+                                <div className="min-w-0">
+                                  <span className="text-[10px] font-bold uppercase tracking-wider text-purple-200 block">
+                                    Account Number
+                                  </span>
+                                  <div className="font-mono text-xl font-bold tracking-wider tabular-nums text-white">
+                                    {directBankTransfer.accountNumber}
+                                  </div>
+                                </div>
+                                <button
+                                  type="button"
+                                  onClick={() => void handleCopyDirectBankAccount()}
+                                  className="px-3 py-1.5 rounded-xl bg-white text-[#6D28D9] text-xs font-bold flex items-center gap-1.5 shrink-0 hover:bg-purple-50 cursor-pointer transition-colors"
+                                >
+                                  {copiedDirectBankAccount ? (
+                                    <>
+                                      <Check className="w-3.5 h-3.5 text-emerald-600" />
+                                      <span>Copied</span>
+                                    </>
+                                  ) : (
+                                    <>
+                                      <Copy className="w-3.5 h-3.5" />
+                                      <span>Copy Account Number</span>
+                                    </>
+                                  )}
+                                </button>
+                              </div>
+
+                              <div className="pt-2 border-t border-white/15 space-y-1 text-xs">
+                                <div className="flex items-center justify-between gap-2">
+                                  <span className="text-purple-100">Account Name</span>
+                                  <span className="font-semibold text-right truncate max-w-[65%]">
+                                    {directBankTransfer.accountName}
+                                  </span>
+                                </div>
+                                <div className="flex items-center justify-between gap-2">
+                                  <span className="text-purple-100">Exact Amount</span>
+                                  <span className="font-mono font-bold tabular-nums text-white">
+                                    ₦{directBankTransfer.amount.toLocaleString('en-NG')}
+                                  </span>
+                                </div>
+                              </div>
+                            </div>
+
+                            {!isBankTransferCredited && (
+                              <div className="flex items-center justify-center gap-2 text-[11px] font-medium text-[#6D28D9] bg-purple-50/80 border border-purple-200/70 rounded-xl px-3 py-2">
+                                <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" />
+                                <span>Checking automatically — credits as soon as confirmed</span>
+                              </div>
+                            )}
+
+                            {bankTransferStatus && (
+                              <div
+                                className={`p-2.5 rounded-xl text-xs font-medium border ${
+                                  bankTransferStatus.tone === 'success'
+                                    ? 'bg-emerald-50 border-emerald-200 text-emerald-800'
+                                    : bankTransferStatus.tone === 'error'
+                                      ? 'bg-red-50 border-red-200 text-red-700'
+                                      : 'bg-amber-50 border-amber-200 text-amber-900'
+                                }`}
+                              >
+                                {bankTransferStatus.text}
+                              </div>
+                            )}
+
+                            {isBankTransferCredited ? (
                               <button
-                                key={amt}
+                                type="button"
+                                onClick={onClose}
+                                className="w-full py-3 px-4 text-xs font-bold text-white bg-emerald-600 hover:bg-emerald-700 rounded-xl flex items-center justify-center gap-2 cursor-pointer transition-colors"
+                              >
+                                <Check className="w-4 h-4" />
+                                <span>Deposit Credited — Done</span>
+                              </button>
+                            ) : (
+                              <>
+                                <button
+                                  type="button"
+                                  disabled={isVerifyingBankTransfer}
+                                  onClick={() => void handleConfirmBankTransferSent()}
+                                  className="w-full py-3 px-4 text-xs font-bold text-white bg-emerald-600 hover:bg-emerald-700 disabled:opacity-60 rounded-xl flex items-center justify-center gap-2 cursor-pointer transition-colors"
+                                >
+                                  {isVerifyingBankTransfer ? (
+                                    <>
+                                      <Loader2 className="w-4 h-4 animate-spin" />
+                                      <span>Checking Transfer...</span>
+                                    </>
+                                  ) : (
+                                    <>
+                                      <Check className="w-4 h-4" />
+                                      <span>I have sent the money</span>
+                                    </>
+                                  )}
+                                </button>
+
+                                <button
+                                  type="button"
+                                  disabled={isVerifyingBankTransfer}
+                                  onClick={() => {
+                                    setDirectBankTransfer(null);
+                                    setIsBankTransferCredited(false);
+                                    setBankTransferStatus(null);
+                                    setPaystackError(null);
+                                  }}
+                                  className="w-full py-1.5 text-[11px] font-semibold text-slate-500 hover:text-slate-800 cursor-pointer"
+                                >
+                                  Change amount or payment method
+                                </button>
+                              </>
+                            )}
+                          </div>
+                        ) : (
+                          <>
+                            <div className="grid grid-cols-2 gap-1.5 p-1 bg-slate-100 rounded-xl">
+                              <button
                                 type="button"
                                 disabled={isInitiatingPaystack}
                                 onClick={() => {
+                                  setPaystackChannel('bank_transfer');
                                   setPaystackError(null);
-                                  setAmountNaira(String(amt));
                                 }}
-                                className={`py-2 px-1.5 text-xs font-mono font-bold rounded-xl border transition-colors cursor-pointer ${
-                                  active
-                                    ? 'bg-[#7C3AED] border-[#7C3AED] text-white'
-                                    : 'bg-slate-50 border-slate-200 text-slate-800 hover:border-slate-300'
+                                className={`py-2 px-2.5 rounded-lg text-xs font-bold flex items-center justify-center gap-1.5 cursor-pointer transition-colors ${
+                                  paystackChannel === 'bank_transfer'
+                                    ? 'bg-white text-[#7C3AED] shadow-xs'
+                                    : 'text-slate-600 hover:text-slate-900'
                                 }`}
                               >
-                                ₦{amt.toLocaleString('en-NG')}
+                                <Landmark className="w-3.5 h-3.5 shrink-0" />
+                                <span>Bank Transfer</span>
                               </button>
-                            );
-                          })}
-                        </div>
+                              <button
+                                type="button"
+                                disabled={isInitiatingPaystack}
+                                onClick={() => {
+                                  setPaystackChannel('card');
+                                  setPaystackError(null);
+                                }}
+                                className={`py-2 px-2.5 rounded-lg text-xs font-bold flex items-center justify-center gap-1.5 cursor-pointer transition-colors ${
+                                  paystackChannel === 'card'
+                                    ? 'bg-white text-[#7C3AED] shadow-xs'
+                                    : 'text-slate-600 hover:text-slate-900'
+                                }`}
+                              >
+                                <ShieldCheck className="w-3.5 h-3.5 shrink-0" />
+                                <span>Card</span>
+                              </button>
+                            </div>
 
-                        <div>
-                          <label
-                            htmlFor="custom-ngn-input"
-                            className="block text-[11px] font-medium text-slate-600 mb-1"
-                          >
-                            Custom Amount (₦100 – ₦500,000)
-                          </label>
-                          <input
-                            id="custom-ngn-input"
-                            type="number"
-                            min={100}
-                            max={500000}
-                            step={50}
-                            disabled={isInitiatingPaystack}
-                            value={amountNaira}
-                            onChange={(e) => {
-                              setPaystackError(null);
-                              setAmountNaira(e.target.value);
-                            }}
-                            className="w-full px-3.5 py-2.5 text-base sm:text-sm font-mono bg-slate-50 border border-slate-200 rounded-xl text-slate-900 focus:outline-none focus:border-[#7C3AED]"
-                          />
-                        </div>
+                            <div className="grid grid-cols-4 gap-2">
+                              {QUICK_NGN_CHIPS.map((amt) => {
+                                const active = parsedNaira === amt;
+                                return (
+                                  <button
+                                    key={amt}
+                                    type="button"
+                                    disabled={isInitiatingPaystack}
+                                    onClick={() => {
+                                      setPaystackError(null);
+                                      setAmountNaira(String(amt));
+                                    }}
+                                    className={`py-2 px-1.5 text-xs font-mono font-bold rounded-xl border transition-colors cursor-pointer ${
+                                      active
+                                        ? 'bg-[#7C3AED] border-[#7C3AED] text-white'
+                                        : 'bg-slate-50 border-slate-200 text-slate-800 hover:border-slate-300'
+                                    }`}
+                                  >
+                                    ₦{amt.toLocaleString('en-NG')}
+                                  </button>
+                                );
+                              })}
+                            </div>
 
-                        {paystackError && (
-                          <div className="p-2.5 text-xs text-red-700 bg-red-50 border border-red-200 rounded-xl">
-                            {paystackError}
-                          </div>
+                            <div>
+                              <label
+                                htmlFor="custom-ngn-input"
+                                className="block text-[11px] font-medium text-slate-600 mb-1"
+                              >
+                                Custom Amount (₦100 – ₦500,000)
+                              </label>
+                              <input
+                                id="custom-ngn-input"
+                                type="number"
+                                min={100}
+                                max={500000}
+                                step={50}
+                                disabled={isInitiatingPaystack}
+                                value={amountNaira}
+                                onChange={(e) => {
+                                  setPaystackError(null);
+                                  setAmountNaira(e.target.value);
+                                }}
+                                className="w-full px-3.5 py-2.5 text-base sm:text-sm font-mono bg-slate-50 border border-slate-200 rounded-xl text-slate-900 focus:outline-none focus:border-[#7C3AED]"
+                              />
+                            </div>
+
+                            {paystackError && (
+                              <div className="p-2.5 text-xs text-red-700 bg-red-50 border border-red-200 rounded-xl">
+                                {paystackError}
+                              </div>
+                            )}
+
+                            <button
+                              type="button"
+                              disabled={!isValidNaira || isInitiatingPaystack}
+                              onClick={() => void handlePaystackCheckout(paystackChannel)}
+                              className="w-full py-3 px-4 text-xs font-bold text-white bg-[#7C3AED] hover:bg-[#6D28D9] disabled:opacity-60 rounded-xl flex items-center justify-center gap-2 cursor-pointer transition-colors"
+                            >
+                              {isInitiatingPaystack ? (
+                                <>
+                                  <Loader2 className="w-4 h-4 animate-spin" />
+                                  <span>
+                                    {paystackChannel === 'bank_transfer'
+                                      ? 'Generating Bank Details...'
+                                      : 'Opening Checkout...'}
+                                  </span>
+                                </>
+                              ) : paystackChannel === 'bank_transfer' ? (
+                                <>
+                                  <Landmark className="w-4 h-4" />
+                                  <span>
+                                    Pay ₦{isValidNaira ? parsedNaira.toLocaleString('en-NG') : '0'}{' '}
+                                    by Bank Transfer
+                                  </span>
+                                </>
+                              ) : (
+                                <>
+                                  <span>
+                                    Deposit ₦{isValidNaira ? parsedNaira.toLocaleString('en-NG') : '0'}
+                                  </span>
+                                  <ExternalLink className="w-3.5 h-3.5" />
+                                </>
+                              )}
+                            </button>
+                          </>
                         )}
-
-                        <button
-                          type="button"
-                          disabled={!isValidNaira || isInitiatingPaystack}
-                          onClick={() => void handlePaystackCheckout()}
-                          className="w-full py-3 px-4 text-xs font-bold text-white bg-[#7C3AED] hover:bg-[#6D28D9] disabled:opacity-60 rounded-xl flex items-center justify-center gap-2 cursor-pointer transition-colors"
-                        >
-                          {isInitiatingPaystack ? (
-                            <>
-                              <Loader2 className="w-4 h-4 animate-spin" />
-                              <span>Opening Checkout...</span>
-                            </>
-                          ) : (
-                            <>
-                              <span>
-                                Deposit ₦{isValidNaira ? parsedNaira.toLocaleString('en-NG') : '0'}
-                              </span>
-                              <ExternalLink className="w-3.5 h-3.5" />
-                            </>
-                          )}
-                        </button>
                       </div>
                     )}
                   </div>

@@ -1,13 +1,14 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import {
   ArrowLeft,
   BriefcaseBusiness,
   CheckCircle2,
+  ChevronRight,
   Lock,
   MessageSquareWarning,
   Send,
   Ticket,
-  Trash2,
+  X,
 } from 'lucide-react';
 import { toUserFriendlyError } from '../lib/errorFormat';
 import type { SupportTicket, SupportTicketType, UserProfile } from '../types';
@@ -26,7 +27,7 @@ interface SupportViewProps {
     estimatedVolume?: string;
     targetCountries?: string;
   }) => Promise<string>;
-  onDeleteTicket: (ticketId: string) => Promise<void>;
+  onDeleteTicket?: (ticketId: string) => Promise<void>;
   onBackHome?: () => void;
 }
 
@@ -59,7 +60,6 @@ export function SupportView({
   userProfile,
   tickets,
   onSubmitTicket,
-  onDeleteTicket,
   onBackHome,
 }: SupportViewProps) {
   const [activeTab, setActiveTab] = useState<SupportTab>('complaint');
@@ -80,9 +80,72 @@ export function SupportView({
   const [wholesaleMessage, setWholesaleMessage] = useState('');
 
   const [isSubmitting, setIsSubmitting] = useState(false);
-  const [deletingId, setDeletingId] = useState<string | null>(null);
   const [formError, setFormError] = useState<string | null>(null);
   const [lastSubmittedId, setLastSubmittedId] = useState<string | null>(null);
+  const [selectedTicketId, setSelectedTicketId] = useState<string | null>(null);
+
+  const selectedTicket = tickets.find((t) => t.id === selectedTicketId) ?? null;
+
+  useEffect(() => {
+    if (!selectedTicket) return;
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setSelectedTicketId(null);
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [selectedTicket]);
+
+  const getCustomerCategoryBadge = (ticket: SupportTicket): string => {
+    if (ticket.ticketType === 'wholesale') {
+      return 'Wholesale Inquiry';
+    }
+    const cat = (ticket.category || '').toLowerCase();
+    if (cat.includes('wallet') || cat.includes('funding') || cat.includes('bank') || cat.includes('payment')) {
+      return 'Payment Issue';
+    }
+    if (cat.includes('otp') || cat.includes('number')) {
+      return 'OTP Issue';
+    }
+    if (cat.includes('refund')) {
+      return 'Refund Request';
+    }
+    if (cat.includes('rental')) {
+      return 'Rental Support';
+    }
+    if (cat.includes('account') || cat.includes('login')) {
+      return 'Account Help';
+    }
+    return ticket.category?.trim() || 'Support Request';
+  };
+
+  const getCustomerStatusMeta = (
+    ticket: SupportTicket
+  ): { label: string; badgeClass: string } => {
+    if (ticket.status === 'resolved') {
+      return {
+        label: 'Resolved',
+        badgeClass: 'bg-emerald-50 text-emerald-700 border-emerald-200',
+      };
+    }
+    if (ticket.adminReply && ticket.adminReply.trim()) {
+      return {
+        label: 'Staff Replied',
+        badgeClass: 'bg-blue-50 text-blue-700 border-blue-200',
+      };
+    }
+    if (ticket.status === 'in_review') {
+      return {
+        label: 'In Review',
+        badgeClass: 'bg-amber-50 text-amber-800 border-amber-200',
+      };
+    }
+    return {
+      label: 'Open',
+      badgeClass: 'bg-amber-50 text-amber-800 border-amber-200',
+    };
+  };
 
   const formatTicketError = (err: unknown, fallback: string): string =>
     toUserFriendlyError(err, fallback);
@@ -171,15 +234,6 @@ export function SupportView({
     }
   };
 
-  const handleDelete = async (ticketId: string) => {
-    setDeletingId(ticketId);
-    try {
-      await onDeleteTicket(ticketId);
-    } finally {
-      setDeletingId(null);
-    }
-  };
-
   return (
     <div className="max-w-xl mx-auto px-4 py-5 space-y-5 pb-24">
       {onBackHome && (
@@ -260,8 +314,8 @@ export function SupportView({
             <div className="space-y-0.5 text-xs">
               <div className="font-bold text-emerald-900">Ticket Submitted</div>
               <p className="text-emerald-800">
-                Reference <span className="font-mono font-semibold">{lastSubmittedId}</span> has
-                been logged. Our team will respond to your account email.
+                Your support ticket has been logged. Our team will review it and reply inside My
+                Tickets.
               </p>
             </div>
           </div>
@@ -590,99 +644,194 @@ export function SupportView({
             </div>
           ) : (
             <div className="divide-y divide-slate-100">
-              {tickets.map((ticket) => (
-                <article key={ticket.id} className="p-4 space-y-2">
-                  <div className="flex items-start justify-between gap-3">
-                    <div className="min-w-0 space-y-0.5">
-                      <h3 className="text-sm font-bold text-slate-900 break-words">
+              {tickets.map((ticket) => {
+                const categoryLabel = getCustomerCategoryBadge(ticket);
+                const statusMeta = getCustomerStatusMeta(ticket);
+                const createdLabel = new Date(ticket.createdAt).toLocaleDateString([], {
+                  month: 'short',
+                  day: 'numeric',
+                });
+
+                return (
+                  <button
+                    key={ticket.id}
+                    type="button"
+                    onClick={() => setSelectedTicketId(ticket.id)}
+                    className="w-full text-left p-4 hover:bg-slate-50/80 active:bg-slate-100/70 transition-colors cursor-pointer space-y-2.5 block"
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-purple-50 text-[#7C3AED] border border-purple-200/80">
+                        {categoryLabel}
+                      </span>
+                      <span
+                        className={`inline-flex items-center px-2.5 py-0.5 rounded-full text-[11px] font-semibold border shrink-0 ${statusMeta.badgeClass}`}
+                      >
+                        {statusMeta.label}
+                      </span>
+                    </div>
+
+                    <div className="space-y-1">
+                      <h3 className="text-sm font-bold text-slate-900 break-words leading-snug">
                         {ticket.subject}
                       </h3>
-                      <div className="text-[11px] text-slate-500 flex flex-wrap items-center gap-x-1.5 gap-y-0.5">
-                        <span className="font-semibold text-[#7C3AED]">
-                          {ticket.ticketType === 'wholesale' ? 'Wholesale' : 'Complaint'}
-                        </span>
-                        <span aria-hidden="true">·</span>
-                        <span>{ticket.category}</span>
-                        <span aria-hidden="true">·</span>
-                        <span className="font-mono tabular-nums">{ticket.id}</span>
-                      </div>
-                    </div>
-
-                    <button
-                      type="button"
-                      onClick={() => handleDelete(ticket.id)}
-                      disabled={deletingId === ticket.id}
-                      aria-label="Delete ticket"
-                      className="min-w-[36px] min-h-[36px] flex items-center justify-center text-slate-400 hover:text-red-600 rounded-lg cursor-pointer shrink-0"
-                    >
-                      <Trash2 className="w-4 h-4" />
-                    </button>
-                  </div>
-
-                  <p className="text-xs text-slate-700 leading-relaxed whitespace-pre-wrap">
-                    {ticket.message}
-                  </p>
-
-                  {(ticket.orderReference ||
-                    ticket.businessName ||
-                    ticket.estimatedVolume ||
-                    ticket.targetCountries) && (
-                    <div className="text-[11px] text-slate-600 space-y-0.5 pt-1">
-                      {ticket.orderReference && (
-                        <div>
-                          Ref: <span className="font-mono text-slate-900">{ticket.orderReference}</span>
-                        </div>
-                      )}
-                      {ticket.businessName && (
-                        <div>
-                          Business: <span className="font-semibold text-slate-900">{ticket.businessName}</span>
-                        </div>
-                      )}
-                      {ticket.estimatedVolume && (
-                        <div>
-                          Volume: <span className="text-slate-900">{ticket.estimatedVolume}</span>
-                        </div>
-                      )}
-                      {ticket.targetCountries && (
-                        <div>
-                          Targets: <span className="text-slate-900">{ticket.targetCountries}</span>
-                        </div>
-                      )}
-                    </div>
-                  )}
-
-                  {ticket.adminReply && (
-                    <div className="mt-2 p-3 bg-purple-50/90 border border-purple-200/80 rounded-xl space-y-1">
-                      <div className="text-[11px] font-bold text-[#7C3AED]">Support Reply</div>
-                      <p className="text-xs text-slate-800 leading-relaxed whitespace-pre-wrap">
-                        {ticket.adminReply}
+                      <p className="text-xs text-slate-600 leading-relaxed line-clamp-2 whitespace-pre-wrap break-words">
+                        {ticket.message}
                       </p>
                     </div>
-                  )}
 
-                  <div className="pt-1 flex items-center justify-between gap-2 text-[11px] text-slate-500">
-                    <span className="truncate">Contact: {ticket.contactInfo}</span>
-                    <span
-                      className={`font-semibold shrink-0 capitalize ${
-                        ticket.status === 'resolved'
-                          ? 'text-emerald-700'
-                          : ticket.status === 'in_review'
-                            ? 'text-[#7C3AED]'
-                            : 'text-amber-700'
-                      }`}
-                    >
-                      {ticket.status.replace('_', ' ')} ·{' '}
-                      {new Date(ticket.createdAt).toLocaleDateString([], {
-                        month: 'short',
-                        day: 'numeric',
-                      })}
-                    </span>
-                  </div>
-                </article>
-              ))}
+                    {ticket.adminReply && ticket.adminReply.trim() && (
+                      <div className="px-3 py-2 bg-blue-50/70 border border-blue-200/70 rounded-xl text-xs text-blue-950 line-clamp-1">
+                        <span className="font-bold text-slate-900">
+                          {ticket.adminReplyByName || 'Twele SMS Support'}:{' '}
+                        </span>
+                        {ticket.adminReply}
+                      </div>
+                    )}
+
+                    <div className="pt-0.5 flex items-center justify-between gap-2 text-[11px] text-slate-500">
+                      <span>{createdLabel}</span>
+                      <span className="inline-flex items-center gap-1 font-semibold text-[#7C3AED]">
+                        <span>View conversation</span>
+                        <ChevronRight className="w-3.5 h-3.5" />
+                      </span>
+                    </div>
+                  </button>
+                );
+              })}
             </div>
           )}
         </section>
+      )}
+
+      {/* Full Ticket Conversation Modal */}
+      {selectedTicket && (
+        <div
+          className="fixed inset-0 z-50 bg-slate-950/55 backdrop-blur-xs flex items-end sm:items-center justify-center p-0 sm:p-4"
+          onClick={() => setSelectedTicketId(null)}
+          role="dialog"
+          aria-modal="true"
+          aria-label="Ticket conversation"
+        >
+          <div
+            className="w-full sm:max-w-lg max-h-[88vh] bg-white rounded-t-3xl sm:rounded-3xl shadow-2xl border border-slate-200 flex flex-col overflow-hidden"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="px-5 py-4 border-b border-slate-100 flex items-start justify-between gap-3">
+              <div className="min-w-0 space-y-1.5">
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-purple-50 text-[#7C3AED] border border-purple-200/80">
+                    {getCustomerCategoryBadge(selectedTicket)}
+                  </span>
+                  <span
+                    className={`inline-flex items-center px-2.5 py-0.5 rounded-full text-[11px] font-semibold border ${getCustomerStatusMeta(selectedTicket).badgeClass}`}
+                  >
+                    {getCustomerStatusMeta(selectedTicket).label}
+                  </span>
+                </div>
+                <h2 className="text-base font-bold text-slate-900 font-display break-words leading-snug">
+                  {selectedTicket.subject}
+                </h2>
+              </div>
+
+              <button
+                type="button"
+                onClick={() => setSelectedTicketId(null)}
+                aria-label="Close ticket conversation"
+                className="w-9 h-9 rounded-full bg-slate-100 hover:bg-slate-200 text-slate-600 flex items-center justify-center shrink-0 cursor-pointer transition-colors"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="p-5 overflow-y-auto space-y-4">
+              {(selectedTicket.orderReference ||
+                selectedTicket.businessName ||
+                selectedTicket.estimatedVolume ||
+                selectedTicket.targetCountries) && (
+                <div className="bg-slate-50 border border-slate-200/80 rounded-2xl p-3.5 text-xs text-slate-600 space-y-1">
+                  {selectedTicket.orderReference && (
+                    <div>
+                      Reference:{' '}
+                      <span className="font-mono font-semibold text-slate-900 break-all">
+                        {selectedTicket.orderReference}
+                      </span>
+                    </div>
+                  )}
+                  {selectedTicket.businessName && (
+                    <div>
+                      Business:{' '}
+                      <span className="font-semibold text-slate-900">
+                        {selectedTicket.businessName}
+                      </span>
+                    </div>
+                  )}
+                  {selectedTicket.estimatedVolume && (
+                    <div>
+                      Estimated Volume:{' '}
+                      <span className="font-semibold text-slate-900">
+                        {selectedTicket.estimatedVolume}
+                      </span>
+                    </div>
+                  )}
+                  {selectedTicket.targetCountries && (
+                    <div>
+                      Target Countries:{' '}
+                      <span className="font-semibold text-slate-900">
+                        {selectedTicket.targetCountries}
+                      </span>
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {/* Customer Message Bubble */}
+              <div className="bg-slate-50 border border-slate-200/80 rounded-2xl p-4 space-y-1.5">
+                <div className="flex items-center justify-between gap-2 text-[11px]">
+                  <span className="font-bold text-slate-800">You</span>
+                  <span className="text-slate-400">
+                    {new Date(selectedTicket.createdAt).toLocaleString([], {
+                      month: 'short',
+                      day: 'numeric',
+                      hour: '2-digit',
+                      minute: '2-digit',
+                    })}
+                  </span>
+                </div>
+                <p className="text-xs sm:text-sm text-slate-700 leading-relaxed whitespace-pre-wrap break-words">
+                  {selectedTicket.message}
+                </p>
+              </div>
+
+              {/* Staff Reply Bubble */}
+              {selectedTicket.adminReply && selectedTicket.adminReply.trim() ? (
+                <div className="bg-blue-50/80 border border-blue-200 rounded-2xl p-4 space-y-1.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-sm font-bold text-slate-900 tracking-tight">
+                      {selectedTicket.adminReplyByName || 'Twele SMS Support'}
+                    </span>
+                  </div>
+                  <p className="text-xs sm:text-sm text-slate-800 leading-relaxed whitespace-pre-wrap break-words">
+                    {selectedTicket.adminReply}
+                  </p>
+                </div>
+              ) : (
+                <div className="bg-amber-50/70 border border-amber-200/80 rounded-2xl p-3.5 text-xs text-amber-900 leading-relaxed">
+                  Our support team has received your request and will post a reply here shortly.
+                </div>
+              )}
+            </div>
+
+            <div className="px-5 py-3.5 border-t border-slate-100 bg-slate-50/60">
+              <button
+                type="button"
+                onClick={() => setSelectedTicketId(null)}
+                className="w-full min-h-[44px] py-2.5 px-4 rounded-xl bg-[#7C3AED] hover:bg-[#6D28D9] text-white text-xs font-bold cursor-pointer transition-colors"
+              >
+                Close
+              </button>
+            </div>
+          </div>
+        </div>
       )}
     </div>
   );

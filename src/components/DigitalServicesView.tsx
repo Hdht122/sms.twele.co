@@ -70,14 +70,14 @@ interface DigitalServicesViewProps {
 }
 
 interface DigitalServicesStatusResponse {
-  clubkonnect?: {
+  utility_gateway?: {
     configured: boolean;
     status?: 'operational' | 'degraded' | 'down';
     operational?: boolean;
   };
-  reloadly?: { configured: boolean; env: 'live' | 'sandbox' };
-  virtualCard?: { configured: boolean };
-  travelEsim?: { configured: boolean };
+  gift_card_gateway?: { configured: boolean; env: 'live' | 'sandbox' };
+  virtual_card_gateway?: { configured: boolean };
+  esim_gateway?: { configured: boolean };
   serviceAvailability?: Partial<Record<DigitalServiceKind, boolean>>;
   adminReady?: boolean;
   services?: {
@@ -411,7 +411,7 @@ export function DigitalServicesView({
   const [copiedId, setCopiedId] = useState<string | null>(null);
 
   useEffect(() => {
-    if (activeService !== 'travel-esim' || !servicesStatus?.travelEsim?.configured) {
+    if (activeService !== 'travel-esim' || !servicesStatus?.esim_gateway?.configured) {
       return;
     }
     if (liveEsimPackages.length > 0) return;
@@ -433,7 +433,7 @@ export function DigitalServicesView({
     return () => {
       active = false;
     };
-  }, [activeService, servicesStatus?.travelEsim?.configured, liveEsimPackages.length]);
+  }, [activeService, servicesStatus?.esim_gateway?.configured, liveEsimPackages.length]);
 
   const effectiveEsimDestinations = (() => {
     if (liveEsimPackages.length === 0) return TRAVEL_ESIM_DESTINATIONS;
@@ -558,13 +558,13 @@ export function DigitalServicesView({
       return !avail[activeService];
     }
     if (activeService === 'game-topup' || activeService === 'gift-card') {
-      return servicesStatus?.reloadly?.configured !== true;
+      return servicesStatus?.gift_card_gateway?.configured !== true;
     }
     if (activeService === 'virtual-card') {
-      return servicesStatus?.virtualCard?.configured !== true;
+      return servicesStatus?.virtual_card_gateway?.configured !== true;
     }
     if (activeService === 'travel-esim') {
-      return servicesStatus?.travelEsim?.configured !== true;
+      return servicesStatus?.esim_gateway?.configured !== true;
     }
     return true;
   })();
@@ -573,8 +573,8 @@ export function DigitalServicesView({
     if (!servicesStatus) return false;
     if (activeService === 'airtime-bills') {
       return (
-        servicesStatus.clubkonnect?.status === 'down' ||
-        servicesStatus.clubkonnect?.operational === false ||
+        servicesStatus.utility_gateway?.status === 'down' ||
+        servicesStatus.utility_gateway?.operational === false ||
         servicesStatus.services?.airtime?.operational === false ||
         servicesStatus.services?.data?.operational === false
       );
@@ -591,15 +591,15 @@ export function DigitalServicesView({
     if (!servicesStatus) return true; // Avoid premature lock while loading
     if (servicesStatus.adminReady === false) return false;
     if (activeService === 'airtime-bills') {
-      return Boolean(servicesStatus.clubkonnect?.configured);
+      return Boolean(servicesStatus.utility_gateway?.configured);
     }
     if (activeService === 'travel-esim') {
-      return Boolean(servicesStatus.travelEsim?.configured);
+      return Boolean(servicesStatus.esim_gateway?.configured);
     }
     if (activeService === 'virtual-card') {
-      return Boolean(servicesStatus.virtualCard?.configured);
+      return Boolean(servicesStatus.virtual_card_gateway?.configured);
     }
-    return Boolean(servicesStatus.reloadly?.configured);
+    return Boolean(servicesStatus.gift_card_gateway?.configured);
   })();
 
   const hasEnoughBalance = userProfile.balanceCents >= currentCostKobo && currentCostKobo > 0;

@@ -1131,6 +1131,7 @@ export function mapTicketDoc(id: string, data: Record<string, unknown>): Support
     status:
       data.status === 'resolved' || data.status === 'in_review' ? data.status : 'open',
     adminReply: data.adminReply ? String(data.adminReply) : null,
+    adminReplyByName: data.adminReplyByName ? String(data.adminReplyByName) : null,
     createdAt: tsToIso(data.createdAt),
   };
 }

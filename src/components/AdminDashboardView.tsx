@@ -211,10 +211,31 @@ export function AdminDashboardView({
   const [isOwnerTopUpModalOpen, setIsOwnerTopUpModalOpen] = useState(false);
   const [isOwnerPaystackTopUpOpen, setIsOwnerPaystackTopUpOpen] = useState(false);
   const [drawerOpen, setDrawerOpen] = useState(false);
-  const [dateRange, setDateRange] = useState<DateRangeKey>('7d');
+  const [dateRange, setDateRange] = useState<DateRangeKey>(() => (adminRole === 'owner' ? '7d' : 'all'));
+  const prevRoleForDateRef = useRef(adminRole);
+  useEffect(() => {
+    if (prevRoleForDateRef.current !== adminRole) {
+      prevRoleForDateRef.current = adminRole;
+      if (adminRole !== 'owner') {
+        setDateRange('all');
+      }
+    }
+  }, [adminRole]);
   const [showNotifMenu, setShowNotifMenu] = useState(false);
   const [showSecurityMenu, setShowSecurityMenu] = useState(false);
   const [isUploadingAvatar, setIsUploadingAvatar] = useState(false);
+  const [isTestingEsim, setIsTestingEsim] = useState(false);
+  const [esimDiag, setEsimDiag] = useState<{
+    keyDetected: boolean;
+    secretDetected: boolean;
+    configured: boolean;
+    balanceAvailable: boolean;
+    balanceFormatted: string | null;
+    packageCount: number | null;
+    latencyMs: number;
+    error?: string;
+    checkedAt: number;
+  } | null>(null);
 
   const toggleHideOwnerProfit = useCallback(() => {
     setHideOwnerProfit((prev) => {
@@ -404,20 +425,81 @@ export function AdminDashboardView({
       if (Array.isArray(data.providers)) {
         setProviderHealth(data.providers);
       }
-      if (Array.isArray(data.lowFundsAlerts)) {
+      if (isOwner && Array.isArray(data.lowFundsAlerts)) {
         setLowFundsAlerts(data.lowFundsAlerts);
+      } else if (!isOwner) {
+        setLowFundsAlerts([]);
       }
       if (forceRefresh) {
-        onCopyToastRef.current('Provider balances refreshed');
+        onCopyToastRef.current(isOwner ? 'Provider balances refreshed' : 'Service status refreshed');
       }
     } catch (err) {
       if (forceRefresh) {
-        onCopyToastRef.current(sanitizeAdminError(err, 'Unable to run provider health check.'));
+        onCopyToastRef.current(
+          sanitizeAdminError(
+            err,
+            isOwner ? 'Unable to run provider health check.' : 'Unable to check service status.'
+          )
+        );
       }
     } finally {
       setIsCheckingHealth(false);
     }
-  }, []);
+  }, [isOwner]);
+
+  const handleTestEsimConnection = useCallback(async () => {
+    if (!isOwner) return;
+    setIsTestingEsim(true);
+    try {
+      const data = await adminApiFetch<{
+        ok?: boolean;
+        keyDetected?: boolean;
+        secretDetected?: boolean;
+        configured?: boolean;
+        balanceAvailable?: boolean;
+        balanceFormatted?: string | null;
+        packageCount?: number | null;
+        latencyMs?: number;
+        error?: string;
+      }>('/api/admin/owner/esim-diagnostic');
+      setEsimDiag({
+        keyDetected: Boolean(data.keyDetected),
+        secretDetected: Boolean(data.secretDetected),
+        configured: Boolean(data.configured),
+        balanceAvailable: Boolean(data.balanceAvailable),
+        balanceFormatted: data.balanceFormatted ?? null,
+        packageCount: typeof data.packageCount === 'number' ? data.packageCount : null,
+        latencyMs: typeof data.latencyMs === 'number' ? data.latencyMs : 0,
+        error: data.error,
+        checkedAt: Date.now(),
+      });
+      if (data.configured && data.balanceAvailable) {
+        onCopyToastRef.current(
+          `eSIM Access connected${data.balanceFormatted ? ` (${data.balanceFormatted})` : ''}`
+        );
+      } else if (!data.keyDetected) {
+        onCopyToastRef.current('ESIM_ACCESS_KEY not detected on running server');
+      } else {
+        onCopyToastRef.current(data.error || 'eSIM Access check completed');
+      }
+    } catch (err) {
+      const msg = sanitizeAdminError(err, 'Unable to run eSIM Access diagnostic.');
+      setEsimDiag({
+        keyDetected: false,
+        secretDetected: false,
+        configured: false,
+        balanceAvailable: false,
+        balanceFormatted: null,
+        packageCount: null,
+        latencyMs: 0,
+        error: msg,
+        checkedAt: Date.now(),
+      });
+      onCopyToastRef.current(msg);
+    } finally {
+      setIsTestingEsim(false);
+    }
+  }, [isOwner]);
 
   const handleDismissLowFundsAlert = useCallback(async (provider: 'smspool' | 'clubkonnect') => {
     try {
@@ -820,7 +902,7 @@ export function AdminDashboardView({
   const unreadAlertsCount =
     openTicketsCount +
     openDisputesCount +
-    lowFundsAlerts.length +
+    (isOwner ? lowFundsAlerts.length : 0) +
     (isOwner ? pendingApprovalsCount : 0);
 
   // Section filters
@@ -942,7 +1024,10 @@ export function AdminDashboardView({
     const nextReply = replyDrafts[ticket.id] ?? '';
     setSavingTicketId(ticket.id);
     try {
-      await adminApiFetch(
+      const saved = await adminApiFetch<{
+        adminReply?: string | null;
+        adminReplyByName?: string | null;
+      }>(
         `/api/admin/tickets/${encodeURIComponent(ticket.ownerId)}/${encodeURIComponent(ticket.id)}`,
         {
           method: 'PATCH',
@@ -952,7 +1037,14 @@ export function AdminDashboardView({
       setTickets((prev) =>
         prev.map((item) =>
           item.id === ticket.id
-            ? { ...item, status: nextStatus, adminReply: nextReply.trim() || null }
+            ? {
+                ...item,
+                status: nextStatus,
+                adminReply: nextReply.trim() || null,
+                adminReplyByName: nextReply.trim()
+                  ? saved?.adminReplyByName || item.adminReplyByName || null
+                  : null,
+              }
             : item
         )
       );
@@ -2215,36 +2307,33 @@ export function AdminDashboardView({
                         {unreadAlertsCount} pending
                       </span>
                     </div>
-                    {lowFundsAlerts.map((alert) => (
-                      <button
-                        key={alert.id}
-                        type="button"
-                        onClick={() => {
-                          setShowNotifMenu(false);
-                          if (isOwner) {
+                    {isOwner &&
+                      lowFundsAlerts.map((alert) => (
+                        <button
+                          key={alert.id}
+                          type="button"
+                          onClick={() => {
+                            setShowNotifMenu(false);
                             handleOpenOwnerTopUpModal();
-                          }
-                        }}
-                        className="w-full text-left p-2.5 rounded-xl bg-rose-50 hover:bg-rose-100 border border-rose-200 space-y-1 cursor-pointer"
-                      >
-                        <div className="flex items-center justify-between gap-2">
-                          <span className="text-xs font-extrabold text-rose-900 truncate">
-                            Low Funds: {alert.label}
-                          </span>
-                          <span className="px-1.5 py-0.5 rounded-md bg-rose-600 text-white text-[10px] font-bold shrink-0 tabular-nums">
-                            {alert.occurrences}x
-                          </span>
-                        </div>
-                        <div className="text-[11px] text-rose-800 leading-snug line-clamp-2">
-                          {alert.serviceName} — {alert.errorMessage}
-                        </div>
-                        {isOwner && (
+                          }}
+                          className="w-full text-left p-2.5 rounded-xl bg-rose-50 hover:bg-rose-100 border border-rose-200 space-y-1 cursor-pointer"
+                        >
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="text-xs font-extrabold text-rose-900 truncate">
+                              Low Funds: {alert.label}
+                            </span>
+                            <span className="px-1.5 py-0.5 rounded-md bg-rose-600 text-white text-[10px] font-bold shrink-0 tabular-nums">
+                              {alert.occurrences}x
+                            </span>
+                          </div>
+                          <div className="text-[11px] text-rose-800 leading-snug line-clamp-2">
+                            {alert.serviceName} — {alert.errorMessage}
+                          </div>
                           <div className="text-[10px] font-bold text-rose-700">
                             Tap to view balances &amp; top up &rarr;
                           </div>
-                        )}
-                      </button>
-                    ))}
+                        </button>
+                      ))}
                     {isOwner && (
                       <button
                         type="button"
@@ -2417,16 +2506,16 @@ export function AdminDashboardView({
                 </div>
               </div>
 
-              {/* Slim Live Provider Health Status Bar (SMSPool & Clubkonnect + Owner Live Balances) */}
+              {/* Slim Live Service / Provider Health Status Bar */}
               {providerHealth.length > 0 && (
                 <div
-                  aria-label="Live provider health status"
+                  aria-label={isOwner ? 'Live provider health status' : 'Live service status'}
                   className="bg-white/90 border border-slate-200/80 rounded-xl px-2.5 sm:px-3 py-1.5 flex items-center justify-between gap-2 shadow-2xs shrink-0"
                 >
                   <div className="flex items-center flex-nowrap gap-3 sm:gap-4 min-w-0 overflow-x-auto pr-1">
                     <span className="hidden sm:inline-flex items-center gap-1 text-[10.5px] font-extrabold uppercase tracking-wider text-slate-400 shrink-0">
                       <Activity className="w-3 h-3 text-[#6D28D9]" />
-                      <span>Providers</span>
+                      <span>{isOwner ? 'Providers' : 'Services'}</span>
                     </span>
                     {providerHealth.map((p) => {
                       const dotClass =
@@ -2442,6 +2531,11 @@ export function AdminDashboardView({
                             ? 'text-amber-700'
                             : 'text-emerald-700';
                       const latencyLabel = formatProviderLatency(p.latencyMs);
+                      const displayLabel = isOwner
+                        ? p.label
+                        : p.provider === 'smspool'
+                          ? 'SMS Service'
+                          : 'Bills & Data';
                       const ownerInlineBalance = isOwner
                         ? p.balanceFormatted ||
                           (p.provider === 'smspool' && smsBalance?.available
@@ -2454,7 +2548,7 @@ export function AdminDashboardView({
                           className="flex items-center gap-1.5 text-[11px] whitespace-nowrap shrink-0"
                         >
                           <span className={`w-2 h-2 rounded-full shrink-0 ${dotClass}`} />
-                          <span className="font-bold text-slate-800">{p.label}</span>
+                          <span className="font-bold text-slate-800">{displayLabel}</span>
                           {ownerInlineBalance ? (
                             <span className="font-mono font-extrabold text-[#6D28D9] tabular-nums">
                               {ownerInlineBalance}
@@ -2477,7 +2571,7 @@ export function AdminDashboardView({
                     type="button"
                     disabled={isCheckingHealth}
                     onClick={() => void fetchProviderHealth(true)}
-                    title="Run on-demand provider health check"
+                    title={isOwner ? 'Run on-demand provider health check' : 'Check live service status'}
                     className="h-7 px-2 rounded-lg bg-slate-50 hover:bg-purple-50 border border-slate-200 text-[10.5px] font-bold text-slate-600 hover:text-[#6D28D9] inline-flex items-center gap-1 shrink-0 cursor-pointer disabled:opacity-60"
                   >
                     <RefreshCw
@@ -2740,27 +2834,86 @@ export function AdminDashboardView({
                     </span>
                   </div>
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-xs">
-                    <div className="rounded-xl bg-slate-50 border border-slate-200/80 p-3 flex items-start justify-between gap-2">
-                      <div className="min-w-0 space-y-0.5">
-                        <div className="font-bold text-slate-900">Travel eSIM · eSIM Access</div>
-                        <div className="text-[11px] text-slate-500">
-                          Sign up at esimaccess.com &amp; add <span className="font-mono text-slate-700">ESIM_ACCESS_KEY</span>
+                    <div className="rounded-xl bg-slate-50 border border-slate-200/80 p-3 space-y-2">
+                      <div className="flex items-start justify-between gap-2">
+                        <div className="min-w-0 space-y-0.5">
+                          <div className="font-bold text-slate-900">Travel eSIM · eSIM Access</div>
+                          <div className="text-[11px] text-slate-500">
+                            Env vars: <span className="font-mono text-slate-700">ESIM_ACCESS_KEY</span> &amp;{' '}
+                            <span className="font-mono text-slate-700">ESIM_ACCESS_SECRET</span>
+                          </div>
                         </div>
+                        <span
+                          className={`text-[11px] font-bold shrink-0 ${
+                            esimDiag?.configured || ownerProfitData?.providerBalances?.esimaccess?.configured
+                              ? 'text-emerald-700'
+                              : 'text-amber-700'
+                          }`}
+                        >
+                          {esimDiag
+                            ? esimDiag.configured
+                              ? esimDiag.balanceAvailable && esimDiag.balanceFormatted
+                                ? esimDiag.balanceFormatted
+                                : 'Connected'
+                              : 'Standby'
+                            : ownerProfitData?.providerBalances?.esimaccess?.configured
+                              ? ownerProfitData.providerBalances.esimaccess.available
+                                ? ownerProfitData.providerBalances.esimaccess.formatted
+                                : 'Connected'
+                              : 'Standby'}
+                        </span>
                       </div>
-                      <span
-                        className={`text-[11px] font-bold shrink-0 ${
-                          ownerProfitData?.providerBalances?.esimaccess?.configured
-                            ? 'text-emerald-700'
-                            : 'text-amber-700'
-                        }`}
-                      >
-                        {ownerProfitData?.providerBalances?.esimaccess?.configured
-                          ? ownerProfitData.providerBalances.esimaccess.available
-                            ? ownerProfitData.providerBalances.esimaccess.formatted
-                            : 'Connected'
-                          : 'Standby'}
-                      </span>
+
+                      <div className="flex items-center justify-between gap-2 pt-1 border-t border-slate-200/70">
+                        <span className="text-[11px] text-slate-500 truncate">
+                          {esimDiag
+                            ? esimDiag.configured && esimDiag.balanceAvailable
+                              ? `${esimDiag.packageCount ?? 0} US plans live · ${esimDiag.latencyMs}ms`
+                              : esimDiag.keyDetected
+                                ? esimDiag.error || 'Key detected — awaiting API confirmation'
+                                : 'Key not active on this server revision yet'
+                            : 'Verify live keys, balance & plans'}
+                        </span>
+                        <button
+                          type="button"
+                          disabled={isTestingEsim}
+                          onClick={() => void handleTestEsimConnection()}
+                          className="h-7 px-2.5 rounded-lg bg-white hover:bg-purple-50 border border-slate-200 text-[11px] font-bold text-[#6D28D9] inline-flex items-center gap-1 shrink-0 cursor-pointer disabled:opacity-60"
+                        >
+                          <RefreshCw className={`w-3 h-3 ${isTestingEsim ? 'animate-spin' : ''}`} />
+                          <span>{isTestingEsim ? 'Testing...' : 'Test Connection'}</span>
+                        </button>
+                      </div>
+
+                      {esimDiag && (
+                        <div
+                          className={`rounded-lg px-2.5 py-2 text-[11px] leading-snug border ${
+                            esimDiag.configured && esimDiag.balanceAvailable
+                              ? 'bg-emerald-50 border-emerald-200 text-emerald-900'
+                              : 'bg-amber-50 border-amber-200 text-amber-900'
+                          }`}
+                        >
+                          <div className="flex flex-wrap items-center gap-x-3 gap-y-0.5 font-semibold">
+                            <span>
+                              KEY: {esimDiag.keyDetected ? 'Detected' : 'Missing'}
+                            </span>
+                            <span>
+                              SECRET: {esimDiag.secretDetected ? 'Detected' : 'Not set'}
+                            </span>
+                            {esimDiag.balanceFormatted && (
+                              <span className="font-mono">Bal: {esimDiag.balanceFormatted}</span>
+                            )}
+                            {typeof esimDiag.packageCount === 'number' && (
+                              <span>US Plans: {esimDiag.packageCount}</span>
+                            )}
+                          </div>
+                          {esimDiag.error && (
+                            <div className="mt-1 text-[10.5px] opacity-90">{esimDiag.error}</div>
+                          )}
+                        </div>
+                      )}
                     </div>
+
                     <div className="rounded-xl bg-slate-50 border border-slate-200/80 p-3 flex items-start justify-between gap-2">
                       <div className="min-w-0 space-y-0.5">
                         <div className="font-bold text-slate-900">Gift Cards &amp; Games · Reloadly</div>

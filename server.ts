@@ -51,6 +51,7 @@ import {
   refundOrderAndChannelAdmin,
   removeStaffAccountAdmin,
   renewRentedChannelAdmin,
+  resolveAdminReplySignature,
   resolveOrderAdmin,
   revokeStaffInviteAdmin,
   saveMoniepointVirtualAccount,
@@ -82,6 +83,7 @@ import {
   recordProviderFailure,
   recordProviderLowFundsIncident,
   recordProviderSuccess,
+  redactProviderNamesForStaff,
   runProviderHealthChecks,
   startProviderHealthMonitor,
 } from './server/providerHealth.ts';
@@ -117,6 +119,7 @@ import {
   getEsimAccessConfigStatus,
   listEsimAccessPackages,
   orderEsimAccessPackage,
+  runEsimAccessDiagnostic,
 } from './server/esimAccess.ts';
 import {
   OWNER_EMAIL,
@@ -168,10 +171,12 @@ import {
   buildOwnerPayoutReference,
   buildPaystackMomoReference,
   buildPaystackReference,
+  checkPaystackTransactionStatus,
   computePaystackTransferFeeKobo,
   createPaystackTransferRecipient,
   getGhsToNgnRate,
   getPaystackConfigStatus,
+  initializePaystackDirectBankTransfer,
   initializePaystackGhanaMomo,
   initializePaystackTransaction,
   initiatePaystackTransfer,
@@ -180,6 +185,7 @@ import {
   resolvePaystackBankAccount,
   verifyPaystackSignature,
   verifyPaystackTransaction,
+  type PaystackChannel,
 } from './server/paystack.ts';
 import {
   cancelLiveOrder,
@@ -248,7 +254,8 @@ interface StoreState {
   liveOrderOwners: Record<string, string>;
 }
 
-const PORT = Number(process.env.PORT || 3000);
+const PORT =
+  process.env.NODE_ENV === 'production' ? Number(process.env.PORT || 3000) : 3000;
 const DATA_DIR = path.resolve(process.cwd(), '.data');
 const STORE_FILE = path.join(DATA_DIR, 'verify-relay-store.json');
 
@@ -2346,21 +2353,36 @@ async function startServer() {
     const reloadlyCfg = getReloadlyConfigStatus();
     const emailCfg = getThreeTierEmailConfig();
 
-    const gatewayStatus = {
-      sms: { configured: smsCfg.configured, provider: smsCfg.provider },
-      paystack: paystackCfg.configured,
-      monnify: monnifyCfg.configured,
-      crypto: cryptoCfg.configured,
-      clubkonnect: clubkonnectCfg.configured,
-      reloadly: reloadlyCfg.configured,
-      emailOtp: emailCfg.configured,
+    const gatewayStatus = isOwner
+      ? {
+          sms: { configured: smsCfg.configured, provider: smsCfg.provider },
+          paystack: paystackCfg.configured,
+          monnify: monnifyCfg.configured,
+          crypto: cryptoCfg.configured,
+          clubkonnect: clubkonnectCfg.configured,
+          reloadly: reloadlyCfg.configured,
+          emailOtp: emailCfg.configured,
+        }
+      : {
+          sms: { configured: smsCfg.configured, provider: 'sms-service' },
+          paystack: false,
+          monnify: false,
+          crypto: false,
+          clubkonnect: false,
+          reloadly: false,
+          emailOtp: emailCfg.configured,
+        };
+
+    const safeSmsStatus = {
+      configured: smsCfg.configured,
+      provider: isOwner ? smsCfg.provider : 'sms-service',
     };
 
     if (!isAdminFirestoreConfigured()) {
       res.status(503).json({
         code: 'ADMIN_SDK_NOT_CONFIGURED',
         error: 'The admin database connection is not configured on this server yet.',
-        smsStatus: { configured: smsCfg.configured, provider: smsCfg.provider },
+        smsStatus: safeSmsStatus,
         gatewayStatus,
       });
       return;
@@ -2372,11 +2394,25 @@ async function startServer() {
         isOwner ? getLiveSmsProviderBalance() : Promise.resolve(null),
         getVerifiedStaffUidsAdmin(isOwner ? undefined : adminUser?.uid).catch(() => []),
       ]);
+      const sanitizedOverview = isOwner
+        ? overview
+        : {
+            ...overview,
+            platformSettings: overview.platformSettings
+              ? { ...overview.platformSettings, smsProvider: 'sms-service' }
+              : overview.platformSettings,
+            actionLogs: (overview.actionLogs || []).map((entry) => ({
+              ...entry,
+              action: redactProviderNamesForStaff(entry.action),
+              target: redactProviderNamesForStaff(entry.target),
+              details: redactProviderNamesForStaff(entry.details),
+            })),
+          };
       res.json({
         ok: true,
-        ...overview,
+        ...sanitizedOverview,
         verifiedStaffUids,
-        smsStatus: { configured: smsCfg.configured, provider: smsCfg.provider },
+        smsStatus: safeSmsStatus,
         smsBalance,
         gatewayStatus,
       });
@@ -2669,7 +2705,16 @@ async function startServer() {
         getAdminActionLogsData(adminUser.uid, adminRole === 'owner'),
         getVerifiedStaffUidsAdmin(adminRole === 'owner' ? undefined : adminUser.uid).catch(() => []),
       ]);
-      res.json({ ok: true, ...data, verifiedStaffUids });
+      const safeActionLogs =
+        adminRole === 'owner'
+          ? data.actionLogs
+          : data.actionLogs.map((entry) => ({
+              ...entry,
+              action: redactProviderNamesForStaff(entry.action),
+              target: redactProviderNamesForStaff(entry.target),
+              details: redactProviderNamesForStaff(entry.details),
+            }));
+      res.json({ ok: true, ...data, actionLogs: safeActionLogs, verifiedStaffUids });
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Unable to load action log.';
       console.error('[AdminAPI] GET /api/admin/action-logs failed:', msg);
@@ -2755,23 +2800,37 @@ async function startServer() {
     }
 
     try {
+      const adminUser = res.locals.adminUser as VerifiedAdminToken;
+      const adminRole = res.locals.adminRole as 'owner' | 'staff';
+      const trimmedReply = adminReply.trim();
+      const adminReplyByName = trimmedReply
+        ? await resolveAdminReplySignature(adminUser.uid, adminUser.email)
+        : null;
+
       await updateSupportTicketAdmin({
         ownerId,
         ticketId,
         status,
         adminReply,
+        adminReplyByName,
       });
-      const adminUser = res.locals.adminUser as VerifiedAdminToken;
-      const adminRole = res.locals.adminRole as 'owner' | 'staff';
+
       void recordAdminActionLog({
         actorUid: adminUser.uid,
         actorEmail: adminUser.email,
         actorRole: adminRole,
         action: 'Updated Ticket',
         target: ticketId,
-        details: `Marked ticket ${status}${adminReply.trim() ? ' with reply' : ''}`,
+        details: `Marked ticket ${status}${trimmedReply ? ' with reply' : ''}`,
       });
-      res.json({ ok: true, ownerId, ticketId, status, adminReply: adminReply.trim() || null });
+      res.json({
+        ok: true,
+        ownerId,
+        ticketId,
+        status,
+        adminReply: trimmedReply || null,
+        adminReplyByName,
+      });
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Unable to update ticket.';
       console.error('[AdminAPI] PATCH ticket failed:', msg);
@@ -2849,37 +2908,63 @@ async function startServer() {
     return (rawForwarded || req.ip || req.socket?.remoteAddress || 'Unknown').trim();
   };
 
+  app.get('/api/admin/owner/esim-diagnostic', verifyOwner, async (_req, res) => {
+    try {
+      const diag = await runEsimAccessDiagnostic();
+      res.json({ ok: true, ...diag });
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Unable to test eSIM Access connection.';
+      res.status(500).json({ ok: false, error: msg });
+    }
+  });
+
   app.get('/api/admin/providers/health', verifyAdmin, async (req, res) => {
     const adminRole = res.locals.adminRole as 'owner' | 'staff';
+    const isOwner = adminRole === 'owner';
     try {
       if (String(req.query.refresh || '') === '1' || String(req.query.refresh || '') === 'true') {
         await runProviderHealthChecks();
       }
+      const baseServices = getPublicServicesOperationalStatus();
       res.json({
         ok: true,
-        providers: getProviderHealthSnapshot(adminRole === 'owner'),
-        lowFundsAlerts: getProviderLowFundsAlerts(),
-        services: getPublicServicesOperationalStatus(),
+        providers: getProviderHealthSnapshot(isOwner),
+        lowFundsAlerts: isOwner ? getProviderLowFundsAlerts() : [],
+        services: isOwner
+          ? baseServices
+          : {
+              sms: { ...baseServices.sms, provider: 'sms-service' },
+              airtime: { ...baseServices.airtime, provider: 'bills-service' },
+              data: { ...baseServices.data, provider: 'bills-service' },
+            },
       });
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Unable to fetch provider health.';
-      res.status(500).json({ error: msg });
+      res.status(500).json({ error: isOwner ? msg : 'Unable to check service status right now.' });
     }
   });
 
   app.post('/api/admin/providers/health/check', verifyAdmin, async (_req, res) => {
     const adminRole = res.locals.adminRole as 'owner' | 'staff';
+    const isOwner = adminRole === 'owner';
     try {
       await runProviderHealthChecks();
+      const baseServices = getPublicServicesOperationalStatus();
       res.json({
         ok: true,
-        providers: getProviderHealthSnapshot(adminRole === 'owner'),
-        lowFundsAlerts: getProviderLowFundsAlerts(),
-        services: getPublicServicesOperationalStatus(),
+        providers: getProviderHealthSnapshot(isOwner),
+        lowFundsAlerts: isOwner ? getProviderLowFundsAlerts() : [],
+        services: isOwner
+          ? baseServices
+          : {
+              sms: { ...baseServices.sms, provider: 'sms-service' },
+              airtime: { ...baseServices.airtime, provider: 'bills-service' },
+              data: { ...baseServices.data, provider: 'bills-service' },
+            },
       });
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Unable to run provider health check.';
-      res.status(500).json({ error: msg });
+      res.status(500).json({ error: isOwner ? msg : 'Unable to check service status right now.' });
     }
   });
 
@@ -2901,17 +2986,39 @@ async function startServer() {
     });
   });
 
+  const maskProviderOrderIdForStaff = (rawId: string | null | undefined): string | null => {
+    const clean = typeof rawId === 'string' ? rawId.trim() : '';
+    if (!clean) return null;
+    const suffix = clean.slice(-4);
+    return `REF-••••${suffix}`;
+  };
+
   app.get('/api/admin/disputes', verifyAdmin, async (_req, res) => {
+    const isOwner = res.locals.adminRole === 'owner';
     try {
       const data = await listDisputesAdmin();
+      const disputes = isOwner
+        ? data.disputes
+        : data.disputes.map((d) => {
+            const { customerWalletKobo: _strippedWallet, ...rest } = d;
+            return {
+              ...rest,
+              provider: d.orderSource === 'service' ? 'Utility Network' : 'SMS Server',
+              providerOrderId: maskProviderOrderIdForStaff(d.providerOrderId),
+              providerResponseLog: redactProviderNamesForStaff(d.providerResponseLog || ''),
+              complaint: redactProviderNamesForStaff(d.complaint || ''),
+              resolutionNote: d.resolutionNote ? redactProviderNamesForStaff(d.resolutionNote) : d.resolutionNote,
+              rejectionReason: d.rejectionReason ? redactProviderNamesForStaff(d.rejectionReason) : d.rejectionReason,
+            };
+          });
       res.json({
         ok: true,
-        disputes: data.disputes,
+        disputes,
         refundReasons: PRIMARY_REFUND_REASONS,
       });
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Unable to load customer disputes.';
-      res.status(500).json({ error: msg });
+      res.status(500).json({ error: isOwner ? msg : redactProviderNamesForStaff(msg) });
     }
   });
 
@@ -2990,6 +3097,7 @@ async function startServer() {
       return;
     }
 
+    const isOwner = res.locals.adminRole === 'owner';
     try {
       const dispute = await createCustomerDisputeAdmin({
         customerUserId,
@@ -3000,10 +3108,24 @@ async function startServer() {
         complaint,
         amountNaira: Number.isFinite(amountNaira) && amountNaira > 0 ? amountNaira : undefined,
       });
-      res.status(201).json({ ok: true, dispute });
+      if (isOwner) {
+        res.status(201).json({ ok: true, dispute });
+      } else {
+        const { customerWalletKobo: _strippedWallet, ...rest } = dispute;
+        res.status(201).json({
+          ok: true,
+          dispute: {
+            ...rest,
+            provider: dispute.orderSource === 'service' ? 'Utility Network' : 'SMS Server',
+            providerOrderId: maskProviderOrderIdForStaff(dispute.providerOrderId),
+            providerResponseLog: redactProviderNamesForStaff(dispute.providerResponseLog || ''),
+            complaint: redactProviderNamesForStaff(dispute.complaint || ''),
+          },
+        });
+      }
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Unable to create dispute record.';
-      res.status(500).json({ error: msg });
+      res.status(500).json({ error: isOwner ? msg : redactProviderNamesForStaff(msg) });
     }
   });
 
@@ -3013,6 +3135,7 @@ async function startServer() {
       res.status(400).json({ error: 'Invalid dispute ID.' });
       return;
     }
+    const isOwner = res.locals.adminRole === 'owner';
     const adminUser = res.locals.adminUser as VerifiedAdminToken;
     try {
       const result = await checkDisputeProviderStatusAdmin({
@@ -3020,10 +3143,19 @@ async function startServer() {
         staffAdminId: adminUser.uid,
         staffAdminName: adminUser.name || adminUser.email,
       });
-      res.json({ ok: true, ...result });
+      if (isOwner) {
+        res.json({ ok: true, ...result });
+      } else {
+        res.json({
+          ok: true,
+          ...result,
+          summary: redactProviderNamesForStaff(result.summary || ''),
+          providerResponseLog: redactProviderNamesForStaff(result.providerResponseLog || ''),
+        });
+      }
     } catch (err) {
-      const msg = err instanceof Error ? err.message : 'Unable to check provider status.';
-      res.status(500).json({ error: msg });
+      const msg = err instanceof Error ? err.message : 'Unable to check service status.';
+      res.status(500).json({ error: isOwner ? msg : redactProviderNamesForStaff(msg) });
     }
   });
 
@@ -3822,6 +3954,31 @@ async function startServer() {
       return;
     }
 
+    const ALLOWED_PAYSTACK_CHANNELS = new Set<PaystackChannel>([
+      'bank_transfer',
+      'card',
+      'bank',
+      'ussd',
+    ]);
+    const requestedChannels: PaystackChannel[] = [];
+    if (Array.isArray(req.body?.channels)) {
+      for (const ch of req.body.channels) {
+        const normalized = String(ch || '').trim().toLowerCase() as PaystackChannel;
+        if (ALLOWED_PAYSTACK_CHANNELS.has(normalized) && !requestedChannels.includes(normalized)) {
+          requestedChannels.push(normalized);
+        }
+      }
+    }
+    const paymentMethod = String(req.body?.paymentMethod || '').trim().toLowerCase();
+    if (requestedChannels.length === 0 && paymentMethod === 'bank_transfer') {
+      requestedChannels.push('bank_transfer');
+    } else if (requestedChannels.length === 0 && paymentMethod === 'card') {
+      requestedChannels.push('card');
+    }
+
+    const isDirectBankTransfer =
+      requestedChannels.length === 1 && requestedChannels[0] === 'bank_transfer';
+
     const email = authUser.email || `${authUser.uid}@sms.twele.co`;
     const reference = buildPaystackReference();
 
@@ -3842,6 +3999,74 @@ async function startServer() {
       return;
     }
 
+    if (isDirectBankTransfer) {
+      try {
+        const direct = await initializePaystackDirectBankTransfer({
+          email,
+          amountNaira,
+          reference,
+          userId: authUser.uid,
+        });
+
+        console.log(
+          `[Paystack Direct Bank Transfer] Issued ${direct.bankName} account for ₦${amountNaira} (user ${authUser.uid}, ref: ${direct.reference}).`
+        );
+        res.status(201).json({
+          mode: 'bank_transfer',
+          reference: direct.reference,
+          amount: direct.amountNaira,
+          bankName: direct.bankName,
+          accountNumber: direct.accountNumber,
+          accountName: direct.accountName,
+          expiresAt: direct.expiresAt,
+          channels: ['bank_transfer'],
+        });
+        return;
+      } catch (directErr) {
+        const directMsg = directErr instanceof Error ? directErr.message : String(directErr);
+        console.warn(
+          `[Paystack Direct Bank Transfer] Charge API unavailable for ref ${reference}, falling back to hosted bank_transfer checkout:`,
+          directMsg
+        );
+        await markPaystackTransactionFailed(reference, `Direct charge fallback: ${directMsg}`);
+
+        const fallbackRef = buildPaystackReference();
+        try {
+          await createPendingPaystackTransaction({
+            userId: authUser.uid,
+            email,
+            amount: amountNaira,
+            reference: fallbackRef,
+          });
+          const baseUrl = resolvePublicAppBaseUrl(req);
+          const initialized = await initializePaystackTransaction({
+            email,
+            amountNaira,
+            reference: fallbackRef,
+            userId: authUser.uid,
+            callbackUrl: `${baseUrl}/?paystack_callback=1&reference=${encodeURIComponent(fallbackRef)}`,
+            channels: ['bank_transfer'],
+          });
+          res.status(201).json({
+            mode: 'checkout',
+            authorization_url: initialized.authorization_url,
+            reference: initialized.reference,
+            amount: initialized.amountNaira,
+            channels: ['bank_transfer'],
+          });
+          return;
+        } catch (fallbackErr) {
+          const fallbackMsg =
+            fallbackErr instanceof Error ? fallbackErr.message : String(fallbackErr);
+          await markPaystackTransactionFailed(fallbackRef, fallbackMsg);
+          res.status(502).json({
+            error: fallbackMsg || 'Unable to initialize bank transfer right now.',
+          });
+          return;
+        }
+      }
+    }
+
     try {
       const baseUrl = resolvePublicAppBaseUrl(req);
       const initialized = await initializePaystackTransaction({
@@ -3850,15 +4075,18 @@ async function startServer() {
         reference,
         userId: authUser.uid,
         callbackUrl: `${baseUrl}/?paystack_callback=1&reference=${encodeURIComponent(reference)}`,
+        ...(requestedChannels.length > 0 ? { channels: requestedChannels } : {}),
       });
 
       console.log(
         `[Paystack Initialize] Created pending deposit of ₦${amountNaira} for user ${authUser.uid} (ref: ${reference}).`
       );
       res.status(201).json({
+        mode: 'checkout',
         authorization_url: initialized.authorization_url,
         reference: initialized.reference,
         amount: initialized.amountNaira,
+        ...(requestedChannels.length > 0 ? { channels: requestedChannels } : {}),
       });
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);
@@ -3870,6 +4098,220 @@ async function startServer() {
       res.status(502).json({
         error: message || 'Unable to initialize Paystack checkout right now.',
       });
+    }
+  });
+
+  app.post('/api/paystack/verify', async (req, res) => {
+    const authUser = await verifyFirebaseBearerToken(req);
+    if (!authUser) {
+      res.status(401).json({ error: 'Please sign in to verify your deposit.' });
+      return;
+    }
+
+    if (!isAdminFirestoreConfigured()) {
+      res.status(500).json({ error: 'Payment verification is not fully configured on the server.' });
+      return;
+    }
+
+    const reference = String(req.body?.reference || '').trim();
+    if (!isValidPaystackReference(reference)) {
+      res.status(400).json({ error: 'Invalid payment reference.' });
+      return;
+    }
+
+    try {
+      const db = getAdminDb();
+      const txSnap = await db.collection('paystackTransactions').doc(reference).get();
+      if (!txSnap.exists) {
+        res.status(404).json({ error: 'Deposit record not found.' });
+        return;
+      }
+
+      const txData = txSnap.data() || {};
+      if (String(txData.userId || '').trim() !== authUser.uid) {
+        res.status(403).json({ error: 'You do not have permission to verify this deposit.' });
+        return;
+      }
+
+      if (String(txData.status || '') === 'success') {
+        res.status(200).json({
+          credited: true,
+          alreadyProcessed: true,
+          reference,
+          amount: Number(txData.creditedAmountNaira ?? txData.amount ?? 0),
+          message: 'Your deposit has already been credited to your wallet.',
+        });
+        return;
+      }
+
+      const check = await checkPaystackTransactionStatus(reference);
+      if (!check.verified) {
+        res.status(200).json({
+          credited: false,
+          status: check.status,
+          reference,
+          message:
+            'We have not received confirmation from your bank yet. Please wait 30–60 seconds and tap again.',
+        });
+        return;
+      }
+
+      const verified = check.transaction;
+      const settlement = await settlePaystackTransactionAtomically({
+        reference: verified.reference,
+        paystackTransactionId: verified.id,
+        verifiedCurrency: verified.currency,
+        verifiedAmountSubunit: verified.amountSubunit,
+        verifiedAmountMajor: verified.amountMajor,
+        channel: verified.channel,
+        paidAt: verified.paidAt,
+        customerEmail: verified.customerEmail,
+      });
+
+      if (settlement.status === 'credited') {
+        res.status(200).json({
+          credited: true,
+          reference: settlement.reference,
+          amount: settlement.amountNaira,
+          newBalanceKobo: settlement.newBalanceKobo,
+          message: `₦${settlement.amountNaira.toLocaleString('en-NG')} has been confirmed and credited to your wallet!`,
+        });
+        return;
+      }
+
+      if (settlement.status === 'already_credited') {
+        res.status(200).json({
+          credited: true,
+          alreadyProcessed: true,
+          reference: settlement.reference,
+          amount: Number(txData.creditedAmountNaira ?? txData.amount ?? 0),
+          message: 'Your deposit has been confirmed and credited to your wallet!',
+        });
+        return;
+      }
+
+      if (settlement.status === 'amount_mismatch') {
+        res.status(409).json({
+          credited: false,
+          error:
+            'The transferred amount did not match the exact deposit amount. Please contact Support with your payment reference.',
+        });
+        return;
+      }
+
+      res.status(200).json({
+        credited: false,
+        status: settlement.status,
+        message: 'Deposit is still being processed. Please check again shortly.',
+      });
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
+      console.error(`[Paystack Verify] Error verifying reference ${reference}:`, message);
+      res.status(502).json({
+        error: 'Unable to check bank transfer status right now. Please try again in a moment.',
+      });
+    }
+  });
+
+  // Sweep recent pending Paystack deposits for the signed-in user (pull-to-refresh / app open)
+  app.post('/api/paystack/sync-pending', async (req, res) => {
+    const authUser = await verifyFirebaseBearerToken(req);
+    if (!authUser) {
+      res.status(401).json({ error: 'Please sign in to sync your deposits.' });
+      return;
+    }
+
+    if (!isAdminFirestoreConfigured()) {
+      res.status(500).json({ error: 'Payment sync is not fully configured on the server.' });
+      return;
+    }
+
+    try {
+      const db = getAdminDb();
+      const pendingSnap = await db
+        .collection('paystackTransactions')
+        .where('userId', '==', authUser.uid)
+        .where('status', '==', 'pending')
+        .limit(8)
+        .get();
+
+      if (pendingSnap.empty) {
+        res.status(200).json({
+          ok: true,
+          checkedCount: 0,
+          creditedCount: 0,
+          totalCreditedNaira: 0,
+          creditedReferences: [],
+        });
+        return;
+      }
+
+      const cutoffMs = Date.now() - 24 * 60 * 60 * 1000;
+      const candidates = pendingSnap.docs
+        .map((docSnap) => {
+          const d = docSnap.data() || {};
+          const ref = String(d.reference || docSnap.id || '').trim();
+          const rawCreated = d.createdAt;
+          let createdMs = Date.now();
+          if (rawCreated && typeof rawCreated.toMillis === 'function') {
+            createdMs = rawCreated.toMillis();
+          } else if (typeof rawCreated === 'string') {
+            const parsed = Date.parse(rawCreated);
+            if (Number.isFinite(parsed)) createdMs = parsed;
+          }
+          return { ref, createdMs };
+        })
+        .filter((item) => isValidPaystackReference(item.ref) && item.createdMs >= cutoffMs)
+        .sort((a, b) => b.createdMs - a.createdMs)
+        .slice(0, 5);
+
+      let totalCreditedNaira = 0;
+      let latestBalanceKobo: number | undefined;
+      const creditedReferences: string[] = [];
+
+      for (const item of candidates) {
+        try {
+          const check = await checkPaystackTransactionStatus(item.ref);
+          if (!check.verified) continue;
+
+          const verified = check.transaction;
+          const settlement = await settlePaystackTransactionAtomically({
+            reference: verified.reference,
+            paystackTransactionId: verified.id,
+            verifiedCurrency: verified.currency,
+            verifiedAmountSubunit: verified.amountSubunit,
+            verifiedAmountMajor: verified.amountMajor,
+            channel: verified.channel,
+            paidAt: verified.paidAt,
+            customerEmail: verified.customerEmail,
+          });
+
+          if (settlement.status === 'credited') {
+            totalCreditedNaira += settlement.amountNaira;
+            latestBalanceKobo = settlement.newBalanceKobo;
+            creditedReferences.push(settlement.reference);
+            console.log(
+              `[Paystack Sync] Credited ₦${settlement.amountNaira} to user ${authUser.uid} (ref: ${settlement.reference}).`
+            );
+          }
+        } catch (itemErr) {
+          const msg = itemErr instanceof Error ? itemErr.message : String(itemErr);
+          console.warn(`[Paystack Sync] Skipping reference ${item.ref}:`, msg);
+        }
+      }
+
+      res.status(200).json({
+        ok: true,
+        checkedCount: candidates.length,
+        creditedCount: creditedReferences.length,
+        totalCreditedNaira,
+        creditedReferences,
+        ...(typeof latestBalanceKobo === 'number' ? { newBalanceKobo: latestBalanceKobo } : {}),
+      });
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
+      console.error(`[Paystack Sync] Error syncing pending deposits for ${authUser.uid}:`, message);
+      res.status(500).json({ error: 'Unable to check pending deposits right now.' });
     }
   });
 
@@ -4714,11 +5156,44 @@ async function startServer() {
   ]);
   const SAFE_ORDER_ID_PATTERN = /^[a-zA-Z0-9_-]{1,128}$/;
 
+  // Customer-safe public pricing config (excludes upstream smsProvider; /settings/pricing Firestore doc is Owner-only)
+  app.get('/api/pricing/public', async (_req, res) => {
+    const defaults = {
+      exchangeRateNgn: 1650,
+      markupNgn: 350,
+      bankName: 'Wema Bank' as 'Wema Bank' | 'Moniepoint',
+    };
+    if (!isAdminFirestoreConfigured()) {
+      res.json(defaults);
+      return;
+    }
+    try {
+      const snap = await getAdminDb().collection('settings').doc('pricing').get();
+      if (!snap.exists) {
+        res.json(defaults);
+        return;
+      }
+      const d = snap.data() || {};
+      res.json({
+        exchangeRateNgn:
+          typeof d.exchangeRateNgn === 'number' && d.exchangeRateNgn >= 100
+            ? d.exchangeRateNgn
+            : defaults.exchangeRateNgn,
+        markupNgn:
+          typeof d.markupNgn === 'number' && d.markupNgn >= 0 ? d.markupNgn : defaults.markupNgn,
+        bankName: d.bankName === 'Moniepoint' ? 'Moniepoint' : 'Wema Bank',
+      });
+    } catch {
+      res.json(defaults);
+    }
+  });
+
   app.get('/api/sms/status', (_req, res) => {
     const config = getSmsProviderConfig();
     res.json({
       configured: config.configured,
-      provider: config.provider,
+      gateway: 'sms_gateway',
+      provider: 'SMS Server',
     });
   });
 
@@ -5015,11 +5490,11 @@ async function startServer() {
     const smsHealth = providerSnap.find((p) => p.provider === 'smspool');
     const ckHealth = providerSnap.find((p) => p.provider === 'clubkonnect');
     const services = getPublicServicesOperationalStatus();
-    const clubkonnectConfigured =
+    const utilityConfigured =
       Boolean(process.env.CLUBKONNECT_USER_ID && process.env.CLUBKONNECT_API_KEY) &&
       getClubkonnectConfigStatus().configured;
-    const reloadlyStatus = getReloadlyConfigStatus();
-    const esimAccessStatus = getEsimAccessConfigStatus();
+    const giftCardStatus = getReloadlyConfigStatus();
+    const esimStatus = getEsimAccessConfigStatus();
     const virtualCardConfigured = Boolean(
       (process.env.VIRTUAL_CARD_API_KEY ||
         process.env.SUDO_API_KEY ||
@@ -5028,34 +5503,43 @@ async function startServer() {
         '').trim()
     );
     const travelEsimConfigured = Boolean(
-      esimAccessStatus.configured || (process.env.AIRALO_API_KEY || '').trim()
+      esimStatus.configured || (process.env.AIRALO_API_KEY || '').trim()
     );
 
     res.json({
-      smspool: {
+      sms_gateway: {
         configured: Boolean(smsHealth?.configured),
         status: smsHealth?.status || 'operational',
         operational: services.sms.operational,
+        provider: 'SMS Server',
         latencyMs: smsHealth?.latencyMs ?? null,
         lastChecked: smsHealth?.lastChecked ?? null,
       },
-      clubkonnect: {
-        configured: clubkonnectConfigured,
+      utility_gateway: {
+        configured: utilityConfigured,
         status: ckHealth?.status || 'operational',
         operational: services.airtime.operational,
+        provider: 'Utility Network',
         latencyMs: ckHealth?.latencyMs ?? null,
         lastChecked: ckHealth?.lastChecked ?? null,
       },
-      reloadly: reloadlyStatus,
-      virtualCard: { configured: virtualCardConfigured },
-      travelEsim: {
+      gift_card_gateway: {
+        configured: Boolean(giftCardStatus.configured),
+        env: giftCardStatus.env,
+        provider: 'Gift Card Network',
+      },
+      virtual_card_gateway: {
+        configured: virtualCardConfigured,
+        provider: 'Virtual Card Network',
+      },
+      esim_gateway: {
         configured: travelEsimConfigured,
-        provider: esimAccessStatus.configured ? 'esimaccess' : null,
+        provider: travelEsimConfigured ? 'Travel eSIM Network' : null,
       },
       serviceAvailability: {
-        'airtime-bills': clubkonnectConfigured,
-        'game-topup': Boolean(reloadlyStatus.configured),
-        'gift-card': Boolean(reloadlyStatus.configured),
+        'airtime-bills': utilityConfigured,
+        'game-topup': Boolean(giftCardStatus.configured),
+        'gift-card': Boolean(giftCardStatus.configured),
         'virtual-card': virtualCardConfigured,
         'travel-esim': travelEsimConfigured,
       },

@@ -14,6 +14,7 @@
     max-width: 100%;
     overflow-x: clip;
     overscroll-behavior-x: none;
+    overscroll-behavior-y: contain;
     background-color: #743DE3;
     -webkit-text-size-adjust: 100%;
     -webkit-user-select: none;

@@ -39,7 +39,7 @@ export interface ProviderHealthEntry {
 export interface ServiceOperationalState {
   operational: boolean;
   status: ProviderHealthStatus;
-  provider: MonitoredProviderId;
+  provider: string;
   message: string | null;
 }
 
@@ -445,12 +445,38 @@ export function startProviderHealthMonitor(): void {
   }
 }
 
-export function getProviderHealthSnapshot(includeBalances: boolean): ProviderHealthEntry[] {
+const STAFF_SERVICE_LABELS: Record<MonitoredProviderId, string> = {
+  smspool: 'SMS Service',
+  clubkonnect: 'Bills & Data',
+};
+
+export function redactProviderNamesForStaff(raw: string | null | undefined): string {
+  const input = String(raw || '');
+  if (!input) return '';
+  return input
+    .replace(/\bsms\s*pool\b/gi, 'SMS Service')
+    .replace(/\bdaisy\s*sms\b/gi, 'SMS Service')
+    .replace(/\bsms[-\s]?activate\b/gi, 'SMS Service')
+    .replace(/\btext\s*verified\b/gi, 'SMS Service')
+    .replace(/\bclub\s*konnect\b/gi, 'Bills & Data')
+    .replace(/\besim\s*access\b/gi, 'Travel eSIM')
+    .replace(/\breloadly\b/gi, 'Digital Vouchers')
+    .replace(/\bpaystack\b/gi, 'Payment Gateway')
+    .replace(/\bmonnify\b/gi, 'Bank Transfer Gateway')
+    .replace(/\bnowpayments\b/gi, 'Crypto Gateway');
+}
+
+export function getProviderHealthSnapshot(isOwner: boolean): ProviderHealthEntry[] {
   return (['smspool', 'clubkonnect'] as MonitoredProviderId[]).map((key) => {
     const entry = providerStates[key];
+    if (isOwner) {
+      return { ...entry };
+    }
     return {
       ...entry,
-      balanceFormatted: includeBalances ? entry.balanceFormatted : null,
+      label: STAFF_SERVICE_LABELS[key],
+      balanceFormatted: null,
+      lastError: entry.lastError ? redactProviderNamesForStaff(entry.lastError) : null,
     };
   });
 }
@@ -566,19 +592,19 @@ export function getPublicServicesOperationalStatus(): {
     sms: {
       operational: smsOperational,
       status: smsEntry.status,
-      provider: 'smspool',
+      provider: 'SMS Server',
       message: smsOperational ? null : MAINTENANCE_NOTICE,
     },
     airtime: {
       operational: vtuOperational,
       status: vtuEntry.status,
-      provider: 'clubkonnect',
+      provider: 'Utility Network',
       message: vtuOperational ? null : MAINTENANCE_NOTICE,
     },
     data: {
       operational: vtuOperational,
       status: vtuEntry.status,
-      provider: 'clubkonnect',
+      provider: 'Utility Network',
       message: vtuOperational ? null : MAINTENANCE_NOTICE,
     },
   };

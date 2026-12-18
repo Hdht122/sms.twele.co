@@ -17,12 +17,33 @@ export interface PaystackConfigStatus {
   ghsToNgnRate: number;
 }
 
+export type PaystackChannel =
+  | 'card'
+  | 'bank'
+  | 'ussd'
+  | 'qr'
+  | 'mobile_money'
+  | 'bank_transfer'
+  | 'eft';
+
 export interface PaystackInitializeInput {
   email: string;
   amountNaira: number;
   reference: string;
   userId: string;
   callbackUrl: string;
+  channels?: PaystackChannel[];
+}
+
+export interface PaystackDirectBankTransferResult {
+  reference: string;
+  amountNaira: number;
+  amountKobo: number;
+  bankName: string;
+  accountNumber: string;
+  accountName: string;
+  expiresAt: string | null;
+  displayText: string | null;
 }
 
 export interface PaystackGhanaMomoInput {
@@ -162,24 +183,29 @@ export async function initializePaystackTransaction(
 
   const amountKobo = amountNaira * 100;
 
+  const payloadBody: Record<string, unknown> = {
+    email: input.email,
+    amount: amountKobo,
+    currency: 'NGN',
+    reference: input.reference,
+    callback_url: input.callbackUrl,
+    metadata: {
+      userId: input.userId,
+      reference: input.reference,
+      service: 'twelesms',
+    },
+  };
+  if (Array.isArray(input.channels) && input.channels.length > 0) {
+    payloadBody.channels = input.channels;
+  }
+
   const response = await fetch(`${PAYSTACK_API_BASE}/transaction/initialize`, {
     method: 'POST',
     headers: {
       Authorization: `Bearer ${secretKey}`,
       'Content-Type': 'application/json',
     },
-    body: JSON.stringify({
-      email: input.email,
-      amount: amountKobo,
-      currency: 'NGN',
-      reference: input.reference,
-      callback_url: input.callbackUrl,
-      metadata: {
-        userId: input.userId,
-        reference: input.reference,
-        service: 'twelesms',
-      },
-    }),
+    body: JSON.stringify(payloadBody),
     signal: AbortSignal.timeout(15_000),
   });
 
@@ -214,6 +240,96 @@ export async function initializePaystackTransaction(
     reference: String(payload.data.reference || input.reference),
     amountNaira,
     amountKobo,
+  };
+}
+
+export async function initializePaystackDirectBankTransfer(input: {
+  email: string;
+  amountNaira: number;
+  reference: string;
+  userId: string;
+}): Promise<PaystackDirectBankTransferResult> {
+  const secretKey = (process.env.PAYSTACK_SECRET_KEY || '').trim();
+  if (!secretKey) {
+    throw new Error('Paystack secret key (PAYSTACK_SECRET_KEY) is not configured on the server.');
+  }
+
+  const amountNaira = Math.round(Number(input.amountNaira));
+  if (
+    !Number.isFinite(amountNaira) ||
+    amountNaira < PAYSTACK_MIN_DEPOSIT_NAIRA ||
+    amountNaira > PAYSTACK_MAX_DEPOSIT_NAIRA
+  ) {
+    throw new Error(
+      `Deposit amount must be between ₦${PAYSTACK_MIN_DEPOSIT_NAIRA.toLocaleString('en-NG')} and ₦${PAYSTACK_MAX_DEPOSIT_NAIRA.toLocaleString('en-NG')}.`
+    );
+  }
+
+  const amountKobo = amountNaira * 100;
+  const accountExpiresAt = new Date(Date.now() + 60 * 60 * 1000).toISOString();
+
+  const response = await fetch(`${PAYSTACK_API_BASE}/charge`, {
+    method: 'POST',
+    headers: {
+      Authorization: `Bearer ${secretKey}`,
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify({
+      email: input.email,
+      amount: amountKobo,
+      currency: 'NGN',
+      reference: input.reference,
+      bank_transfer: {
+        account_expires_at: accountExpiresAt,
+      },
+      metadata: {
+        userId: input.userId,
+        reference: input.reference,
+        service: 'twelesms',
+        channel: 'bank_transfer',
+      },
+    }),
+    signal: AbortSignal.timeout(15_000),
+  });
+
+  const payload = (await response.json().catch(() => null)) as {
+    status?: boolean;
+    message?: string;
+    data?: {
+      reference?: string;
+      status?: string;
+      display_text?: string;
+      account_name?: string;
+      account_number?: string;
+      bank?: { name?: string; id?: number; slug?: string };
+      account_expiration?: string;
+    };
+  } | null;
+
+  const accountNumber = String(payload?.data?.account_number || '').trim();
+  if (!response.ok || payload?.status !== true || !accountNumber) {
+    throw new Error(
+      payload?.message || 'Direct bank transfer account could not be generated right now.'
+    );
+  }
+
+  const bankName = String(payload.data?.bank?.name || 'Wema Bank').trim() || 'Wema Bank';
+  const rawAccountName = String(payload.data?.account_name || '').trim();
+  const accountName = rawAccountName || 'Paystack - Twele SMS';
+
+  return {
+    reference: String(payload.data?.reference || input.reference),
+    amountNaira,
+    amountKobo,
+    bankName,
+    accountNumber,
+    accountName,
+    expiresAt:
+      typeof payload.data?.account_expiration === 'string'
+        ? payload.data.account_expiration
+        : accountExpiresAt,
+    displayText:
+      typeof payload.data?.display_text === 'string' ? payload.data.display_text : null,
   };
 }
 
@@ -371,6 +487,88 @@ export async function verifyPaystackTransaction(
     channel: String(data.channel || ''),
     paidAt: typeof data.paid_at === 'string' ? data.paid_at : null,
     customerEmail: String(data.customer?.email || ''),
+  };
+}
+
+export async function checkPaystackTransactionStatus(rawReference: string): Promise<
+  | { verified: true; transaction: VerifiedPaystackTransaction }
+  | { verified: false; status: string; gatewayResponse: string }
+> {
+  const reference = String(rawReference || '').trim();
+  if (!isValidPaystackReference(reference)) {
+    throw new Error('Invalid Paystack transaction reference.');
+  }
+
+  const secretKey = getSecretKeyForReference(reference);
+  if (!secretKey) {
+    throw new Error('Paystack secret key is not configured on the server.');
+  }
+
+  const response = await fetch(
+    `${PAYSTACK_API_BASE}/transaction/verify/${encodeURIComponent(reference)}`,
+    {
+      method: 'GET',
+      headers: {
+        Authorization: `Bearer ${secretKey}`,
+        'Content-Type': 'application/json',
+      },
+      signal: AbortSignal.timeout(15_000),
+    }
+  );
+
+  const payload = (await response.json().catch(() => null)) as {
+    status?: boolean;
+    message?: string;
+    data?: {
+      id?: number | string;
+      reference?: string;
+      status?: string;
+      gateway_response?: string;
+      currency?: string;
+      amount?: number | string;
+      channel?: string;
+      paid_at?: string | null;
+      customer?: { email?: string };
+    };
+  } | null;
+
+  if (!response.ok || payload?.status !== true || !payload.data) {
+    return {
+      verified: false,
+      status: 'pending',
+      gatewayResponse: payload?.message || 'Transfer not confirmed yet.',
+    };
+  }
+
+  const data = payload.data;
+  const status = String(data.status || 'pending').toLowerCase();
+  if (status !== 'success') {
+    return {
+      verified: false,
+      status,
+      gatewayResponse: String(data.gateway_response || payload.message || 'Pending bank confirmation'),
+    };
+  }
+
+  const currency = String(data.currency || '').toUpperCase();
+  const amountSubunit = Number(data.amount);
+  if ((currency !== 'NGN' && currency !== 'GHS') || !Number.isFinite(amountSubunit) || amountSubunit <= 0) {
+    throw new Error('Paystack returned an invalid transaction response.');
+  }
+
+  return {
+    verified: true,
+    transaction: {
+      id: String(data.id ?? ''),
+      reference: String(data.reference || reference),
+      status,
+      currency,
+      amountSubunit: Math.round(amountSubunit),
+      amountMajor: Math.round(amountSubunit) / 100,
+      channel: String(data.channel || ''),
+      paidAt: typeof data.paid_at === 'string' ? data.paid_at : null,
+      customerEmail: String(data.customer?.email || ''),
+    },
   };
 }
 

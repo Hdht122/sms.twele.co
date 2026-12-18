@@ -210,9 +210,9 @@ service cloud.firestore {
       allow read, write: if false;
     }
 
-    // Global Pricing & Platform Settings (Owner-only writes)
+    // Global Pricing & Platform Settings (Owner-only reads & writes; customers fetch sanitized pricing via /api/pricing/public)
     match /settings/{settingId} {
-      allow get: if isSignedIn() && settingId == 'pricing';
+      allow get: if isOwnerAdmin() && settingId == 'pricing';
       allow list: if false;
 
       allow create: if isOwnerAdmin()
@@ -272,10 +272,10 @@ service cloud.firestore {
       allow delete: if isOwnerAdmin() && isValidId(inviteId);
     }
 
-    // Trusted Staff Admin Membership Records (Owner or atomic valid invite redemption)
+    // Trusted Staff Admin Membership Records (Owner or atomic valid invite redemption; Staff can only read own doc)
     match /admins/{adminId} {
-      allow get: if (isOwner(adminId) || isAdmin()) && isValidId(adminId);
-      allow list: if isAdmin();
+      allow get: if (isOwner(adminId) || isOwnerAdmin()) && isValidId(adminId);
+      allow list: if isOwnerAdmin();
 
       allow create: if isValidId(adminId)
         && isValidAdminRecord(incoming(), adminId)
@@ -298,19 +298,19 @@ service cloud.firestore {
       allow delete: if isOwnerAdmin() && isValidId(adminId) && adminId != request.auth.uid;
     }
 
-    // Cross-User Admin Collection Group Queries for Tickets & Orders
+    // Cross-User Admin Collection Group Queries (Owner-only; Staff loads sanitized data via backend APIs)
     match /{path=**}/tickets/{ticketId} {
-      allow list: if isAdmin();
+      allow list: if isOwnerAdmin();
     }
 
     match /{path=**}/orders/{orderId} {
-      allow list: if isAdmin();
+      allow list: if isOwnerAdmin();
     }
 
-    // User Account & Wallet (PII Isolated to Owner & Verified Admins)
+    // User Account & Wallet (PII & Wallet Balances Isolated strictly to User self & Owner)
     match /users/{userId} {
-      allow get: if (isOwner(userId) || isAdmin()) && isValidId(userId);
-      allow list: if isAdmin();
+      allow get: if (isOwner(userId) || isOwnerAdmin()) && isValidId(userId);
+      allow list: if isOwnerAdmin();
 
       allow create: if isOwner(userId)
         && isValidId(userId)
@@ -338,10 +338,10 @@ service cloud.firestore {
 
       allow delete: if false;
 
-      // Provisioned Channels (Virtual Numbers / Emails / Webhooks)
+      // Provisioned Channels (Virtual Numbers / Emails / Webhooks — Owner & self only; Staff blocked from raw provider/providerOrderId)
       match /channels/{channelId} {
-        allow get: if (isOwner(userId) || isAdmin()) && isValidId(userId) && isValidId(channelId);
-        allow list: if (isOwner(userId) || isAdmin()) && resource.data.ownerId == userId;
+        allow get: if (isOwner(userId) || isOwnerAdmin()) && isValidId(userId) && isValidId(channelId);
+        allow list: if (isOwner(userId) || isOwnerAdmin()) && resource.data.ownerId == userId;
 
         allow create: if isOwner(userId)
           && isValidId(userId)
@@ -351,11 +351,11 @@ service cloud.firestore {
           && incoming().createdAt == request.time
           && existsAfter(/databases/$(database)/documents/users/$(userId));
 
-        allow update: if (isOwner(userId) || isAdmin())
+        allow update: if (isOwner(userId) || isOwnerAdmin())
           && isValidId(userId)
           && isValidId(channelId)
           && isValidChannel(incoming(), userId)
-          && (existing().status == 'active' || isAdmin())
+          && (existing().status == 'active' || isOwnerAdmin())
           && incoming().ownerId == existing().ownerId
           && incoming().createdAt == existing().createdAt
           && (
@@ -365,13 +365,13 @@ service cloud.firestore {
             incoming().diff(existing()).affectedKeys().hasOnly(['voiceRouting', 'forwardingNumber'])
           );
 
-        allow delete: if (isOwner(userId) || isAdmin()) && isValidId(userId) && isValidId(channelId);
+        allow delete: if (isOwner(userId) || isOwnerAdmin()) && isValidId(userId) && isValidId(channelId);
       }
 
-      // Received Verification Messages
+      // Received Verification Messages (Owner & self only; Staff has no direct delete/read access)
       match /messages/{messageId} {
-        allow get: if (isOwner(userId) || isAdmin()) && isValidId(userId) && isValidId(messageId);
-        allow list: if (isOwner(userId) || isAdmin()) && resource.data.ownerId == userId;
+        allow get: if (isOwner(userId) || isOwnerAdmin()) && isValidId(userId) && isValidId(messageId);
+        allow list: if (isOwner(userId) || isOwnerAdmin()) && resource.data.ownerId == userId;
 
         allow create: if isOwner(userId)
           && isValidId(userId)
@@ -382,13 +382,13 @@ service cloud.firestore {
 
         allow update: if false;
 
-        allow delete: if (isOwner(userId) || isAdmin()) && isValidId(userId) && isValidId(messageId);
+        allow delete: if (isOwner(userId) || isOwnerAdmin()) && isValidId(userId) && isValidId(messageId);
       }
 
-      // Provisioning Orders
+      // Provisioning Orders (Owner & self only; Staff blocked from raw costCents/wholesaleKobo/markupKobo)
       match /orders/{orderId} {
-        allow get: if (isOwner(userId) || isAdmin()) && isValidId(userId) && isValidId(orderId);
-        allow list: if (isOwner(userId) || isAdmin()) && resource.data.ownerId == userId;
+        allow get: if (isOwner(userId) || isOwnerAdmin()) && isValidId(userId) && isValidId(orderId);
+        allow list: if (isOwner(userId) || isOwnerAdmin()) && resource.data.ownerId == userId;
 
         allow create: if isOwner(userId)
           && isValidId(userId)
@@ -398,7 +398,7 @@ service cloud.firestore {
           && incoming().createdAt == request.time
           && existsAfter(/databases/$(database)/documents/users/$(userId)/channels/$(incoming().channelId));
 
-        allow update: if (isOwner(userId) || isAdmin())
+        allow update: if (isOwner(userId) || isOwnerAdmin())
           && isValidId(userId)
           && isValidId(orderId)
           && isValidOrder(incoming(), userId)
@@ -406,16 +406,15 @@ service cloud.firestore {
           && incoming().ownerId == existing().ownerId
           && incoming().channelId == existing().channelId
           && incoming().createdAt == existing().createdAt
-          && incoming().diff(existing()).affectedKeys().hasOnly(['status'])
-          && (isOwner(userId) || isOwnerAdmin() || incoming().status == 'completed');
+          && incoming().diff(existing()).affectedKeys().hasOnly(['status']);
 
         allow delete: if false;
       }
 
-      // Support Complaints & Wholesale Request Tickets
+      // Support Complaints & Wholesale Request Tickets (Staff updates via backend API; no direct Staff delete/read)
       match /tickets/{ticketId} {
-        allow get: if (isOwner(userId) || isAdmin()) && isValidId(userId) && isValidId(ticketId);
-        allow list: if (isOwner(userId) || isAdmin()) && resource.data.ownerId == userId;
+        allow get: if (isOwner(userId) || isOwnerAdmin()) && isValidId(userId) && isValidId(ticketId);
+        allow list: if (isOwner(userId) || isOwnerAdmin()) && resource.data.ownerId == userId;
 
         allow create: if isOwner(userId)
           && isValidId(userId)
@@ -426,7 +425,7 @@ service cloud.firestore {
           && incoming().createdAt == request.time
           && exists(/databases/$(database)/documents/users/$(userId));
 
-        allow update: if isAdmin()
+        allow update: if isOwnerAdmin()
           && isValidId(userId)
           && isValidId(ticketId)
           && isValidTicket(incoming(), userId)
@@ -434,7 +433,7 @@ service cloud.firestore {
           && incoming().createdAt == existing().createdAt
           && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'adminReply']);
 
-        allow delete: if (isOwner(userId) || isAdmin()) && isValidId(userId) && isValidId(ticketId);
+        allow delete: if (isOwner(userId) || isOwnerAdmin()) && isValidId(userId) && isValidId(ticketId);
       }
     }
   }

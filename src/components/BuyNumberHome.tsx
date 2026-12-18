@@ -90,7 +90,7 @@ export function BuyNumberHome({
       .then(
         (
           data: {
-            smspool?: { status?: string; operational?: boolean };
+            sms_gateway?: { status?: string; operational?: boolean };
             services?: { sms?: { operational?: boolean; status?: string; message?: string | null } };
           } | null
         ) => {
@@ -98,8 +98,8 @@ export function BuyNumberHome({
           const isDown =
             data.services?.sms?.operational === false ||
             data.services?.sms?.status === 'down' ||
-            data.smspool?.operational === false ||
-            data.smspool?.status === 'down';
+            data.sms_gateway?.operational === false ||
+            data.sms_gateway?.status === 'down';
           setSmsProviderDown(isDown);
           setSmsMaintenanceMessage(
             isDown

@@ -369,8 +369,10 @@ export function DisputesDeskSection({
               }}
               className="h-10 px-3 rounded-xl bg-slate-50 border border-slate-200 text-xs font-bold text-slate-700 focus:bg-white focus:outline-none focus:border-[#6D28D9]"
             >
-              <option value="sms">SMS Order (SMSPool)</option>
-              <option value="service">VTU / Utility Order (Clubkonnect)</option>
+              <option value="sms">{isOwner ? 'SMS Order (SMSPool)' : 'SMS Order'}</option>
+              <option value="service">
+                {isOwner ? 'VTU / Utility Order (Clubkonnect)' : 'Bills & Data Order'}
+              </option>
             </select>
             <select
               value={newServiceType}
@@ -515,7 +517,11 @@ export function DisputesDeskSection({
                         {dispute.serviceType}
                       </span>
                       <span className="px-2 py-0.5 rounded-md text-[10px] font-bold uppercase bg-slate-100 text-slate-600">
-                        {dispute.provider}
+                        {isOwner
+                          ? dispute.provider
+                          : dispute.orderSource === 'service'
+                            ? 'Bills & Data'
+                            : 'SMS Service'}
                       </span>
                       {dispute.amountNaira > 0 && (
                         <span className="font-mono text-xs font-extrabold text-rose-700">
@@ -532,7 +538,7 @@ export function DisputesDeskSection({
                       <span className="font-mono text-[11px] text-slate-500">
                         UID: {dispute.customerUserId}
                       </span>
-                      {isOwner && (
+                      {isOwner && typeof dispute.customerWalletKobo === 'number' && (
                         <>
                           <span className="text-slate-300">·</span>
                           <span className="inline-flex items-center gap-1 font-mono text-[11px] font-bold text-emerald-700">
@@ -552,7 +558,7 @@ export function DisputesDeskSection({
                         <>
                           <span>·</span>
                           <span>
-                            Provider Ref:{' '}
+                            {isOwner ? 'Provider Ref:' : 'Service Ref:'}{' '}
                             <span className="font-mono text-slate-700">
                               {dispute.providerOrderId}
                             </span>
@@ -588,7 +594,7 @@ export function DisputesDeskSection({
                 <div className="bg-[#0F172A] text-slate-100 rounded-xl p-3 space-y-1">
                   <div className="flex items-center justify-between gap-2">
                     <span className="text-[10px] font-bold uppercase tracking-wider text-sky-300">
-                      Provider Response Code &amp; Log
+                      {isOwner ? 'Provider Response Code & Log' : 'Service Status & Log'}
                     </span>
                     <span className="text-[10px] text-slate-400">
                       Updated {formatDateTime(dispute.updatedAt)}
@@ -640,7 +646,13 @@ export function DisputesDeskSection({
                     className="h-9 px-3 rounded-xl bg-sky-50 hover:bg-sky-100 border border-sky-200/80 text-sky-800 text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-60"
                   >
                     <Activity className="w-3.5 h-3.5" />
-                    <span>{isBusy ? 'Checking...' : 'Check Provider Status'}</span>
+                    <span>
+                      {isBusy
+                        ? 'Checking...'
+                        : isOwner
+                          ? 'Check Provider Status'
+                          : 'Check Service Status'}
+                    </span>
                   </button>
 
                   {!isAlreadyRefunded && !isAwaitingOwner && (
@@ -770,7 +782,11 @@ export function DisputesDeskSection({
                         rows={2}
                         value={refundNotes}
                         onChange={(e) => setRefundNotes(e.target.value)}
-                        placeholder="Explain verification steps (e.g. checked SMSPool status, number expired with 0 SMS received)..."
+                        placeholder={
+                          isOwner
+                            ? 'Explain verification steps (e.g. checked SMSPool status, number expired with 0 SMS received)...'
+                            : 'Explain verification steps (e.g. checked order status, number expired with 0 SMS received)...'
+                        }
                         className="w-full p-2.5 rounded-xl bg-white border border-slate-200 text-xs text-slate-800 focus:outline-none focus:border-emerald-600"
                       />
                     </label>

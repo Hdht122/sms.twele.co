@@ -732,6 +732,7 @@ export interface AdminOverviewPayload {
     address: string;
     rentalMode: 'one_time' | 'rental_30d';
     costCents: number;
+    customerPriceNgn: number;
     markupKobo?: number;
     wholesaleKobo?: number;
     status: 'active' | 'completed' | 'refunded';
@@ -752,6 +753,7 @@ export interface AdminOverviewPayload {
     targetCountries: string | null;
     status: 'open' | 'in_review' | 'resolved';
     adminReply: string | null;
+    adminReplyByName: string | null;
     createdAt: string;
   }>;
   admins: Array<{
@@ -908,8 +910,10 @@ function mapAdminOrderSnapshot(
       address: String(data.address || ''),
       rentalMode:
         data.rentalMode === 'rental_30d' ? ('rental_30d' as const) : ('one_time' as const),
-      // Never expose financial cost or profit amounts to Staff
+      // Never expose wholesale cost, markup, or platform profit amounts to Staff;
+      // expose customerPriceNgn (customer's paid retail price) solely for Staff refund requests.
       costCents: isOwner ? rawCostCents : 0,
+      customerPriceNgn: Number((rawCostCents / 100).toFixed(2)),
       ...(isOwner && rawMarkupKobo !== undefined ? { markupKobo: rawMarkupKobo } : {}),
       ...(isOwner && rawWholesaleKobo !== undefined ? { wholesaleKobo: rawWholesaleKobo } : {}),
       status,
@@ -943,6 +947,7 @@ function mapAdminTicketSnapshot(
     targetCountries: data.targetCountries ? String(data.targetCountries) : null,
     status,
     adminReply: data.adminReply ? String(data.adminReply) : null,
+    adminReplyByName: data.adminReplyByName ? String(data.adminReplyByName) : null,
     createdAt: tsToIsoAdmin(data.createdAt),
   };
 }
@@ -1515,11 +1520,69 @@ export async function getAdminUsersData(): Promise<{
   };
 }
 
+export function formatSupportAgentSignature(
+  rawDisplayName?: string | null,
+  fallbackEmail?: string | null
+): string {
+  const extractFirstName = (raw: string): string => {
+    const cleaned = raw.trim().replace(/^[^a-zA-Z]+/, '');
+    if (!cleaned) return '';
+    const firstToken = cleaned.split(/[\s._-]+/)[0] || '';
+    const lettersOnly = firstToken.replace(/[^a-zA-Z']/g, '');
+    if (lettersOnly.length < 2 || lettersOnly.length > 24) return '';
+    return lettersOnly.charAt(0).toUpperCase() + lettersOnly.slice(1).toLowerCase();
+  };
+
+  const fromDisplayName = rawDisplayName ? extractFirstName(rawDisplayName) : '';
+  if (fromDisplayName) {
+    return `${fromDisplayName} (Twele SMS)`;
+  }
+
+  const emailLocal = (fallbackEmail || '').split('@')[0] || '';
+  const fromEmail = emailLocal ? extractFirstName(emailLocal.replace(/\d+$/, '')) : '';
+  if (fromEmail) {
+    return `${fromEmail} (Twele SMS)`;
+  }
+
+  return 'Twele SMS Support';
+}
+
+export async function resolveAdminReplySignature(
+  uid: string,
+  fallbackEmail?: string | null
+): Promise<string> {
+  if (isAdminFirestoreConfigured() && uid) {
+    try {
+      const db = getAdminDb();
+      const [userSnap, adminSnap] = await Promise.all([
+        db.collection('users').doc(uid).get(),
+        db.collection('admins').doc(uid).get(),
+      ]);
+      const userDisplayName = userSnap.exists
+        ? String(userSnap.data()?.displayName || '').trim()
+        : '';
+      if (userDisplayName) {
+        return formatSupportAgentSignature(userDisplayName, fallbackEmail);
+      }
+      const adminDisplayName = adminSnap.exists
+        ? String(adminSnap.data()?.displayName || adminSnap.data()?.name || '').trim()
+        : '';
+      if (adminDisplayName) {
+        return formatSupportAgentSignature(adminDisplayName, fallbackEmail);
+      }
+    } catch {
+      // Fall back to auth profile / email below
+    }
+  }
+  return formatSupportAgentSignature(null, fallbackEmail);
+}
+
 export async function updateSupportTicketAdmin(input: {
   ownerId: string;
   ticketId: string;
   status: 'open' | 'in_review' | 'resolved';
   adminReply: string;
+  adminReplyByName?: string | null;
 }): Promise<void> {
   if (!isAdminFirestoreConfigured()) {
     throw new Error(
@@ -1529,9 +1592,13 @@ export async function updateSupportTicketAdmin(input: {
   const db = getAdminDb();
   const ref = db.collection('users').doc(input.ownerId).collection('tickets').doc(input.ticketId);
   const trimmedReply = input.adminReply.trim().slice(0, 2000);
+  const replySignature = trimmedReply
+    ? String(input.adminReplyByName || 'Twele SMS Support').trim().slice(0, 80)
+    : null;
   await ref.update({
     status: input.status,
     adminReply: trimmedReply || null,
+    adminReplyByName: replySignature,
     updatedAt: FieldValue.serverTimestamp(),
   });
 }
@@ -2824,6 +2891,7 @@ export async function getUserWorkspaceAdmin(uid: string): Promise<{
         status:
           d.status === 'resolved' || d.status === 'in_review' ? d.status : 'open',
         adminReply: d.adminReply ? String(d.adminReply) : null,
+        adminReplyByName: d.adminReplyByName ? String(d.adminReplyByName) : null,
         createdAt: tsToIsoAdmin(d.createdAt),
       };
     })

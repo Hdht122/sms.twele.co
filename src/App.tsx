@@ -38,6 +38,7 @@ import {
 } from './components/OwnerTotpVerifyGate';
 import { PlusVerifyHome } from './components/PlusVerifyHome';
 import { ProfileView } from './components/ProfileView';
+import { PullToRefresh } from './components/PullToRefresh';
 import { SideDrawerMenu } from './components/SideDrawerMenu';
 import { StaffInvitePortal } from './components/StaffInvitePortal';
 import { SupportView } from './components/SupportView';
@@ -645,6 +646,45 @@ export default function App() {
     setPlatformSettings(snap.platformSettings);
   }, []);
 
+  const syncPendingPaystackDeposits = useCallback(
+    async (options?: { silent?: boolean }): Promise<number> => {
+      if (!auth.currentUser) return 0;
+      try {
+        const { res, data } = await authedFetchJson<{
+          ok?: boolean;
+          creditedCount?: number;
+          totalCreditedNaira?: number;
+        }>('/api/paystack/sync-pending', {
+          method: 'POST',
+        });
+        const creditedNaira =
+          res.ok && data?.creditedCount && data.creditedCount > 0
+            ? Number(data.totalCreditedNaira ?? 0)
+            : 0;
+        if (creditedNaira > 0) {
+          playSuccessDing();
+          await refreshCustomerWorkspace();
+          showToast(`₦${creditedNaira.toLocaleString('en-NG')} credited to your wallet!`);
+          return creditedNaira;
+        }
+      } catch {
+        if (!options?.silent) {
+          // Non-fatal: workspace refresh still runs
+        }
+      }
+      return 0;
+    },
+    [refreshCustomerWorkspace, showToast]
+  );
+
+  const handlePullToRefresh = useCallback(async () => {
+    const creditedNaira = await syncPendingPaystackDeposits({ silent: true });
+    await refreshCustomerWorkspace();
+    if (creditedNaira <= 0) {
+      showToast('Balance, deposits & orders updated');
+    }
+  }, [refreshCustomerWorkspace, showToast, syncPendingPaystackDeposits]);
+
   useEffect(() => {
     if (!isProfileReady || !user) return;
     let params: URLSearchParams;
@@ -655,15 +695,68 @@ export default function App() {
     }
 
     if (params.get('paystack_callback') === '1') {
+      const callbackRef = (params.get('reference') || params.get('trxref') || '').trim();
       try {
         const cleanUrl = `${window.location.pathname}${window.location.hash || ''}`;
         window.history.replaceState({}, document.title, cleanUrl);
       } catch {
         // Ignore history API errors
       }
-      showToast('Payment submitted! Your wallet updates automatically once confirmed.');
-      void refreshCustomerWorkspace();
-      return;
+
+      if (!callbackRef) {
+        void (async () => {
+          const credited = await syncPendingPaystackDeposits({ silent: true });
+          await refreshCustomerWorkspace();
+          if (credited <= 0) {
+            showToast('Payment submitted! Checking for bank confirmation...');
+          }
+        })();
+        return;
+      }
+
+      let cancelled = false;
+      void (async () => {
+        showToast('Confirming your Paystack deposit...');
+        const retryDelaysMs = [0, 2500, 4500];
+        for (const delay of retryDelaysMs) {
+          if (cancelled) return;
+          if (delay > 0) {
+            await new Promise((resolve) => window.setTimeout(resolve, delay));
+          }
+          if (cancelled) return;
+          try {
+            const { res, data } = await authedFetchJson<{
+              credited?: boolean;
+              amount?: number;
+              message?: string;
+            }>('/api/paystack/verify', {
+              method: 'POST',
+              body: JSON.stringify({ reference: callbackRef }),
+            });
+            if (res.ok && data?.credited) {
+              playSuccessDing();
+              await refreshCustomerWorkspace();
+              const amt = Number(data.amount ?? 0);
+              showToast(
+                amt > 0
+                  ? `₦${amt.toLocaleString('en-NG')} credited to your wallet!`
+                  : data.message || 'Deposit confirmed and credited to your wallet!'
+              );
+              return;
+            }
+          } catch {
+            // Try next attempt
+          }
+        }
+        if (!cancelled) {
+          await refreshCustomerWorkspace();
+          showToast('Waiting for bank confirmation. Pull down to refresh in a moment.');
+        }
+      })();
+
+      return () => {
+        cancelled = true;
+      };
     }
 
     const cryptoCb = params.get('crypto_callback');
@@ -681,7 +774,16 @@ export default function App() {
       );
       void refreshCustomerWorkspace();
     }
-  }, [isProfileReady, user, showToast, refreshCustomerWorkspace]);
+  }, [isProfileReady, user, showToast, refreshCustomerWorkspace, syncPendingPaystackDeposits]);
+
+  // One-time pending Paystack deposit catch-up on customer workspace open
+  const hasSyncedPendingOnLoadRef = useRef<string | null>(null);
+  useEffect(() => {
+    if (!authReady || !uid || !isProfileReady || !isUserOtpVerified || adminRole) return;
+    if (hasSyncedPendingOnLoadRef.current === uid) return;
+    hasSyncedPendingOnLoadRef.current = uid;
+    void syncPendingPaystackDeposits({ silent: true });
+  }, [authReady, uid, isProfileReady, isUserOtpVerified, adminRole, syncPendingPaystackDeposits]);
 
   useEffect(() => {
     if (!authReady || !uid || !isProfileReady || !isUserOtpVerified || adminRole) return;
@@ -695,25 +797,25 @@ export default function App() {
         (
           data: {
             serviceAvailability?: Partial<Record<DigitalServiceKind, boolean>>;
-            reloadly?: { configured?: boolean };
-            virtualCard?: { configured?: boolean };
-            travelEsim?: { configured?: boolean };
+            gift_card_gateway?: { configured?: boolean };
+            virtual_card_gateway?: { configured?: boolean };
+            esim_gateway?: { configured?: boolean };
           } | null
         ) => {
           if (!alive || !data) return;
           setServiceAvailability({
             'airtime-bills': true,
             'game-topup': Boolean(
-              data.serviceAvailability?.['game-topup'] ?? data.reloadly?.configured
+              data.serviceAvailability?.['game-topup'] ?? data.gift_card_gateway?.configured
             ),
             'gift-card': Boolean(
-              data.serviceAvailability?.['gift-card'] ?? data.reloadly?.configured
+              data.serviceAvailability?.['gift-card'] ?? data.gift_card_gateway?.configured
             ),
             'virtual-card': Boolean(
-              data.serviceAvailability?.['virtual-card'] ?? data.virtualCard?.configured
+              data.serviceAvailability?.['virtual-card'] ?? data.virtual_card_gateway?.configured
             ),
             'travel-esim': Boolean(
-              data.serviceAvailability?.['travel-esim'] ?? data.travelEsim?.configured
+              data.serviceAvailability?.['travel-esim'] ?? data.esim_gateway?.configured
             ),
           });
         }
@@ -825,17 +927,35 @@ export default function App() {
       (err) => console.warn('Tickets sync paused:', err.message)
     );
 
-    const settingsUnsub = onSnapshot(
-      doc(db, 'settings', 'pricing'),
-      (snap) => {
-        if (snap.exists()) {
-          setPlatformSettings(mapPlatformSettingsDoc(snap.data() as Record<string, unknown>));
+    // Load sanitized public pricing from backend API (/settings/pricing Firestore doc is strictly Owner-only)
+    fetch('/api/pricing/public')
+      .then((r) => (r.ok ? r.json() : null))
+      .then(
+        (
+          data: {
+            exchangeRateNgn?: number;
+            markupNgn?: number;
+            bankName?: 'Wema Bank' | 'Moniepoint';
+          } | null
+        ) => {
+          if (!alive || !data) return;
+          setPlatformSettings((prev) => ({
+            ...prev,
+            exchangeRateNgn:
+              typeof data.exchangeRateNgn === 'number' && data.exchangeRateNgn >= 100
+                ? data.exchangeRateNgn
+                : prev.exchangeRateNgn,
+            markupNgn:
+              typeof data.markupNgn === 'number' && data.markupNgn >= 0
+                ? data.markupNgn
+                : prev.markupNgn,
+            bankName: data.bankName === 'Moniepoint' ? 'Moniepoint' : 'Wema Bank',
+          }));
         }
-      },
-      () => {
-        // Fall back to default pricing if global settings doc does not exist yet
-      }
-    );
+      )
+      .catch(() => {
+        // Fall back to default pricing if endpoint is unreachable
+      });
 
     return () => {
       alive = false;
@@ -844,7 +964,6 @@ export default function App() {
       messagesUnsub();
       ordersUnsub();
       ticketsUnsub();
-      settingsUnsub();
     };
   }, [
     authReady,
@@ -1814,6 +1933,12 @@ export default function App() {
       <div aria-hidden="true" className="shrink-0 pt-[env(safe-area-inset-top)]">
         <div className="h-[64px]" />
       </div>
+
+      {/* Mobile Pull-to-Refresh (syncs pending deposits, balance, and orders) */}
+      <PullToRefresh
+        enabled={!isFundModalOpen && !isDrawerOpen && !isNotificationsOpen && !isGetAppModalOpen}
+        onRefresh={handlePullToRefresh}
+      />
 
       {/* Main Content */}
       <main className="relative z-10 flex-1 w-full min-w-0 overflow-x-hidden">

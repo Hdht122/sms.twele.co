@@ -400,11 +400,52 @@ export function AdminWorkspaceViews(props: AdminWorkspaceViewsProps) {
   const sampleUnder2 = calculateTieredNairaPrice(0.97, previewRate);
   const sample2Plus = calculateTieredNairaPrice(3.0, previewRate);
 
+  const ADMIN_TICKET_QUICK_TEMPLATES = [
+    {
+      label: 'Payment Credited',
+      text: 'Your payment has been verified and credited to your wallet.',
+    },
+    {
+      label: 'Awaiting Bank',
+      text: 'Your transaction is currently pending confirmation from your bank. Please allow a few minutes.',
+    },
+    {
+      label: 'Send Session ID',
+      text: 'Please provide your 30-digit bank transfer Session ID or receipt so we can trace this payment.',
+    },
+  ] as const;
+
+  const extractTicketPaymentRef = (ticket: SupportTicket): string | null => {
+    const directRef = (ticket.orderReference || '').trim();
+    if (directRef) return directRef;
+    const match = (ticket.message || '').match(
+      /\b(twelesms-(?:psk|momo)-[a-zA-Z0-9-]+|psk_[a-zA-Z0-9_-]+|PAY-[a-zA-Z0-9_-]+|REF[-_][a-zA-Z0-9_-]+)\b/i
+    );
+    return match ? match[1] : null;
+  };
+
   const renderTicketCard = (ticket: SupportTicket) => {
     const owner = usersById.get(ticket.ownerId);
     const draftStatus = statusDrafts[ticket.id] || ticket.status;
     const draftReply = replyDrafts[ticket.id] ?? '';
     const isSaving = savingTicketId === ticket.id;
+    const paymentRef = extractTicketPaymentRef(ticket);
+    const existingAdminReply = (ticket.adminReply || '').trim();
+    const replyLineCount = draftReply.split('\n').length;
+    const computedRows = Math.max(4, Math.min(10, replyLineCount + Math.floor(draftReply.length / 72)));
+
+    const handleInsertTemplate = (templateText: string) => {
+      setReplyDrafts((prev) => {
+        const current = (prev[ticket.id] ?? '').trim();
+        const isExistingTemplate = ADMIN_TICKET_QUICK_TEMPLATES.some((t) => t.text === current);
+        const nextValue =
+          !current || isExistingTemplate ? templateText : `${current}\n${templateText}`;
+        return {
+          ...prev,
+          [ticket.id]: nextValue,
+        };
+      });
+    };
 
     return (
       <article
@@ -439,7 +480,7 @@ export function AdminWorkspaceViews(props: AdminWorkspaceViewsProps) {
               </span>
             </div>
             <h3 className="text-sm font-bold text-slate-900 break-words">{ticket.subject}</h3>
-            <div className="text-xs text-slate-500 flex flex-wrap items-center gap-x-2 gap-y-0.5">
+            <div className="text-xs text-slate-500 flex flex-wrap items-center gap-x-2 gap-y-1">
               <span>{owner?.displayName || ticket.contactInfo || 'Customer'}</span>
               <span className="text-slate-300">·</span>
               {isOwner && owner ? (
@@ -453,11 +494,20 @@ export function AdminWorkspaceViews(props: AdminWorkspaceViewsProps) {
               ) : (
                 <span className="break-all">{owner?.email || ticket.contactInfo}</span>
               )}
-              {ticket.orderReference && (
-                <>
-                  <span className="text-slate-300">·</span>
-                  <span className="font-mono text-slate-700">Ref: {ticket.orderReference}</span>
-                </>
+              {paymentRef && (
+                <span className="inline-flex flex-wrap items-center gap-1.5 bg-slate-50 border border-slate-200/80 rounded-lg px-2 py-0.5">
+                  <span className="font-mono text-[11px] text-slate-700 break-all">
+                    Ref: {paymentRef}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => onCopyText(paymentRef, 'Reference copied')}
+                    className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-white hover:bg-purple-50 border border-slate-200 hover:border-purple-200 text-[11px] font-bold text-[#6D28D9] cursor-pointer transition-colors"
+                  >
+                    <Copy className="w-3 h-3" />
+                    <span>Copy Ref</span>
+                  </button>
+                </span>
               )}
             </div>
           </div>
@@ -502,12 +552,71 @@ export function AdminWorkspaceViews(props: AdminWorkspaceViewsProps) {
             </div>
           )}
 
-        <p className="text-xs text-slate-700 leading-relaxed bg-slate-50 border border-slate-100 rounded-xl p-3 whitespace-pre-wrap break-words">
-          {ticket.message}
-        </p>
+        {/* Conversation History */}
+        <div className="space-y-2.5">
+          <div className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
+            Conversation History
+          </div>
 
-        <div className="space-y-2.5 pt-1 border-t border-slate-100">
-          <div className="flex flex-col sm:flex-row gap-2">
+          <div className="bg-slate-50 border border-slate-200/80 rounded-xl p-3 space-y-1">
+            <div className="flex items-center justify-between gap-2 text-[11px]">
+              <span className="font-bold text-slate-700">
+                {owner?.displayName || 'Customer'}
+              </span>
+              <span className="text-slate-400">{formatDateTime(ticket.createdAt)}</span>
+            </div>
+            <p className="text-xs text-slate-700 leading-relaxed whitespace-pre-wrap break-words">
+              {ticket.message}
+            </p>
+          </div>
+
+          {existingAdminReply && (
+            <div className="bg-purple-50/75 border border-purple-200/80 rounded-xl p-3 space-y-1">
+              <div className="flex items-center justify-between gap-2 text-xs">
+                <span className="font-bold text-slate-900">
+                  {ticket.adminReplyByName || 'Twele SMS Support'}
+                </span>
+              </div>
+              <p className="text-xs text-slate-800 leading-relaxed whitespace-pre-wrap break-words">
+                {existingAdminReply}
+              </p>
+            </div>
+          )}
+        </div>
+
+        <div className="space-y-2.5 pt-2 border-t border-slate-100">
+          {/* Quick-Reply Template Pills */}
+          <div className="flex flex-wrap items-center gap-1.5">
+            {ADMIN_TICKET_QUICK_TEMPLATES.map((template) => (
+              <button
+                key={template.label}
+                type="button"
+                disabled={isSaving}
+                onClick={() => handleInsertTemplate(template.text)}
+                className="px-2.5 py-1.5 rounded-full bg-purple-50 hover:bg-purple-100 border border-purple-200/80 text-[11px] font-semibold text-[#6D28D9] cursor-pointer disabled:opacity-60 transition-colors"
+              >
+                {template.label}
+              </button>
+            ))}
+          </div>
+
+          <textarea
+            rows={computedRows}
+            value={draftReply}
+            onChange={(e) => {
+              const target = e.currentTarget;
+              target.style.height = 'auto';
+              target.style.height = `${Math.max(target.scrollHeight, 108)}px`;
+              setReplyDrafts((prev) => ({
+                ...prev,
+                [ticket.id]: e.target.value,
+              }));
+            }}
+            placeholder="Write a clear response for the customer..."
+            className="w-full min-h-[108px] p-3 rounded-xl bg-white border border-slate-200 text-sm sm:text-xs text-slate-800 leading-relaxed focus:outline-none focus:border-[#6D28D9] focus:ring-2 focus:ring-purple-100 resize-y transition-colors"
+          />
+
+          <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
             <select
               value={draftStatus}
               onChange={(e) =>
@@ -523,19 +632,6 @@ export function AdminWorkspaceViews(props: AdminWorkspaceViewsProps) {
               <option value="in_review">In Review</option>
               <option value="resolved">Resolved</option>
             </select>
-
-            <input
-              type="text"
-              value={draftReply}
-              onChange={(e) =>
-                setReplyDrafts((prev) => ({
-                  ...prev,
-                  [ticket.id]: e.target.value,
-                }))
-              }
-              placeholder="Write a clear response for the customer..."
-              className="flex-1 h-10 px-3 rounded-xl bg-white border border-slate-200 text-xs text-slate-800 focus:outline-none focus:border-[#6D28D9]"
-            />
 
             <button
               type="button"
@@ -734,54 +830,72 @@ export function AdminWorkspaceViews(props: AdminWorkspaceViewsProps) {
                     )}
                     {ord.status !== 'refunded' &&
                       ord.status !== 'pending_owner_approval' &&
-                      (ord.status !== 'completed' || isOwner) && (
-                        <button
-                          type="button"
-                          onClick={() => {
-                            if (refundingOrderId === ord.id) {
-                              setRefundingOrderId(null);
-                            } else {
-                              setRefundingOrderId(ord.id);
-                              setOrderRefundAmount(
-                                String(Number(((ord.costCents || 0) / 100).toFixed(2)))
-                              );
-                              setOrderRefundReason(
-                                ord.status === 'completed'
-                                  ? 'Manual Owner Override'
-                                  : 'SMS Not Received / Expired'
-                              );
-                              setOrderRefundNotes('');
-                            }
-                          }}
-                          className={`h-9 px-3 rounded-xl text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer border ${
-                            isOwner
-                              ? 'bg-rose-50 hover:bg-rose-100 border-rose-200 text-rose-700'
-                              : 'bg-amber-50 hover:bg-amber-100 border-amber-200 text-amber-800'
-                          }`}
-                        >
-                          <RotateCcw className="w-3.5 h-3.5" />
-                          <span>{isOwner ? 'Approve Refund' : 'Request Owner Approval'}</span>
-                        </button>
-                      )}
+                      (ord.status !== 'completed' || isOwner) && (() => {
+                        const paidAmountNgn =
+                          typeof ord.customerPriceNgn === 'number' && ord.customerPriceNgn > 0
+                            ? ord.customerPriceNgn
+                            : Number(((ord.costCents || 0) / 100).toFixed(2));
+                        return (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              if (refundingOrderId === ord.id) {
+                                setRefundingOrderId(null);
+                              } else {
+                                setRefundingOrderId(ord.id);
+                                setOrderRefundAmount(paidAmountNgn > 0 ? String(paidAmountNgn) : '');
+                                setOrderRefundReason(
+                                  ord.status === 'completed'
+                                    ? 'Manual Owner Override'
+                                    : 'SMS Not Received / Expired'
+                                );
+                                setOrderRefundNotes('');
+                              }
+                            }}
+                            className={`h-9 px-3 rounded-xl text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer border ${
+                              isOwner
+                                ? 'bg-rose-50 hover:bg-rose-100 border-rose-200 text-rose-700'
+                                : 'bg-amber-50 hover:bg-amber-100 border-amber-200 text-amber-800'
+                            }`}
+                          >
+                            <RotateCcw className="w-3.5 h-3.5" />
+                            <span>{isOwner ? 'Approve Refund' : 'Request Owner Approval'}</span>
+                          </button>
+                        );
+                      })()}
                   </div>
-                  {refundingOrderId === ord.id && (
-                    <div className="w-full sm:col-span-full mt-2 pt-3 border-t border-slate-100 space-y-2.5">
-                      {!isOwner && (
-                        <div className="text-[11px] font-semibold text-amber-800 bg-amber-50 border border-amber-200/80 rounded-xl px-3 py-2">
-                          Refund requests are sent directly to the Owner for approval. No wallet funds move until approved.
-                        </div>
-                      )}
-                      <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
-                        <input
-                          type="number"
-                          min={1}
-                          max={Math.max(1, Number(((ord.costCents || 0) / 100).toFixed(2)))}
-                          step="any"
-                          value={orderRefundAmount}
-                          onChange={(e) => setOrderRefundAmount(e.target.value)}
-                          placeholder="Amount (₦)"
-                          className="h-9 px-3 rounded-xl bg-slate-50 border border-slate-200 text-xs font-mono font-bold text-slate-900 focus:bg-white focus:outline-none focus:border-[#6D28D9]"
-                        />
+                  {refundingOrderId === ord.id && (() => {
+                    const paidAmountNgn =
+                      typeof ord.customerPriceNgn === 'number' && ord.customerPriceNgn > 0
+                        ? ord.customerPriceNgn
+                        : Number(((ord.costCents || 0) / 100).toFixed(2));
+                    return (
+                      <div className="w-full sm:col-span-full mt-2 pt-3 border-t border-slate-100 space-y-2.5">
+                        {!isOwner && (
+                          <div className="text-[11px] font-semibold text-amber-800 bg-amber-50 border border-amber-200/80 rounded-xl px-3 py-2">
+                            Refund requests are sent directly to the Owner for approval. No wallet funds move until approved.
+                            {paidAmountNgn > 0 && (
+                              <span className="ml-1 font-mono font-bold">
+                                (Customer paid: ₦{paidAmountNgn.toLocaleString('en-NG')})
+                              </span>
+                            )}
+                          </div>
+                        )}
+                        <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                          <input
+                            type="number"
+                            min={1}
+                            max={paidAmountNgn > 0 ? paidAmountNgn : undefined}
+                            step="any"
+                            value={orderRefundAmount}
+                            onChange={(e) => setOrderRefundAmount(e.target.value)}
+                            placeholder={
+                              paidAmountNgn > 0
+                                ? `Amount (₦, max ₦${paidAmountNgn.toLocaleString('en-NG')})`
+                                : 'Amount (₦)'
+                            }
+                            className="h-9 px-3 rounded-xl bg-slate-50 border border-slate-200 text-xs font-mono font-bold text-slate-900 focus:bg-white focus:outline-none focus:border-[#6D28D9]"
+                          />
                         <select
                           value={orderRefundReason}
                           onChange={(e) => setOrderRefundReason(e.target.value)}
@@ -845,7 +959,8 @@ export function AdminWorkspaceViews(props: AdminWorkspaceViewsProps) {
                         </button>
                       </div>
                     </div>
-                  )}
+                    );
+                  })()}
                 </article>
               );
             })}

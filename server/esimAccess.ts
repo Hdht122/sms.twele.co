@@ -51,14 +51,38 @@ interface PackageCacheEntry {
 const PACKAGE_CACHE = new Map<string, PackageCacheEntry>();
 const PACKAGE_CACHE_TTL_MS = 10 * 60 * 1000;
 
+export interface EsimAccessDiagnosticResult {
+  keyDetected: boolean;
+  secretDetected: boolean;
+  configured: boolean;
+  balanceAvailable: boolean;
+  balanceUsd: number | null;
+  balanceFormatted: string;
+  packageCount: number;
+  latencyMs: number;
+  error: string | null;
+}
+
+function cleanEnvValue(raw?: string): string {
+  const trimmed = (raw || '').trim().replace(/^['"]|['"]$/g, '').trim();
+  return PLACEHOLDERS.has(trimmed) ? '' : trimmed;
+}
+
 function readAccessKey(): string {
-  const key = (process.env.ESIM_ACCESS_KEY || process.env.ESIM_API_KEY || '').trim();
-  return PLACEHOLDERS.has(key) ? '' : key;
+  return (
+    cleanEnvValue(process.env.ESIM_ACCESS_KEY) ||
+    cleanEnvValue(process.env.ESIM_ACCESS_CODE) ||
+    cleanEnvValue(process.env.ESIMACCESS_ACCESS_CODE) ||
+    cleanEnvValue(process.env.ESIM_API_KEY)
+  );
 }
 
 function readSecretKey(): string {
-  const secret = (process.env.ESIM_ACCESS_SECRET || '').trim();
-  return PLACEHOLDERS.has(secret) ? '' : secret;
+  return (
+    cleanEnvValue(process.env.ESIM_ACCESS_SECRET) ||
+    cleanEnvValue(process.env.ESIM_SECRET_KEY) ||
+    cleanEnvValue(process.env.ESIMACCESS_SECRET_KEY)
+  );
 }
 
 export function getEsimAccessConfigStatus(): EsimAccessConfigStatus {
@@ -182,6 +206,67 @@ export async function getEsimAccessBalance(): Promise<EsimAccessBalanceResult> {
       formatted: 'Unavailable',
     };
   }
+}
+
+export async function runEsimAccessDiagnostic(): Promise<EsimAccessDiagnosticResult> {
+  const startedAt = Date.now();
+  const status = getEsimAccessConfigStatus();
+  if (!status.configured) {
+    return {
+      keyDetected: false,
+      secretDetected: status.hasSecret,
+      configured: false,
+      balanceAvailable: false,
+      balanceUsd: null,
+      balanceFormatted: 'Not configured',
+      packageCount: 0,
+      latencyMs: Date.now() - startedAt,
+      error:
+        'ESIM_ACCESS_KEY is not detected on this running server yet. Save ESIM_ACCESS_KEY and ESIM_ACCESS_SECRET in your deployment environment and redeploy.',
+    };
+  }
+
+  let balanceAvailable = false;
+  let balanceUsd: number | null = null;
+  let balanceFormatted = 'Unavailable';
+  let packageCount = 0;
+  let error: string | null = null;
+
+  try {
+    const obj = await callEsimAccessApi<{ balance?: number }>('/balance/query', {}, 12_000);
+    const raw = Number(obj?.balance);
+    if (Number.isFinite(raw)) {
+      balanceUsd = Math.round((raw / 10000) * 100) / 100;
+      balanceAvailable = true;
+      balanceFormatted = `$${balanceUsd.toLocaleString('en-US', {
+        minimumFractionDigits: 2,
+        maximumFractionDigits: 2,
+      })}`;
+    }
+  } catch (err) {
+    error = err instanceof Error ? err.message : 'Unable to query eSIM Access balance.';
+  }
+
+  try {
+    const packages = await listEsimAccessPackages('US');
+    packageCount = packages.length;
+  } catch (err) {
+    if (!error) {
+      error = err instanceof Error ? err.message : 'Unable to fetch eSIM Access packages.';
+    }
+  }
+
+  return {
+    keyDetected: true,
+    secretDetected: status.hasSecret,
+    configured: true,
+    balanceAvailable,
+    balanceUsd,
+    balanceFormatted,
+    packageCount,
+    latencyMs: Date.now() - startedAt,
+    error,
+  };
 }
 
 export async function listEsimAccessPackages(

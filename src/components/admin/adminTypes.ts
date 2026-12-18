@@ -130,7 +130,7 @@ export interface DisputeRecord {
   id: string;
   customerUserId: string;
   customerEmail: string;
-  customerWalletKobo: number;
+  customerWalletKobo?: number;
   orderId: string;
   orderSource: 'sms' | 'service';
   serviceType: DisputeServiceType;
