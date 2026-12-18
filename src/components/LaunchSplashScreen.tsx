@@ -15,6 +15,16 @@ export function LaunchSplashScreen({ isExiting }: LaunchSplashScreenProps) {
     <div
       role="status"
       aria-label="Launching Twele SMS"
+      style={{
+        position: 'fixed',
+        top: '-4px',
+        right: 0,
+        bottom: '-4px',
+        left: 0,
+        zIndex: 100,
+        backgroundColor: '#743DE3',
+        color: '#ffffff',
+      }}
       className={`fixed -top-1 right-0 -bottom-1 left-0 z-[100] w-full overflow-hidden flex flex-col items-center justify-between bg-[#743DE3] text-white select-none transition-opacity duration-200 ease-out ${
         isExiting ? 'opacity-0 pointer-events-none' : 'opacity-100'
       }`}

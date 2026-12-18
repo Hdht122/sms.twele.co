@@ -1,8 +1,17 @@
 <!doctype html>
-<html lang="en">
+<html lang="en" style="background-color:#743DE3;">
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+    <style>
+      html, body, #root {
+        margin: 0;
+        padding: 0;
+        min-height: 100%;
+        background-color: #743DE3;
+        color: #ffffff;
+      }
+    </style>
     <title>Twele SMS</title>
     <meta name="description" content="Real-time verification code and OTP receiver inbox with virtual numbers, email aliases, and live webhook API." />
     <meta property="og:title" content="Twele SMS" />
@@ -20,56 +29,92 @@
     <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
     <link rel="icon" type="image/png" sizes="192x192" href="/pwa-192x192.png" />
     <link rel="preload" as="image" href="/pwa-512x512.png" />
-    <!-- Native iOS Home Screen launch screens (prevents white screen flash on tap) -->
-    <link rel="apple-touch-startup-image" href="/splash/apple-splash-1290-2796.png" />
-    <link rel="apple-touch-startup-image" href="/splash/apple-splash-1320-2868.png" media="(device-width: 440px) and (device-height: 956px) and (-webkit-device-pixel-ratio: 3) and (orientation: portrait)" />
-    <link rel="apple-touch-startup-image" href="/splash/apple-splash-1206-2622.png" media="(device-width: 402px) and (device-height: 874px) and (-webkit-device-pixel-ratio: 3) and (orientation: portrait)" />
-    <link rel="apple-touch-startup-image" href="/splash/apple-splash-1290-2796.png" media="(device-width: 430px) and (device-height: 932px) and (-webkit-device-pixel-ratio: 3) and (orientation: portrait)" />
-    <link rel="apple-touch-startup-image" href="/splash/apple-splash-1179-2556.png" media="(device-width: 393px) and (device-height: 852px) and (-webkit-device-pixel-ratio: 3) and (orientation: portrait)" />
-    <link rel="apple-touch-startup-image" href="/splash/apple-splash-1284-2778.png" media="(device-width: 428px) and (device-height: 926px) and (-webkit-device-pixel-ratio: 3) and (orientation: portrait)" />
-    <link rel="apple-touch-startup-image" href="/splash/apple-splash-1170-2532.png" media="(device-width: 390px) and (device-height: 844px) and (-webkit-device-pixel-ratio: 3) and (orientation: portrait)" />
-    <link rel="apple-touch-startup-image" href="/splash/apple-splash-1242-2688.png" media="(device-width: 414px) and (device-height: 896px) and (-webkit-device-pixel-ratio: 3) and (orientation: portrait)" />
-    <link rel="apple-touch-startup-image" href="/splash/apple-splash-828-1792.png" media="(device-width: 414px) and (device-height: 896px) and (-webkit-device-pixel-ratio: 2) and (orientation: portrait)" />
-    <link rel="apple-touch-startup-image" href="/splash/apple-splash-1125-2436.png" media="(device-width: 375px) and (device-height: 812px) and (-webkit-device-pixel-ratio: 3) and (orientation: portrait)" />
-    <link rel="apple-touch-startup-image" href="/splash/apple-splash-750-1334.png" media="(device-width: 375px) and (device-height: 667px) and (-webkit-device-pixel-ratio: 2) and (orientation: portrait)" />
+    <!-- Native iOS Home Screen launch screens (strict device-matched portrait + landscape, no unconditional fallback) -->
+    <!-- iPhone 16 Pro Max / 17 Pro Max (1320x2868) -->
+    <link rel="apple-touch-startup-image" href="/splash/apple-splash-1320-2868.png" media="screen and (device-width: 440px) and (device-height: 956px) and (-webkit-device-pixel-ratio: 3) and (orientation: portrait)" />
+    <link rel="apple-touch-startup-image" href="/splash/apple-splash-2868-1320.png" media="screen and (device-width: 440px) and (device-height: 956px) and (-webkit-device-pixel-ratio: 3) and (orientation: landscape)" />
+    <!-- iPhone 14 Pro Max / 15 Plus / 15 Pro Max / 16 Plus (1290x2796) -->
+    <link rel="apple-touch-startup-image" href="/splash/apple-splash-1290-2796.png" media="screen and (device-width: 430px) and (device-height: 932px) and (-webkit-device-pixel-ratio: 3) and (orientation: portrait)" />
+    <link rel="apple-touch-startup-image" href="/splash/apple-splash-2796-1290.png" media="screen and (device-width: 430px) and (device-height: 932px) and (-webkit-device-pixel-ratio: 3) and (orientation: landscape)" />
+    <!-- iPhone 12 Pro Max / 13 Pro Max / 14 Plus (1284x2778) -->
+    <link rel="apple-touch-startup-image" href="/splash/apple-splash-1284-2778.png" media="screen and (device-width: 428px) and (device-height: 926px) and (-webkit-device-pixel-ratio: 3) and (orientation: portrait)" />
+    <link rel="apple-touch-startup-image" href="/splash/apple-splash-2778-1284.png" media="screen and (device-width: 428px) and (device-height: 926px) and (-webkit-device-pixel-ratio: 3) and (orientation: landscape)" />
+    <!-- iPhone Air (1260x2736) -->
+    <link rel="apple-touch-startup-image" href="/splash/apple-splash-1260-2736.png" media="screen and (device-width: 420px) and (device-height: 912px) and (-webkit-device-pixel-ratio: 3) and (orientation: portrait)" />
+    <link rel="apple-touch-startup-image" href="/splash/apple-splash-2736-1260.png" media="screen and (device-width: 420px) and (device-height: 912px) and (-webkit-device-pixel-ratio: 3) and (orientation: landscape)" />
+    <!-- iPhone 11 Pro Max / XS Max (1242x2688) -->
+    <link rel="apple-touch-startup-image" href="/splash/apple-splash-1242-2688.png" media="screen and (device-width: 414px) and (device-height: 896px) and (-webkit-device-pixel-ratio: 3) and (orientation: portrait)" />
+    <link rel="apple-touch-startup-image" href="/splash/apple-splash-2688-1242.png" media="screen and (device-width: 414px) and (device-height: 896px) and (-webkit-device-pixel-ratio: 3) and (orientation: landscape)" />
+    <!-- iPhone 8 Plus / 7 Plus / 6s Plus (1242x2208) -->
+    <link rel="apple-touch-startup-image" href="/splash/apple-splash-1242-2208.png" media="screen and (device-width: 414px) and (device-height: 736px) and (-webkit-device-pixel-ratio: 3) and (orientation: portrait)" />
+    <link rel="apple-touch-startup-image" href="/splash/apple-splash-2208-1242.png" media="screen and (device-width: 414px) and (device-height: 736px) and (-webkit-device-pixel-ratio: 3) and (orientation: landscape)" />
+    <!-- iPhone 16 Pro / 17 / 17 Pro (1206x2622) -->
+    <link rel="apple-touch-startup-image" href="/splash/apple-splash-1206-2622.png" media="screen and (device-width: 402px) and (device-height: 874px) and (-webkit-device-pixel-ratio: 3) and (orientation: portrait)" />
+    <link rel="apple-touch-startup-image" href="/splash/apple-splash-2622-1206.png" media="screen and (device-width: 402px) and (device-height: 874px) and (-webkit-device-pixel-ratio: 3) and (orientation: landscape)" />
+    <!-- iPhone 14 Pro / 15 / 15 Pro / 16 (1179x2556) -->
+    <link rel="apple-touch-startup-image" href="/splash/apple-splash-1179-2556.png" media="screen and (device-width: 393px) and (device-height: 852px) and (-webkit-device-pixel-ratio: 3) and (orientation: portrait)" />
+    <link rel="apple-touch-startup-image" href="/splash/apple-splash-2556-1179.png" media="screen and (device-width: 393px) and (device-height: 852px) and (-webkit-device-pixel-ratio: 3) and (orientation: landscape)" />
+    <!-- iPhone 12 / 12 Pro / 13 / 13 Pro / 14 / 16e (1170x2532) -->
+    <link rel="apple-touch-startup-image" href="/splash/apple-splash-1170-2532.png" media="screen and (device-width: 390px) and (device-height: 844px) and (-webkit-device-pixel-ratio: 3) and (orientation: portrait)" />
+    <link rel="apple-touch-startup-image" href="/splash/apple-splash-2532-1170.png" media="screen and (device-width: 390px) and (device-height: 844px) and (-webkit-device-pixel-ratio: 3) and (orientation: landscape)" />
+    <!-- iPhone X / XS / 11 Pro / 12-13 mini / Pro Max Display Zoom (1125x2436) -->
+    <link rel="apple-touch-startup-image" href="/splash/apple-splash-1125-2436.png" media="screen and (device-width: 375px) and (device-height: 812px) and (-webkit-device-pixel-ratio: 3) and (orientation: portrait)" />
+    <link rel="apple-touch-startup-image" href="/splash/apple-splash-2436-1125.png" media="screen and (device-width: 375px) and (device-height: 812px) and (-webkit-device-pixel-ratio: 3) and (orientation: landscape)" />
+    <!-- iPhone 12 mini / 13 mini logical 360x780 (1080x2340) -->
+    <link rel="apple-touch-startup-image" href="/splash/apple-splash-1080-2340.png" media="screen and (device-width: 360px) and (device-height: 780px) and (-webkit-device-pixel-ratio: 3) and (orientation: portrait)" />
+    <link rel="apple-touch-startup-image" href="/splash/apple-splash-2340-1080.png" media="screen and (device-width: 360px) and (device-height: 780px) and (-webkit-device-pixel-ratio: 3) and (orientation: landscape)" />
+    <!-- iPhone 14 Pro / 15 / 16 Display Zoom (960x2079) -->
+    <link rel="apple-touch-startup-image" href="/splash/apple-splash-960-2079.png" media="screen and (device-width: 320px) and (device-height: 693px) and (-webkit-device-pixel-ratio: 3) and (orientation: portrait)" />
+    <link rel="apple-touch-startup-image" href="/splash/apple-splash-2079-960.png" media="screen and (device-width: 320px) and (device-height: 693px) and (-webkit-device-pixel-ratio: 3) and (orientation: landscape)" />
+    <!-- iPhone 11 / XR (828x1792) -->
+    <link rel="apple-touch-startup-image" href="/splash/apple-splash-828-1792.png" media="screen and (device-width: 414px) and (device-height: 896px) and (-webkit-device-pixel-ratio: 2) and (orientation: portrait)" />
+    <link rel="apple-touch-startup-image" href="/splash/apple-splash-1792-828.png" media="screen and (device-width: 414px) and (device-height: 896px) and (-webkit-device-pixel-ratio: 2) and (orientation: landscape)" />
+    <!-- iPhone SE 2 / SE 3 / 8 / 7 / 6s (750x1334) -->
+    <link rel="apple-touch-startup-image" href="/splash/apple-splash-750-1334.png" media="screen and (device-width: 375px) and (device-height: 667px) and (-webkit-device-pixel-ratio: 2) and (orientation: portrait)" />
+    <link rel="apple-touch-startup-image" href="/splash/apple-splash-1334-750.png" media="screen and (device-width: 375px) and (device-height: 667px) and (-webkit-device-pixel-ratio: 2) and (orientation: landscape)" />
+    <!-- iPhone SE 1 / Display Zoom SE (640x1136) -->
+    <link rel="apple-touch-startup-image" href="/splash/apple-splash-640-1136.png" media="screen and (device-width: 320px) and (device-height: 568px) and (-webkit-device-pixel-ratio: 2) and (orientation: portrait)" />
+    <link rel="apple-touch-startup-image" href="/splash/apple-splash-1136-640.png" media="screen and (device-width: 320px) and (device-height: 568px) and (-webkit-device-pixel-ratio: 2) and (orientation: landscape)" />
     <link rel="manifest" href="/manifest.json" />
     <link rel="canonical" href="https://sms.twele.co/" />
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <!-- Non-render-blocking Google Fonts so iOS WebView never pauses on a white canvas -->
     <link
       href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600;700&family=Plus+Jakarta+Sans:wght@500;600;700&family=Public+Sans:wght@400;500;600&display=swap"
       rel="stylesheet"
+      media="print"
+      onload="this.media='all'"
       crossorigin="anonymous"
     />
-    <style>
-      html, body, #root {
-        margin: 0;
-        padding: 0;
-        min-height: 100%;
-        background-color: #743DE3;
-      }
-    </style>
+    <noscript>
+      <link
+        href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600;700&family=Plus+Jakarta+Sans:wght@500;600;700&family=Public+Sans:wght@400;500;600&display=swap"
+        rel="stylesheet"
+        crossorigin="anonymous"
+      />
+    </noscript>
   </head>
-  <body class="bg-[#743DE3] text-slate-900 antialiased overflow-x-clip selection:bg-purple-500/20 selection:text-slate-900">
-    <div id="root">
+  <body style="background-color:#743DE3;margin:0;" class="bg-[#743DE3] text-slate-900 antialiased overflow-x-clip selection:bg-purple-500/20 selection:text-slate-900">
+    <div id="root" style="background-color:#743DE3;min-height:100%;">
       <div
-        style="position:fixed;top:-2px;right:0;bottom:-2px;left:0;z-index:50;width:100%;overflow:hidden;display:flex;flex-direction:column;align-items:center;justify-content:space-between;background-color:#743DE3;color:#fff;user-select:none;"
-        class="fixed -top-0.5 right-0 -bottom-0.5 left-0 z-50 w-full overflow-hidden flex flex-col items-center justify-between bg-[#743DE3] text-white select-none"
+        style="position:fixed;top:-4px;right:0;bottom:-4px;left:0;z-index:100;width:100%;overflow:hidden;display:flex;flex-direction:column;align-items:center;justify-content:space-between;background-color:#743DE3;color:#fff;user-select:none;font-family:-apple-system,BlinkMacSystemFont,'Plus Jakarta Sans','Public Sans',sans-serif;"
+        class="fixed -top-1 right-0 -bottom-1 left-0 z-[100] w-full overflow-hidden flex flex-col items-center justify-between bg-[#743DE3] text-white select-none"
       >
-        <div class="relative z-10 h-12 shrink-0"></div>
-        <div style="position:relative;z-index:10;display:flex;align-items:center;justify-content:center;" class="relative z-10 flex items-center justify-center">
-          <div style="width:112px;height:112px;border-radius:28px;overflow:hidden;background:#5B21B6;box-shadow:0 25px 50px -12px rgba(32,10,84,0.38);" class="w-28 h-28 sm:w-32 sm:h-32 rounded-[28px] overflow-hidden shadow-2xl ring-1 ring-white/20 bg-[#5B21B6]">
+        <div style="width:100%;flex-shrink:0;padding-top:max(2.5rem,env(safe-area-inset-top));" class="relative z-10 w-full shrink-0"></div>
+        <div style="position:relative;z-index:10;display:flex;align-items:center;justify-content:center;padding:0 24px;" class="relative z-10 flex items-center justify-center px-6">
+          <div style="width:112px;height:112px;border-radius:28px;overflow:hidden;background:#5B21B6;box-shadow:0 20px 50px rgba(32,10,84,0.38);" class="w-28 h-28 sm:w-32 sm:h-32 rounded-[28px] overflow-hidden shadow-2xl ring-1 ring-white/25 bg-[#5B21B6]">
             <img
               src="/pwa-512x512.png"
               alt="Twele SMS"
-              style="height:100%;width:100%;object-fit:cover;"
+              style="height:100%;width:100%;object-fit:cover;display:block;"
               class="h-full w-full object-cover"
             />
           </div>
         </div>
-        <div style="position:relative;z-index:10;text-align:center;padding:0 24px 40px;" class="relative z-10 text-center px-6 pb-10">
-          <div style="font-size:24px;font-weight:700;letter-spacing:-0.02em;color:#fff;" class="text-2xl font-bold tracking-tight text-white">Twele <span style="color:#D49BFF;text-shadow:0 1px 10px rgba(24,6,68,0.28);">SMS</span></div>
-          <div style="margin-top:4px;font-size:14px;font-weight:500;color:rgba(255,255,255,0.9);" class="mt-1 text-sm font-medium text-white/90">Instant Virtual Numbers &amp; SMS Verification</div>
+        <div style="position:relative;z-index:10;width:100%;text-align:center;padding:0 24px max(2.5rem,calc(env(safe-area-inset-bottom) + 1.5rem));box-sizing:border-box;" class="relative z-10 w-full text-center px-6">
+          <div style="font-size:24px;font-weight:700;letter-spacing:-0.02em;line-height:1.2;color:#fff;" class="text-2xl font-bold tracking-tight text-white">Twele <span style="color:#D49BFF;text-shadow:0 1px 10px rgba(24,6,68,0.28);">SMS</span></div>
+          <div style="margin-top:6px;font-size:13px;font-weight:500;letter-spacing:0.01em;color:rgba(255,255,255,0.9);" class="mt-1.5 text-[13px] sm:text-sm font-medium text-white/90">Instant Virtual Numbers &amp; SMS Verification</div>
         </div>
       </div>
     </div>
