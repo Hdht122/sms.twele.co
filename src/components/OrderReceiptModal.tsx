@@ -689,6 +689,19 @@ export interface UnifiedTransactionReceiptData {
   transactionNo: string;
   createdAt: string;
   extraRows: TransactionDetailRow[];
+  isElectricityPrepaid?: boolean;
+  meterToken?: string | null;
+  units?: string | null;
+  meterNumber?: string | null;
+  customerName?: string | null;
+}
+
+function formatMeterTokenDisplay(raw: string): string {
+  const digits = raw.replace(/\s+/g, '');
+  if (/^\d{12,24}$/.test(digits)) {
+    return digits.replace(/(\d{4})(?=\d)/g, '$1 ');
+  }
+  return raw;
 }
 
 function formatAmountNairaExact(amountKobo: number, isFree?: boolean): string {
@@ -891,40 +904,93 @@ export function buildWalletTransactionReceiptData(
       value: formatAmountNairaExact(tx.amountKobo),
     });
   } else {
-    if (recipient) {
+    const isElectricity = txType === 'Electricity' || Boolean(tx.meterToken);
+    const meterToken = tx.meterToken || (isElectricity && tx.fulfillmentCode ? tx.fulfillmentCode : null);
+    const isPrepaid = isElectricity && (Boolean(meterToken) || tx.title.toLowerCase().includes('prepaid'));
+
+    if (isElectricity) {
+      if (tx.meterNo || recipient) {
+        extraRows.push({
+          label: 'Meter Number',
+          value: tx.meterNo || recipient || 'N/A',
+          copyValue: tx.meterNo || recipient || undefined,
+          copyToast: 'Meter number copied',
+        });
+      }
+      if (tx.customerName) {
+        extraRows.push({
+          label: 'Customer Name',
+          value: tx.customerName,
+        });
+      }
+      if (tx.units) {
+        extraRows.push({
+          label: 'Units Purchased',
+          value: `${tx.units} kWh`,
+          highlight: true,
+        });
+      }
+      if (tx.discoName) {
+        extraRows.push({
+          label: 'Provider (DISCO)',
+          value: tx.discoName,
+        });
+      }
+    } else if (txType === 'Airtime' || txType === 'Mobile Data') {
+      const phone = tx.phone || recipient;
+      if (phone) {
+        extraRows.push({
+          label: 'Phone Number',
+          value: phone,
+          copyValue: phone,
+          copyToast: 'Phone number copied',
+        });
+      }
       extraRows.push({
-        label:
-          txType === 'Electricity'
-            ? 'Meter Number'
-            : txType === 'Cable TV'
-              ? 'Smartcard / IUC'
-              : 'Recipient Mobile',
-        value: recipient,
-        copyValue: recipient,
-        copyToast: 'Recipient copied',
+        label: 'Network',
+        value: tx.telco || brandTitle,
       });
-    } else if (tx.subtitle && tx.subtitle.trim()) {
+      if (tx.planName) {
+        extraRows.push({
+          label: 'Plan Name',
+          value: tx.planName,
+        });
+      }
+    } else {
+      if (recipient) {
+        extraRows.push({
+          label: txType === 'Cable TV' ? 'Smartcard / IUC' : 'Recipient Mobile',
+          value: recipient,
+          copyValue: recipient,
+          copyToast: 'Recipient copied',
+        });
+      } else if (tx.subtitle && tx.subtitle.trim()) {
+        extraRows.push({
+          label:
+            txType === 'Game Top-Up'
+              ? 'Player / Account'
+              : txType === 'Travel eSIM'
+                ? 'Destination Plan'
+                : 'Details',
+          value: tx.subtitle.trim(),
+        });
+      }
+    }
+
+    if (tx.fulfillmentCode && !isElectricity) {
       extraRows.push({
-        label:
-          txType === 'Game Top-Up'
-            ? 'Player / Account'
-            : txType === 'Travel eSIM'
-              ? 'Destination Plan'
-              : 'Details',
-        value: tx.subtitle.trim(),
+        label: tx.fulfillmentLabel || 'Token / PIN',
+        value: tx.fulfillmentCode,
+        copyValue: tx.fulfillmentCode,
+        copyToast: 'Code copied',
+        highlight: true,
       });
     }
   }
 
-  if (tx.fulfillmentCode) {
-    extraRows.push({
-      label: tx.fulfillmentLabel || 'Token / PIN',
-      value: tx.fulfillmentCode,
-      copyValue: tx.fulfillmentCode,
-      copyToast: 'Code copied',
-      highlight: true,
-    });
-  }
+  const isElectricity = txType === 'Electricity' || Boolean(tx.meterToken);
+  const resolvedToken = tx.meterToken || (isElectricity && tx.fulfillmentCode ? tx.fulfillmentCode : null);
+  const isPrepaid = isElectricity && (Boolean(resolvedToken) || tx.title.toLowerCase().includes('prepaid'));
 
   const paymentMethodLabel = isCredit
     ? tx.paymentChannel ||
@@ -949,6 +1015,11 @@ export function buildWalletTransactionReceiptData(
     transactionNo: tx.reference || tx.id,
     createdAt: tx.createdAt,
     extraRows,
+    isElectricityPrepaid: isPrepaid,
+    meterToken: resolvedToken,
+    units: tx.units || null,
+    meterNumber: tx.meterNo || recipient || null,
+    customerName: tx.customerName || null,
   };
 }
 
@@ -1163,6 +1234,54 @@ export function TransactionDetailsReceipt({
               <span>{receipt.statusLabel}</span>
             </div>
           </div>
+
+          {/* Prominent Prepaid Electricity Token Box (20-digit token with 1-Tap Copy Token) */}
+          {receipt.isElectricityPrepaid && receipt.meterToken && receipt.status === 'successful' && (
+            <div className="bg-gradient-to-br from-[#7C3AED] via-[#6D28D9] to-[#5B21B6] text-white rounded-3xl p-5 shadow-[0_8px_30px_rgba(124,58,237,0.25)] space-y-3.5 border border-purple-400/30">
+              <div className="flex items-center justify-between">
+                <div className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-white/15 text-purple-100 text-[11px] font-bold">
+                  <Zap className="w-3.5 h-3.5 text-amber-300 fill-amber-300" />
+                  <span>Prepaid Meter Token</span>
+                </div>
+                {receipt.units && (
+                  <span className="text-xs font-mono font-bold text-emerald-300 bg-emerald-950/40 border border-emerald-500/30 px-2.5 py-1 rounded-full">
+                    {receipt.units} kWh
+                  </span>
+                )}
+              </div>
+
+              <div className="bg-black/25 backdrop-blur-xs rounded-2xl p-4 text-center border border-white/15">
+                <div className="text-xs font-medium text-purple-200 mb-1">20-Digit Recharge Token</div>
+                <div className="text-xl sm:text-2xl font-mono font-black tracking-widest text-white select-all">
+                  {formatMeterTokenDisplay(receipt.meterToken)}
+                </div>
+              </div>
+
+              <button
+                type="button"
+                onClick={() =>
+                  handleCopy(
+                    'prepaid-token',
+                    receipt.meterToken!.replace(/\s+/g, ''),
+                    'Meter token copied to clipboard'
+                  )
+                }
+                className="w-full min-h-[46px] py-2.5 px-4 rounded-full bg-white hover:bg-purple-50 active:scale-[0.98] text-[#6D28D9] text-sm font-bold flex items-center justify-center gap-2 shadow-md cursor-pointer transition-all"
+              >
+                {copiedKey === 'prepaid-token' ? (
+                  <>
+                    <Check className="w-4 h-4 text-emerald-600" />
+                    <span>Token Copied!</span>
+                  </>
+                ) : (
+                  <>
+                    <Copy className="w-4 h-4" />
+                    <span>1-Tap Copy Token</span>
+                  </>
+                )}
+              </button>
+            </div>
+          )}
 
           {/* Transaction Details Key-Value Breakdown Card */}
           <div className="bg-white/95 backdrop-blur-xs rounded-3xl p-5 shadow-[0_6px_24px_rgba(124,58,237,0.08)] border border-purple-100/80 space-y-4">

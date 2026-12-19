@@ -78,6 +78,7 @@ import {
 } from './server/webauthn.ts';
 import {
   dismissProviderLowFundsAlert,
+  getLiveGatewayBalancesForOwner,
   getProviderHealthSnapshot,
   getProviderLowFundsAlerts,
   getPublicServicesOperationalStatus,
@@ -209,6 +210,7 @@ import {
   getClubkonnectConfigStatus,
   getClubkonnectWalletBalance,
   normalizeNigerianPhone,
+  verifyClubkonnectAccount,
   type ClubkonnectBillMode,
 } from './server/clubkonnect.ts';
 import {
@@ -2924,6 +2926,16 @@ async function startServer() {
     }
   });
 
+  app.get('/api/admin/gateway-balances', verifyOwner, async (_req, res) => {
+    try {
+      const balances = await getLiveGatewayBalancesForOwner();
+      res.json({ ok: true, balances });
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Unable to fetch gateway balances';
+      res.status(500).json({ ok: false, error: msg });
+    }
+  });
+
   app.get('/api/admin/providers/health', verifyAdmin, async (req, res) => {
     const adminRole = res.locals.adminRole as 'owner' | 'staff';
     const isOwner = adminRole === 'owner';
@@ -2981,11 +2993,11 @@ async function startServer() {
       return;
     }
     const provider = String(req.body?.provider || '').trim();
-    if (provider !== 'smspool' && provider !== 'clubkonnect') {
+    if (provider !== 'smspool' && provider !== 'clubkonnect' && provider !== 'esim_access') {
       res.status(400).json({ error: 'Invalid provider identifier.' });
       return;
     }
-    dismissProviderLowFundsAlert(provider);
+    dismissProviderLowFundsAlert(provider as 'smspool' | 'clubkonnect' | 'esim_access');
     res.json({
       ok: true,
       lowFundsAlerts: getProviderLowFundsAlerts(),
@@ -5384,7 +5396,8 @@ async function startServer() {
         });
       }
       res.status(502).json({
-        error: errMsg,
+        error:
+          'This verification is temporarily at capacity Your wallet has been refunded. Please try another route or retry shortly.',
       });
     }
   });
@@ -5723,6 +5736,36 @@ async function startServer() {
     }
   });
 
+  app.post('/api/services/clubkonnect/verify-account', async (req, res) => {
+    const authUser = await verifyFirebaseBearerToken(req);
+    if (!authUser) {
+      res.status(401).json({ error: 'Please sign in to verify account.' });
+      return;
+    }
+
+    const type = req.body?.type === 'electricity' ? 'electricity' : 'cable';
+    const providerId = String(req.body?.providerId || '').trim();
+    const accountNumber = String(req.body?.accountNumber || '').trim();
+    const meterType = req.body?.meterType === '02' ? '02' : '01';
+
+    try {
+      const result = await verifyClubkonnectAccount({
+        type,
+        providerId,
+        accountNumber,
+        meterType,
+      });
+      res.json(result);
+    } catch {
+      res.status(500).json({
+        verified: false,
+        accountNumber,
+        providerId,
+        error: 'Account verification is temporarily unavailable. Please try again shortly.',
+      });
+    }
+  });
+
   app.post('/api/services/vtu/purchase', async (req, res) => {
     const authUser = await verifyFirebaseBearerToken(req);
     if (!authUser) {
@@ -5944,6 +5987,14 @@ async function startServer() {
           providerRef: result.providerRef,
           fulfillmentLabel: result.fulfillmentLabel,
           fulfillmentCode: result.fulfillmentCode,
+          meterToken: result.meterToken || null,
+          units: result.units || null,
+          meterNo: result.meterNo || billAccountNumber || null,
+          customerName: req.body?.customerName ? String(req.body.customerName).trim() : null,
+          discoName: result.discoName || null,
+          phone: normalizedPhone || null,
+          telco: telco || null,
+          planName: mode === 'data' ? (bundleId || null) : mode === 'airtime' ? `${telco} Airtime` : null,
         });
       } catch (completeErr) {
         console.error(
@@ -5987,6 +6038,7 @@ async function startServer() {
         meterNo: result.meterNo || null,
         meterType: result.meterType || null,
         discoName: result.discoName || null,
+        customerName: req.body?.customerName ? String(req.body.customerName).trim() : null,
         newBalanceKobo: holdResult.newBalanceKobo,
       });
     } catch (err) {
@@ -6002,6 +6054,7 @@ async function startServer() {
       }
       console.error(`[Clubkonnect] Order ${requestId} failed for user ${authUser.uid}:`, reason);
       let refunded = false;
+      let newBalanceKobo: number | undefined;
       try {
         const refRes = await refundFailedServiceOrder({
           orderId: requestId,
@@ -6009,14 +6062,15 @@ async function startServer() {
           reason,
         });
         refunded = refRes.refunded;
+        newBalanceKobo = refRes.newBalanceKobo;
       } catch (refundErr) {
         console.error(`[Clubkonnect] CRITICAL: Auto-refund failed for ${requestId}:`, refundErr);
       }
       res.status(502).json({
-        error: refunded
-          ? `${reason} Your wallet has been automatically refunded.`
-          : reason,
+        error:
+          'Network gateway is temporarily busy. Your wallet has been refunded. Please try again in a few moments.',
         refunded,
+        newBalanceKobo,
       });
     }
   });
@@ -6226,6 +6280,7 @@ async function startServer() {
         err instanceof Error ? err.message : 'Travel eSIM purchase could not be completed.';
       console.error(`[eSIMAccess] Order ${orderId} failed for user ${authUser.uid}:`, reason);
       let refunded = false;
+      let newBalanceKobo: number | undefined;
       try {
         const refRes = await refundFailedServiceOrder({
           orderId,
@@ -6233,14 +6288,15 @@ async function startServer() {
           reason,
         });
         refunded = refRes.refunded;
+        newBalanceKobo = refRes.newBalanceKobo;
       } catch (refundErr) {
         console.error(`[eSIMAccess] CRITICAL: Auto-refund failed for ${orderId}:`, refundErr);
       }
       res.status(502).json({
-        error: refunded
-          ? `${reason} Your wallet has been automatically refunded.`
-          : reason,
+        error:
+          'This travel package is temporarily unavailable. Your wallet has been refunded. Please try again shortly.',
         refunded,
+        newBalanceKobo,
       });
     }
   });

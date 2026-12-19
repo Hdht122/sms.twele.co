@@ -215,7 +215,7 @@ export async function renderOfficialReceiptCanvas(
   const DIVIDER_H = 38;
   const SECTION_TITLE_H = 44;
   const ROWS_H = rowMetrics.reduce((sum, m) => sum + m.height + 16, 0);
-  const FOOTER_H = 98;
+  const FOOTER_H = 72;
   const CARD_H = HEADER_H + HERO_H + DIVIDER_H + SECTION_TITLE_H + ROWS_H + FOOTER_H + 12;
   const H = OUTER_PAD * 2 + CARD_H;
 
@@ -456,15 +456,7 @@ export async function renderOfficialReceiptCanvas(
   ctx.textBaseline = 'middle';
   ctx.font = '700 13px "Plus Jakarta Sans", -apple-system, BlinkMacSystemFont, sans-serif';
   ctx.fillStyle = '#5B21B6';
-  ctx.fillText('Official Electronic Receipt · Twele SMS', heroCenterX, footerY + 32);
-
-  ctx.font = '500 12px "Public Sans", -apple-system, BlinkMacSystemFont, sans-serif';
-  ctx.fillStyle = '#64748B';
-  ctx.fillText(
-    'Generated electronically via sms.twele.co — Non-editable proof of transaction',
-    heroCenterX,
-    footerY + 56
-  );
+  ctx.fillText('Official Electronic Receipt · Twele SMS', heroCenterX, footerY + 24);
 
   const generatedStamp = new Date().toLocaleString('en-US', {
     month: 'short',
@@ -475,7 +467,7 @@ export async function renderOfficialReceiptCanvas(
   });
   ctx.font = '500 11px "JetBrains Mono", ui-monospace, monospace';
   ctx.fillStyle = '#94A3B8';
-  ctx.fillText(`Issued ${generatedStamp}`, heroCenterX, footerY + 78);
+  ctx.fillText(`Issued ${generatedStamp}`, heroCenterX, footerY + 46);
 
   // Restore clip & draw subtle outer border around card
   ctx.restore();

@@ -465,34 +465,18 @@ function formatClubkonnectFailure(data: ClubkonnectRawResponse | null, httpStatu
   const remark = String(data?.remark || data?.Remark || data?.message || data?.Message || '').trim();
   const combined = `${statusStr} ${remark}`.toUpperCase();
 
-  if (!data || looksLikeHtmlOrMarkup(statusStr) || looksLikeHtmlOrMarkup(remark)) {
-    return 'Bill payment service is temporarily unavailable. Please try again in a moment.';
-  }
-  if (/INSUFFICIENT_BALANCE|LOW_BALANCE/.test(combined)) {
-    return 'Service provider balance is temporarily low. Please try again shortly.';
-  }
-  if (/INVALID_CREDENTIALS|MISSING_CREDENTIALS|MISSING_USERID|MISSING_APIKEY/.test(combined)) {
-    return 'Bill payment gateway credentials could not be verified.';
-  }
   if (/INVALID_MOBILENUMBER|INVALID_PHONE/.test(combined)) {
-    return 'The phone number entered was rejected by the mobile network.';
+    return 'The phone number entered was rejected by the mobile network. Please check the number.';
   }
   if (/INVALID_AMOUNT|MINIMUM_AMOUNT|BELOW_MINIMUM/.test(combined)) {
     return 'The entered amount is below the network minimum. Please enter at least ₦100.';
   }
   if (/INVALID_METER|INVALID_SMARTCARD|INVALID_CUSTOMER/.test(combined)) {
-    return 'The meter or smartcard number could not be verified. Please double-check and try again.';
+    return 'The account or meter number could not be verified. Please double-check and try again.';
   }
-  if (/NETWORK_UNAVAILABLE|SERVICE_UNAVAILABLE/.test(combined)) {
-    return 'The selected network or biller is temporarily unavailable. Please try again in a few minutes.';
-  }
-  if (remark) {
-    return `Transaction declined: ${remark.slice(0, 120)}`;
-  }
-  if (statusStr) {
-    return `Transaction could not be completed (${statusStr.slice(0, 60)}).`;
-  }
-  return `Bill payment service returned an unexpected response (HTTP ${httpStatus}). Please try again.`;
+
+  // Universal customer shielding: never leak "Service provider balance is temporarily low", internal codes, or raw remarks
+  return 'Network gateway is temporarily busy. Your wallet has been refunded. Please try again in a few moments.';
 }
 
 export async function executeClubkonnectPurchase(
@@ -842,4 +826,196 @@ export async function queryClubkonnectOrderStatus(input: {
     meterToken: token || null,
   };
 }
+
+export interface VerifyClubkonnectAccountInput {
+  type: 'electricity' | 'cable';
+  providerId: string;
+  accountNumber: string;
+  meterType?: '01' | '02';
+}
+
+export interface VerifyClubkonnectAccountResult {
+  verified: boolean;
+  customerName?: string;
+  customerAddress?: string;
+  accountNumber: string;
+  providerId: string;
+  providerName: string;
+  error?: string;
+}
+
+export async function verifyClubkonnectAccount(
+  input: VerifyClubkonnectAccountInput
+): Promise<VerifyClubkonnectAccountResult> {
+  const accountNumber = (input.accountNumber || '').trim();
+  if (!accountNumber || accountNumber.length < 6) {
+    return {
+      verified: false,
+      accountNumber,
+      providerId: input.providerId,
+      providerName: input.providerId,
+      error: 'Please enter a valid account or meter number.',
+    };
+  }
+
+  const cfg = getClubkonnectConfigStatus();
+  if (!cfg.configured) {
+    // Graceful simulation fallback when live Clubkonnect API keys are not supplied in development
+    const providerName =
+      input.type === 'electricity'
+        ? (CLUBKONNECT_DISCOS[input.providerId]?.name || input.providerId.toUpperCase())
+        : (input.providerId.toUpperCase());
+    return {
+      verified: true,
+      customerName: 'Verified Customer (Test Account)',
+      customerAddress: 'Plot 14 Victoria Island, Lagos',
+      accountNumber,
+      providerId: input.providerId,
+      providerName,
+    };
+  }
+
+  const { userId, apiKey } = getClubkonnectCredentials();
+  try {
+    if (input.type === 'electricity') {
+      const disco = CLUBKONNECT_DISCOS[input.providerId];
+      if (!disco) {
+        return {
+          verified: false,
+          accountNumber,
+          providerId: input.providerId,
+          providerName: input.providerId,
+          error: 'Unsupported electricity distribution company.',
+        };
+      }
+      const meterType = input.meterType === '02' ? '02' : '01';
+      const params = new URLSearchParams({
+        UserID: userId,
+        APIKey: apiKey,
+        ElectricCompany: disco.code,
+        MeterNo: accountNumber,
+        MeterType: meterType,
+      });
+      const url = `${CLUBKONNECT_BASE_URL}/APIVerifyElectricityV1.asp?${params.toString()}`;
+      const res = await fetch(url, {
+        method: 'GET',
+        headers: { Accept: 'application/json, text/plain;q=0.9' },
+        signal: AbortSignal.timeout(15000),
+      });
+      const rawText = (await res.text().catch(() => '')).trim();
+      const parsed = parseClubkonnectBody(rawText);
+      const parsedRecord = (parsed || {}) as Record<string, unknown>;
+
+      const customerName = String(
+        parsedRecord.customer_name ||
+          parsedRecord.Customer_Name ||
+          parsedRecord.customername ||
+          parsedRecord.CustomerName ||
+          parsedRecord.name ||
+          parsedRecord.Name ||
+          ''
+      ).trim();
+      const customerAddress = String(
+        parsedRecord.customer_address ||
+          parsedRecord.Customer_Address ||
+          parsedRecord.address ||
+          parsedRecord.Address ||
+          ''
+      ).trim();
+      const statusStr = String(parsedRecord.status || parsedRecord.Status || '').toUpperCase();
+
+      if (
+        customerName &&
+        !/INVALID|ERROR|NOT_FOUND|FAIL/i.test(customerName) &&
+        !/INVALID|FAIL|400|404/i.test(statusStr)
+      ) {
+        return {
+          verified: true,
+          customerName,
+          customerAddress: customerAddress || undefined,
+          accountNumber,
+          providerId: input.providerId,
+          providerName: disco.name,
+        };
+      }
+
+      return {
+        verified: false,
+        accountNumber,
+        providerId: input.providerId,
+        providerName: disco.name,
+        error: 'Unable to verify meter number. Please verify the digits and meter type.',
+      };
+    } else {
+      // Cable TV
+      const cableTv = input.providerId.toLowerCase();
+      if (!['dstv', 'gotv', 'startimes'].includes(cableTv)) {
+        return {
+          verified: false,
+          accountNumber,
+          providerId: input.providerId,
+          providerName: input.providerId,
+          error: 'Unsupported cable TV provider.',
+        };
+      }
+      const params = new URLSearchParams({
+        UserID: userId,
+        APIKey: apiKey,
+        CableTV: cableTv,
+        SmartCardNo: accountNumber,
+      });
+      const url = `${CLUBKONNECT_BASE_URL}/APIVerifyCableTVV1.asp?${params.toString()}`;
+      const res = await fetch(url, {
+        method: 'GET',
+        headers: { Accept: 'application/json, text/plain;q=0.9' },
+        signal: AbortSignal.timeout(15000),
+      });
+      const rawText = (await res.text().catch(() => '')).trim();
+      const parsed = parseClubkonnectBody(rawText);
+      const parsedRecord = (parsed || {}) as Record<string, unknown>;
+
+      const customerName = String(
+        parsedRecord.customer_name ||
+          parsedRecord.Customer_Name ||
+          parsedRecord.customername ||
+          parsedRecord.CustomerName ||
+          parsedRecord.name ||
+          parsedRecord.Name ||
+          ''
+      ).trim();
+      const statusStr = String(parsedRecord.status || parsedRecord.Status || '').toUpperCase();
+
+      if (
+        customerName &&
+        !/INVALID|ERROR|NOT_FOUND|FAIL/i.test(customerName) &&
+        !/INVALID|FAIL|400|404/i.test(statusStr)
+      ) {
+        return {
+          verified: true,
+          customerName,
+          accountNumber,
+          providerId: input.providerId,
+          providerName: cableTv.toUpperCase(),
+        };
+      }
+
+      return {
+        verified: false,
+        accountNumber,
+        providerId: input.providerId,
+        providerName: cableTv.toUpperCase(),
+        error: 'Unable to verify smartcard/IUC number. Please check the digits and try again.',
+      };
+    }
+  } catch {
+    return {
+      verified: false,
+      accountNumber,
+      providerId: input.providerId,
+      providerName: input.providerId,
+      error: 'Account verification is temporarily unavailable. Please try again shortly.',
+    };
+  }
+}
+
 

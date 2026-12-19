@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import {
   ArrowLeft,
+  AlertTriangle,
   BookOpen,
   Check,
   CheckCircle2,
@@ -12,6 +13,7 @@ import {
   Gamepad2,
   Gift,
   HelpCircle,
+  Loader2,
   Plane,
   Plus,
   Receipt,
@@ -69,6 +71,7 @@ interface DigitalServicesViewProps {
   onCopyToast: (msg: string) => void;
   onReportIssue?: () => void;
   onOrderCompleted?: () => void;
+  onBalanceUpdated?: (newBalanceKobo: number) => void;
 }
 
 interface DigitalServicesStatusResponse {
@@ -106,6 +109,7 @@ interface DigitalPurchaseReceipt {
     token: string | null;
     units: string | null;
     providerRef: string;
+    customerName?: string;
   };
   cardDetails?: {
     brand: string;
@@ -308,6 +312,7 @@ export function DigitalServicesView({
   onCopyToast,
   onReportIssue,
   onOrderCompleted,
+  onBalanceUpdated,
 }: DigitalServicesViewProps) {
   const [activeService, setActiveService] = useState<DigitalServiceKind>(initialService);
   const [servicesStatus, setServicesStatus] = useState<DigitalServicesStatusResponse | null>(null);
@@ -375,6 +380,11 @@ export function DigitalServicesView({
   const [bettingProviderId, setBettingProviderId] = useState(BETTING_PROVIDERS[0].id);
   const [bettingCustomerId, setBettingCustomerId] = useState('');
   const [bettingAmountNgn, setBettingAmountNgn] = useState<number>(1000);
+
+  // Pre-payment account verification (Electricity & Cable TV)
+  const [verifiedCustomerName, setVerifiedCustomerName] = useState<string | null>(null);
+  const [isVerifyingAccount, setIsVerifyingAccount] = useState<boolean>(false);
+  const [accountVerifyError, setAccountVerifyError] = useState<string | null>(null);
 
   // Virtual & Brand Card state
   const [cardProductId, setCardProductId] = useState(CARD_PRODUCTS[0].id);
@@ -508,6 +518,70 @@ export function DigitalServicesView({
     liveEsimReloadTick,
   ]);
 
+  const selectedBillProvider =
+    BILL_PROVIDERS.find((p) => p.id === billProviderId) || BILL_PROVIDERS[0];
+
+  // Pre-payment account verification effect (Electricity & Cable TV)
+  useEffect(() => {
+    if (activeService !== 'airtime-bills' || billMode !== 'bills') {
+      return;
+    }
+    const rawAcct = billAccountNumber.trim();
+    if (rawAcct.length < 8) {
+      setVerifiedCustomerName(null);
+      setAccountVerifyError(null);
+      return;
+    }
+    let active = true;
+    const timer = window.setTimeout(async () => {
+      setIsVerifyingAccount(true);
+      setAccountVerifyError(null);
+      try {
+        const { res, data } = await authedFetchJson<{
+          verified: boolean;
+          customerName?: string;
+          customerAddress?: string;
+          error?: string;
+        }>('/api/services/clubkonnect/verify-account', {
+          method: 'POST',
+          body: JSON.stringify({
+            type: selectedBillProvider.category === 'Electricity' ? 'electricity' : 'cable',
+            providerId: billProviderId,
+            accountNumber: rawAcct,
+            meterType: selectedBillProvider.category === 'Electricity' ? billMeterType : undefined,
+          }),
+        });
+        if (!active) return;
+        if (res.ok && data.verified && data.customerName) {
+          setVerifiedCustomerName(data.customerName);
+          setAccountVerifyError(null);
+        } else {
+          setVerifiedCustomerName(null);
+          setAccountVerifyError(data.error || 'Unable to verify account details. Please check the digits.');
+        }
+      } catch {
+        if (active) {
+          setVerifiedCustomerName(null);
+          setAccountVerifyError('Verification service is temporarily unavailable.');
+        }
+      } finally {
+        if (active) setIsVerifyingAccount(false);
+      }
+    }, 550);
+
+    return () => {
+      active = false;
+      window.clearTimeout(timer);
+    };
+  }, [
+    activeService,
+    billMode,
+    billAccountNumber,
+    billProviderId,
+    billMeterType,
+    selectedBillProvider.category,
+  ]);
+
   const effectiveEsimDestinations = (() => {
     if (liveEsimPackages.length === 0) return TRAVEL_ESIM_DESTINATIONS;
     const grouped = new Map<
@@ -569,8 +643,6 @@ export function DigitalServicesView({
       : DATA_BUNDLES;
   const selectedBundle =
     effectiveDataBundles.find((b) => b.id === selectedBundleId) || effectiveDataBundles[0];
-  const selectedBillProvider =
-    BILL_PROVIDERS.find((p) => p.id === billProviderId) || BILL_PROVIDERS[0];
   const selectedBettingProvider = getBettingProvider(bettingProviderId);
   const selectedCardProduct =
     CARD_PRODUCTS.find((c) => c.id === cardProductId) || CARD_PRODUCTS[0];
@@ -731,6 +803,10 @@ export function DigitalServicesView({
           setError(`Enter a valid ${selectedBillProvider.name} meter or smartcard number.`);
           return;
         }
+        if (!verifiedCustomerName) {
+          setError(`Please enter a valid meter or smartcard number to verify customer name before paying.`);
+          return;
+        }
         if (billAmountNgn < 500 || billAmountNgn > 200000) {
           setError('Bill amount must be between ₦500 and ₦200,000.');
           return;
@@ -768,6 +844,7 @@ export function DigitalServicesView({
           phone: phoneInput.trim(),
           billProviderId,
           billAccountNumber: billAccountNumber.trim(),
+          customerName: verifiedCustomerName || undefined,
           meterType: selectedBillProvider.category === 'Electricity' ? billMeterType : undefined,
           cablePackageId: selectedBillProvider.category === 'Cable TV' ? cablePackageId : undefined,
           bettingProviderId,
@@ -843,7 +920,14 @@ export function DigitalServicesView({
       });
 
       if (!res.ok) {
+        if (typeof (data as { newBalanceKobo?: number })?.newBalanceKobo === 'number') {
+          onBalanceUpdated?.((data as { newBalanceKobo: number }).newBalanceKobo);
+        }
         throw new Error(data.error || 'Unable to complete purchase right now.');
+      }
+
+      if (typeof (data as { newBalanceKobo?: number })?.newBalanceKobo === 'number') {
+        onBalanceUpdated?.((data as { newBalanceKobo: number }).newBalanceKobo);
       }
 
       const resolvedToken = (data.meterToken || data.token || '').trim() || null;
@@ -880,6 +964,7 @@ export function DigitalServicesView({
               token: resolvedToken,
               units: data.units || null,
               providerRef: data.providerRef || data.orderId || '',
+              customerName: verifiedCustomerName || undefined,
             }
           : undefined,
         esimDetails: data.esimDetails
@@ -1525,18 +1610,52 @@ export function DigitalServicesView({
                   )}
 
                 <div>
-                  <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-400 mb-1.5">
-                    {selectedBillProvider.category === 'Electricity'
-                      ? `${billMeterType === '01' ? 'Prepaid' : 'Postpaid'} Meter Number`
-                      : 'Smartcard / IUC Number'}
-                  </label>
+                  <div className="flex items-center justify-between mb-1.5">
+                    <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-400">
+                      {selectedBillProvider.category === 'Electricity'
+                        ? `${billMeterType === '01' ? 'Prepaid' : 'Postpaid'} Meter Number`
+                        : 'Smartcard / IUC Number'}
+                    </label>
+                    {isVerifyingAccount && (
+                      <span className="inline-flex items-center gap-1 text-[11px] font-medium text-[#7C3AED]">
+                        <Loader2 className="w-3 h-3 animate-spin" />
+                        <span>Verifying name...</span>
+                      </span>
+                    )}
+                  </div>
                   <input
                     type="text"
                     value={billAccountNumber}
-                    onChange={(e) => setBillAccountNumber(e.target.value)}
+                    onChange={(e) => {
+                      setBillAccountNumber(e.target.value);
+                      setVerifiedCustomerName(null);
+                      setAccountVerifyError(null);
+                    }}
                     placeholder={selectedBillProvider.placeholder}
                     className="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-base text-slate-900 font-mono focus:outline-none focus:border-[#7C3AED]"
                   />
+
+                  {/* Registered Customer Name Preview */}
+                  {verifiedCustomerName && (
+                    <div className="mt-2 p-2.5 bg-emerald-50 border border-emerald-200/90 rounded-xl flex items-center justify-between gap-2">
+                      <div className="flex items-center gap-2 min-w-0">
+                        <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+                        <span className="text-xs font-bold text-emerald-800 truncate">
+                          Verified Name: {verifiedCustomerName}
+                        </span>
+                      </div>
+                      <span className="text-[10px] font-bold uppercase tracking-wider text-emerald-700 bg-emerald-100 px-2 py-0.5 rounded-full shrink-0">
+                        Verified
+                      </span>
+                    </div>
+                  )}
+
+                  {accountVerifyError && !verifiedCustomerName && billAccountNumber.trim().length >= 8 && (
+                    <div className="mt-2 p-2.5 bg-amber-50 border border-amber-200 rounded-xl flex items-center gap-2 text-xs font-medium text-amber-800">
+                      <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0" />
+                      <span>{accountVerifyError}</span>
+                    </div>
+                  )}
                 </div>
 
                 <div>
@@ -2301,8 +2420,10 @@ export function DigitalServicesView({
               type="submit"
               disabled={
                 isSubmitting ||
+                isVerifyingAccount ||
                 !isCurrentProviderConfigured ||
                 isCurrentProviderDown ||
+                (activeService === 'airtime-bills' && billMode === 'bills' && !verifiedCustomerName) ||
                 (activeService === 'travel-esim' &&
                   (isLoadingLiveEsim || liveEsimPackages.length === 0))
               }
@@ -2314,17 +2435,21 @@ export function DigitalServicesView({
                   ? activeService === 'travel-esim'
                     ? 'Issuing Travel eSIM...'
                     : 'Processing order...'
-                  : isCurrentProviderDown
-                    ? 'Temporarily Under Maintenance'
-                    : !isCurrentProviderConfigured
-                      ? activeService === 'travel-esim'
-                        ? 'Travel eSIM Standby'
-                        : 'Service Gateway Standby'
-                      : activeService === 'travel-esim' && isLoadingLiveEsim
-                        ? 'Loading live eSIM plans...'
-                        : activeService === 'travel-esim' && liveEsimPackages.length === 0
-                          ? 'Live eSIM Plans Unavailable'
-                          : `Pay ${formatNaira(currentCostKobo)}`}
+                  : isVerifyingAccount
+                    ? 'Verifying account name...'
+                    : activeService === 'airtime-bills' && billMode === 'bills' && !verifiedCustomerName
+                      ? 'Verify Account to Pay'
+                      : isCurrentProviderDown
+                        ? 'Temporarily Under Maintenance'
+                        : !isCurrentProviderConfigured
+                          ? activeService === 'travel-esim'
+                            ? 'Travel eSIM Standby'
+                            : 'Service Gateway Standby'
+                          : activeService === 'travel-esim' && isLoadingLiveEsim
+                            ? 'Loading live eSIM plans...'
+                            : activeService === 'travel-esim' && liveEsimPackages.length === 0
+                              ? 'Live eSIM Plans Unavailable'
+                              : `Pay ${formatNaira(currentCostKobo)}`}
               </span>
             </button>
           </>

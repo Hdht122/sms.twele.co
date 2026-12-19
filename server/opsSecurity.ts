@@ -441,7 +441,7 @@ export async function sendOwnerProviderLowFundsAlertEmail(input: {
   occurrences: number;
 }): Promise<void> {
   const exactTimestamp = formatWatTimestamp();
-  const subject = `[TweleSMS Urgent] ${input.label} Low Funds During Customer Purchase`;
+  const subject = '[Twele SMS Alert] Upstream Gateway Balance Low';
   const balanceLine = input.balanceFormatted || 'Unavailable / Depleted';
 
   const text = [

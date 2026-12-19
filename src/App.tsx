@@ -273,9 +273,9 @@ export default function App() {
       navWithStandalone.standalone === true
     );
   });
-  const [showLaunchSplash, setShowLaunchSplash] = useState<boolean>(() => isStandalonePwa);
+  const [showLaunchSplash, setShowLaunchSplash] = useState<boolean>(false);
   const [isSplashExiting, setIsSplashExiting] = useState<boolean>(false);
-  const [splashMinElapsed, setSplashMinElapsed] = useState<boolean>(() => !isStandalonePwa);
+  const [splashMinElapsed, setSplashMinElapsed] = useState<boolean>(true);
   const [sessionExpiredNotice, setSessionExpiredNotice] = useState<string | null>(null);
   const appHiddenAtMsRef = useRef<number | null>(null);
   const [pendingStaffInvite, setPendingStaffInvite] = useState<{
@@ -2049,7 +2049,10 @@ export default function App() {
     <div className="relative min-h-screen w-full max-w-full overflow-x-clip flex flex-col bg-[#F7F6FB] text-slate-900">
       <AppBackground />
       {/* Permanent Locked Top Header (fixed so it never scrolls away on iOS Safari / PWA) */}
-      <header className="fixed top-0 left-0 right-0 z-30 pt-[env(safe-area-inset-top)] bg-white/95 backdrop-blur-md border-b border-purple-100/80 shadow-[0_1px_10px_rgba(124,58,237,0.05)]">
+      <header
+        style={{ paddingTop: 'env(safe-area-inset-top, 12px)' }}
+        className="fixed top-0 left-0 right-0 z-30 bg-white border-b border-purple-100/80 shadow-[0_1px_10px_rgba(124,58,237,0.05)]"
+      >
         <div className="max-w-xl mx-auto px-4 pt-1.5 pb-2 relative">
           <div className="flex items-center justify-between gap-2">
             <button
@@ -2200,7 +2203,7 @@ export default function App() {
       )}
 
       {/* Safe-area + fixed header spacer so scrollable content starts cleanly underneath */}
-      <div aria-hidden="true" className="shrink-0 pt-[env(safe-area-inset-top)]">
+      <div aria-hidden="true" style={{ paddingTop: 'env(safe-area-inset-top, 12px)' }} className="shrink-0">
         <div className="h-[54px]" />
       </div>
 
@@ -2258,6 +2261,9 @@ export default function App() {
             onCopyToast={showToast}
             onReportIssue={() => setActiveTab('support')}
             onOrderCompleted={() => void refreshCustomerWorkspace()}
+            onBalanceUpdated={(newBal) => {
+              setUserProfile((p) => (p ? { ...p, balanceCents: newBal } : null));
+            }}
           />
         )}
 

@@ -94,6 +94,14 @@ export interface WalletTransactionRecord {
   payAddress?: string | null;
   paymentChannel?: string | null;
   serviceCategory?: string | null;
+  meterToken?: string | null;
+  units?: string | null;
+  meterNo?: string | null;
+  customerName?: string | null;
+  discoName?: string | null;
+  phone?: string | null;
+  telco?: string | null;
+  planName?: string | null;
   createdAt: string;
 }
 
@@ -150,3 +158,27 @@ export interface StaffInvite {
 }
 
 export type ActiveNavView = 'inbox' | 'get-number' | 'orders' | 'api';
+
+export interface GatewayResellerBalances {
+  sms: {
+    provider: string;
+    currency: string;
+    balance: number | null;
+    formatted: string;
+    status: 'green' | 'amber' | 'red';
+  };
+  utility: {
+    provider: string;
+    currency: string;
+    balance: number | null;
+    formatted: string;
+    status: 'green' | 'amber' | 'red';
+  };
+  esim: {
+    provider: string;
+    currency: string;
+    balance: number | null;
+    formatted: string;
+    status: 'green' | 'amber' | 'red';
+  };
+}

@@ -2464,6 +2464,14 @@ export async function completeServiceOrder(input: {
   providerRef: string;
   fulfillmentLabel: string;
   fulfillmentCode: string;
+  meterToken?: string | null;
+  units?: string | null;
+  meterNo?: string | null;
+  customerName?: string | null;
+  discoName?: string | null;
+  phone?: string | null;
+  telco?: string | null;
+  planName?: string | null;
 }): Promise<void> {
   if (!isAdminFirestoreConfigured()) return;
   const db = getAdminDb();
@@ -2471,14 +2479,24 @@ export async function completeServiceOrder(input: {
   const existingSnap = await orderRef.get().catch(() => null);
   const orderData = existingSnap?.exists ? existingSnap.data() || {} : {};
 
-  await orderRef.update({
+  const updateFields: Record<string, unknown> = {
     status: 'completed',
     providerRef: input.providerRef.slice(0, 128),
     fulfillmentLabel: input.fulfillmentLabel.slice(0, 80),
     fulfillmentCode: input.fulfillmentCode.slice(0, 240),
     completedAt: FieldValue.serverTimestamp(),
     updatedAt: FieldValue.serverTimestamp(),
-  });
+  };
+  if (input.meterToken) updateFields.meterToken = input.meterToken;
+  if (input.units) updateFields.units = input.units;
+  if (input.meterNo) updateFields.meterNo = input.meterNo;
+  if (input.customerName) updateFields.customerName = input.customerName;
+  if (input.discoName) updateFields.discoName = input.discoName;
+  if (input.phone) updateFields.phone = input.phone;
+  if (input.telco) updateFields.telco = input.telco;
+  if (input.planName) updateFields.planName = input.planName;
+
+  await orderRef.update(updateFields);
 
   // Strict Profit Recording Rule: record into owner_profit_ledger ONLY upon SUCCESSFUL completion
   try {
@@ -2515,7 +2533,7 @@ export async function refundFailedServiceOrder(input: {
   orderId: string;
   userId: string;
   reason: string;
-}): Promise<{ refunded: boolean }> {
+}): Promise<{ refunded: boolean; newBalanceKobo?: number }> {
   if (!isAdminFirestoreConfigured()) {
     return { refunded: false };
   }
@@ -2538,6 +2556,10 @@ export async function refundFailedServiceOrder(input: {
       return { refunded: false };
     }
 
+    const userSnap = await tx.get(userRef);
+    const prevBal = Math.max(0, Math.round(Number(userSnap.data()?.balanceCents ?? 0)));
+    const newBalanceKobo = prevBal + costKobo;
+
     tx.update(orderRef, {
       status: 'refunded',
       failureReason: input.reason.slice(0, 240),
@@ -2550,7 +2572,7 @@ export async function refundFailedServiceOrder(input: {
       updatedAt: FieldValue.serverTimestamp(),
     });
 
-    return { refunded: true };
+    return { refunded: true, newBalanceKobo };
   });
 }
 
@@ -3092,6 +3114,14 @@ export async function getUserWorkspaceAdmin(uid: string): Promise<{
     payAddress?: string | null;
     paymentChannel?: string | null;
     serviceCategory?: string | null;
+    meterToken?: string | null;
+    units?: string | null;
+    meterNo?: string | null;
+    customerName?: string | null;
+    discoName?: string | null;
+    phone?: string | null;
+    telco?: string | null;
+    planName?: string | null;
     createdAt: string;
   }> = [];
 
@@ -3258,6 +3288,14 @@ export async function getUserWorkspaceAdmin(uid: string): Promise<{
         fulfillmentLabel: d.fulfillmentLabel ? String(d.fulfillmentLabel) : null,
         fulfillmentCode: d.fulfillmentCode ? String(d.fulfillmentCode) : null,
         serviceCategory: d.kind ? String(d.kind) : null,
+        meterToken: d.meterToken ? String(d.meterToken) : null,
+        units: d.units ? String(d.units) : null,
+        meterNo: d.meterNo ? String(d.meterNo) : null,
+        customerName: d.customerName ? String(d.customerName) : null,
+        discoName: d.discoName ? String(d.discoName) : null,
+        phone: d.phone ? String(d.phone) : null,
+        telco: d.telco ? String(d.telco) : null,
+        planName: d.planName ? String(d.planName) : null,
         createdAt: tsToIsoAdmin(d.createdAt),
       });
     }

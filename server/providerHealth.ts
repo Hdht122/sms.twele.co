@@ -1,5 +1,6 @@
 import { FieldValue } from 'firebase-admin/firestore';
 import { getClubkonnectConfigStatus, getClubkonnectWalletBalance } from './clubkonnect.ts';
+import { getEsimAccessBalance } from './esimAccess.ts';
 import { getAdminDb, isAdminFirestoreConfigured } from './firebaseAdmin.ts';
 import {
   sendOwnerProviderLowFundsAlertEmail,
@@ -7,7 +8,7 @@ import {
 } from './opsSecurity.ts';
 import { getLiveSmsProviderBalance, getSmsProviderConfig } from './smsProvider.ts';
 
-export type MonitoredProviderId = 'smspool' | 'clubkonnect';
+export type MonitoredProviderId = 'smspool' | 'clubkonnect' | 'esim_access';
 export type ProviderHealthStatus = 'operational' | 'degraded' | 'down';
 
 export interface ProviderLowFundsAlert {
@@ -74,6 +75,18 @@ const providerStates: Record<MonitoredProviderId, ProviderHealthEntry> = {
     lastCheckedAt: null,
     lastError: null,
   },
+  esim_access: {
+    provider: 'esim_access',
+    label: 'eSIM Access',
+    configured: false,
+    status: 'operational',
+    latencyMs: null,
+    balanceFormatted: null,
+    consecutiveFailures: 0,
+    lastChecked: null,
+    lastCheckedAt: null,
+    lastError: null,
+  },
 };
 
 interface ProviderAlertState {
@@ -87,13 +100,15 @@ interface ProviderAlertState {
 const providerAlertState: Record<MonitoredProviderId, ProviderAlertState> = {
   smspool: { alertActive: false, lastAlertSentAtMs: 0, lastAlertedStatus: null },
   clubkonnect: { alertActive: false, lastAlertSentAtMs: 0, lastAlertedStatus: null },
+  esim_access: { alertActive: false, lastAlertSentAtMs: 0, lastAlertedStatus: null },
 };
 
-const LOW_FUNDS_EMAIL_COOLDOWN_MS = 15 * 60 * 1000; // 15 minutes between urgent low-funds emails per provider
+const LOW_FUNDS_EMAIL_COOLDOWN_MS = 3 * 60 * 60 * 1000; // 3 hours (180 minutes) cooldown per provider alert
 const lowFundsAlerts: Partial<Record<MonitoredProviderId, ProviderLowFundsAlert>> = {};
 const lowFundsEmailLastSentMs: Record<MonitoredProviderId, number> = {
   smspool: 0,
   clubkonnect: 0,
+  esim_access: 0,
 };
 
 let alertStateHydrated = false;
@@ -448,6 +463,7 @@ export function startProviderHealthMonitor(): void {
 const STAFF_SERVICE_LABELS: Record<MonitoredProviderId, string> = {
   smspool: 'SMS Service',
   clubkonnect: 'Bills & Data',
+  esim_access: 'Travel eSIM',
 };
 
 export function redactProviderNamesForStaff(raw: string | null | undefined): string {
@@ -563,7 +579,7 @@ export function recordProviderLowFundsIncident(input: {
 }
 
 export function getProviderLowFundsAlerts(): ProviderLowFundsAlert[] {
-  return (['smspool', 'clubkonnect'] as MonitoredProviderId[])
+  return (['smspool', 'clubkonnect', 'esim_access'] as MonitoredProviderId[])
     .map((key) => lowFundsAlerts[key])
     .filter((entry): entry is ProviderLowFundsAlert => Boolean(entry))
     .sort((a, b) => Date.parse(b.lastDetectedAt) - Date.parse(a.lastDetectedAt));
@@ -606,6 +622,109 @@ export function getPublicServicesOperationalStatus(): {
       status: vtuEntry.status,
       provider: 'Utility Network',
       message: vtuOperational ? null : MAINTENANCE_NOTICE,
+    },
+  };
+}
+
+export interface GatewayResellerBalancesSnapshot {
+  sms: {
+    provider: string;
+    currency: string;
+    balance: number | null;
+    formatted: string;
+    status: 'green' | 'amber' | 'red';
+  };
+  utility: {
+    provider: string;
+    currency: string;
+    balance: number | null;
+    formatted: string;
+    status: 'green' | 'amber' | 'red';
+  };
+  esim: {
+    provider: string;
+    currency: string;
+    balance: number | null;
+    formatted: string;
+    status: 'green' | 'amber' | 'red';
+  };
+}
+
+export async function getLiveGatewayBalancesForOwner(): Promise<GatewayResellerBalancesSnapshot> {
+  const [smsBal, ckBal, esimBal] = await Promise.all([
+    getLiveSmsProviderBalance().catch(() => ({ available: false, balance: null, formatted: '$0.00' })),
+    getClubkonnectWalletBalance().catch(() => ({ available: false, balanceNgn: null, formatted: '₦0' })),
+    getEsimAccessBalance().catch(() => ({ configured: false, available: false, balanceUsd: null, formatted: '$0.00' })),
+  ]);
+
+  const smsBalanceNum = typeof smsBal.balance === 'number' ? smsBal.balance : null;
+  const smsStatus: 'green' | 'amber' | 'red' =
+    !smsBal.available || smsBalanceNum === null || smsBalanceNum <= 0
+      ? 'red'
+      : smsBalanceNum < 5.0
+        ? 'amber'
+        : 'green';
+
+  const utilityBalanceNum = typeof ckBal.balanceNgn === 'number' ? ckBal.balanceNgn : null;
+  const utilityStatus: 'green' | 'amber' | 'red' =
+    !ckBal.available || utilityBalanceNum === null || utilityBalanceNum <= 0
+      ? 'red'
+      : utilityBalanceNum < 2000
+        ? 'amber'
+        : 'green';
+
+  const esimBalanceNum = typeof esimBal.balanceUsd === 'number' ? esimBal.balanceUsd : null;
+  const esimStatus: 'green' | 'amber' | 'red' =
+    !esimBal.available || esimBalanceNum === null || esimBalanceNum <= 0
+      ? 'red'
+      : esimBalanceNum < 10.0
+        ? 'amber'
+        : 'green';
+
+  // Trigger automated owner alerts if thresholds breached
+  if (utilityStatus === 'amber' || utilityStatus === 'red') {
+    recordProviderLowFundsIncident({
+      provider: 'clubkonnect',
+      serviceName: 'Utility Gateway',
+      errorMessage: `Utility Gateway balance is low (${ckBal.formatted}). Please top up your reseller wallet to prevent customer order failures.`,
+    });
+  }
+  if (smsStatus === 'amber' || smsStatus === 'red') {
+    recordProviderLowFundsIncident({
+      provider: 'smspool',
+      serviceName: 'SMS Engine',
+      errorMessage: `SMS wholesale balance is low (${smsBal.formatted}). Top up required.`,
+    });
+  }
+  if (esimStatus === 'amber' || esimStatus === 'red') {
+    recordProviderLowFundsIncident({
+      provider: 'esim_access',
+      serviceName: 'eSIM Engine',
+      errorMessage: `eSIM wholesale balance is low (${esimBal.formatted}). Top up required.`,
+    });
+  }
+
+  return {
+    sms: {
+      provider: 'SMSPool',
+      currency: 'USD',
+      balance: smsBalanceNum,
+      formatted: smsBal.formatted || '$0.00',
+      status: smsStatus,
+    },
+    utility: {
+      provider: 'Clubkonnect',
+      currency: 'NGN',
+      balance: utilityBalanceNum,
+      formatted: ckBal.formatted || '₦0',
+      status: utilityStatus,
+    },
+    esim: {
+      provider: 'eSIM Access',
+      currency: 'USD',
+      balance: esimBalanceNum,
+      formatted: esimBal.formatted || '$0.00',
+      status: esimStatus,
     },
   };
 }

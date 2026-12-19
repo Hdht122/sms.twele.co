@@ -11,17 +11,12 @@
         background-color: #ffffff;
         color: #0f172a;
       }
-      html.pwa-launching,
-      html.pwa-launching body,
-      html.pwa-launching #root {
-        background-color: #743DE3;
-        color: #ffffff;
-      }
-      #pwa-boot-splash {
-        display: none;
-      }
-      html.pwa-launching #pwa-boot-splash {
-        display: flex;
+      html, body, #root {
+        margin: 0;
+        padding: 0;
+        min-height: 100%;
+        background-color: #ffffff;
+        color: #0f172a;
       }
     </style>
     <title>Twele SMS</title>
@@ -34,20 +29,6 @@
     <meta property="og:image" content="https://sms.twele.co/pwa-512x512.png" />
     <meta name="twitter:card" content="summary_large_image" />
     <meta name="theme-color" content="#ffffff" />
-    <script>
-      (function () {
-        try {
-          var isStandalone =
-            (window.matchMedia && window.matchMedia('(display-mode: standalone)').matches) ||
-            window.navigator.standalone === true;
-          if (isStandalone) {
-            document.documentElement.classList.add('pwa-launching');
-            var meta = document.querySelector('meta[name="theme-color"]');
-            if (meta) meta.setAttribute('content', '#743DE3');
-          }
-        } catch (e) {}
-      })();
-    </script>
     <meta name="mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
@@ -122,29 +103,7 @@
     </noscript>
   </head>
   <body class="bg-white text-slate-900 antialiased overflow-x-clip selection:bg-purple-500/20 selection:text-slate-900">
-    <div id="root" style="min-height:100%;">
-      <div
-        id="pwa-boot-splash"
-        style="position:fixed;top:-4px;right:0;bottom:-4px;left:0;z-index:100;width:100%;overflow:hidden;flex-direction:column;align-items:center;justify-content:space-between;background-color:#743DE3;color:#fff;user-select:none;font-family:-apple-system,BlinkMacSystemFont,'Plus Jakarta Sans','Public Sans',sans-serif;"
-        class="fixed -top-1 right-0 -bottom-1 left-0 z-[100] w-full overflow-hidden flex-col items-center justify-between bg-[#743DE3] text-white select-none"
-      >
-        <div style="width:100%;flex-shrink:0;padding-top:max(2.5rem,env(safe-area-inset-top));" class="relative z-10 w-full shrink-0"></div>
-        <div style="position:relative;z-index:10;display:flex;align-items:center;justify-content:center;padding:0 24px;" class="relative z-10 flex items-center justify-center px-6">
-          <div style="width:112px;height:112px;border-radius:28px;overflow:hidden;background:#5B21B6;box-shadow:0 20px 50px rgba(32,10,84,0.38);" class="w-28 h-28 sm:w-32 sm:h-32 rounded-[28px] overflow-hidden shadow-2xl ring-1 ring-white/25 bg-[#5B21B6]">
-            <img
-              src="/pwa-512x512.png"
-              alt="Twele SMS"
-              style="height:100%;width:100%;object-fit:cover;display:block;"
-              class="h-full w-full object-cover"
-            />
-          </div>
-        </div>
-        <div style="position:relative;z-index:10;width:100%;text-align:center;padding:0 24px max(2.5rem,calc(env(safe-area-inset-bottom) + 1.5rem));box-sizing:border-box;" class="relative z-10 w-full text-center px-6">
-          <div style="font-size:24px;font-weight:700;letter-spacing:-0.02em;line-height:1.2;color:#fff;" class="text-2xl font-bold tracking-tight text-white">Twele <span style="color:#D49BFF;text-shadow:0 1px 10px rgba(24,6,68,0.28);">SMS</span></div>
-          <div style="margin-top:6px;font-size:13px;font-weight:500;letter-spacing:0.01em;color:rgba(255,255,255,0.9);" class="mt-1.5 text-[13px] sm:text-sm font-medium text-white/90">Instant Virtual Numbers &amp; SMS Verification</div>
-        </div>
-      </div>
-    </div>
+    <div id="root" style="min-height:100%;"></div>
     <script>
       window.addEventListener('vite:preloadError', function () {
         try {

@@ -38,12 +38,15 @@ import {
   TrendingUp,
   Users,
   Wallet,
+  Globe,
+  Zap,
   X,
 } from 'lucide-react';
 import { BOOTSTRAP_ADMIN_EMAIL } from '../services/firestoreService';
 import type {
   AdminRecord,
   AdminRole,
+  GatewayResellerBalances,
   OrderRecord,
   PlatformSettings,
   StaffInvite,
@@ -210,6 +213,8 @@ export function AdminDashboardView({
   const [openOwnerWithdrawModal, setOpenOwnerWithdrawModal] = useState(false);
   const [isOwnerTopUpModalOpen, setIsOwnerTopUpModalOpen] = useState(false);
   const [isOwnerPaystackTopUpOpen, setIsOwnerPaystackTopUpOpen] = useState(false);
+  const [gatewayBalances, setGatewayBalances] = useState<GatewayResellerBalances | null>(null);
+  const [isLoadingGatewayBalances, setIsLoadingGatewayBalances] = useState(false);
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [dateRange, setDateRange] = useState<DateRangeKey>(() => (adminRole === 'owner' ? '7d' : 'all'));
   const prevRoleForDateRef = useRef(adminRole);
@@ -595,6 +600,24 @@ export function AdminDashboardView({
     }
   }, [isOwner]);
 
+  const fetchGatewayBalances = useCallback(async () => {
+    if (!isOwner) return;
+    setIsLoadingGatewayBalances(true);
+    try {
+      const data = await adminApiFetch<{
+        ok?: boolean;
+        balances?: GatewayResellerBalances;
+      }>('/api/admin/gateway-balances');
+      if (data?.balances) {
+        setGatewayBalances(data.balances);
+      }
+    } catch {
+      // Non-fatal; gateway balances fallback to inline values
+    } finally {
+      setIsLoadingGatewayBalances(false);
+    }
+  }, [isOwner]);
+
   const loadData = useCallback(async () => {
     if (loadInFlightRef.current) return;
     loadInFlightRef.current = true;
@@ -638,6 +661,7 @@ export function AdminDashboardView({
       void fetchDisputesList();
       if (isOwner) {
         void fetchOwnerProfitDashboard();
+        void fetchGatewayBalances();
         void fetchStaffActivityLogs();
         void fetchRefundRequests();
       }
@@ -654,6 +678,7 @@ export function AdminDashboardView({
     }
   }, [
     fetchDisputesList,
+    fetchGatewayBalances,
     fetchOwnerProfitDashboard,
     fetchProviderHealth,
     fetchRefundRequests,
@@ -2706,9 +2731,11 @@ export function AdminDashboardView({
                   const smsEntry = providerHealth.find((p) => p.provider === 'smspool');
                   const ckEntry = providerHealth.find((p) => p.provider === 'clubkonnect');
                   const smsBal =
+                    gatewayBalances?.sms?.formatted ||
                     smsEntry?.balanceFormatted ||
                     (smsBalance?.available ? smsBalance.formatted : smsEntry?.configured ? '—' : 'Unlinked');
                   const ckBal =
+                    gatewayBalances?.utility?.formatted ||
                     ckEntry?.balanceFormatted ||
                     (ownerProfitData?.providerBalances?.clubkonnect?.available
                       ? ownerProfitData.providerBalances.clubkonnect.formatted
@@ -2716,6 +2743,9 @@ export function AdminDashboardView({
                         ? '—'
                         : 'Unlinked');
                   const esimEntry = ownerProfitData?.providerBalances?.esimaccess;
+                  const esimBal =
+                    gatewayBalances?.esim?.formatted ||
+                    (esimEntry?.available ? esimEntry.formatted : esimDiag?.balanceFormatted || '—');
 
                   return (
                     <button
@@ -2750,11 +2780,11 @@ export function AdminDashboardView({
                                 {ckBal}
                               </span>
                             </div>
-                            {esimEntry?.configured && (
+                            {(esimBal !== '—' || esimEntry?.configured) && (
                               <div className="flex items-baseline justify-between gap-1.5 text-[11px] sm:text-[12px] leading-tight">
                                 <span className="font-semibold text-[#713F12]/75 truncate">eSIM Access</span>
                                 <span className="font-mono font-extrabold text-[#854D0E] tabular-nums shrink-0">
-                                  {esimEntry.available ? esimEntry.formatted : '—'}
+                                  {esimBal}
                                 </span>
                               </div>
                             )}
@@ -2829,6 +2859,212 @@ export function AdminDashboardView({
                   })}
                 </div>
               </section>
+
+              {/* Owner-Only Live Gateway Reseller Balances Status Card */}
+              {isOwner && (
+                <section
+                  aria-label="Gateway Reseller Balances"
+                  className="bg-white border border-slate-200/80 rounded-2xl sm:rounded-3xl p-4 sm:p-5 shadow-2xs space-y-4"
+                >
+                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                    <div className="flex items-center gap-2.5">
+                      <span className="w-9 h-9 rounded-xl bg-purple-100 text-[#6D28D9] flex items-center justify-center shrink-0">
+                        <Wallet className="w-4 h-4" />
+                      </span>
+                      <div>
+                        <div className="flex items-center gap-2">
+                          <h2 className="text-sm sm:text-[15px] font-extrabold text-slate-900">
+                            Gateway Reseller Balances
+                          </h2>
+                          <span className="px-2 py-0.5 rounded-full text-[10px] font-extrabold uppercase tracking-wider bg-purple-100 text-[#6D28D9]">
+                            Owner Only
+                          </span>
+                        </div>
+                        <p className="text-[11.5px] text-slate-500">
+                          Live wholesale provider balances across SMS, Utility &amp; eSIM engines
+                        </p>
+                      </div>
+                    </div>
+
+                    <div className="flex items-center gap-2 shrink-0">
+                      <button
+                        type="button"
+                        disabled={isLoadingGatewayBalances}
+                        onClick={() => void fetchGatewayBalances()}
+                        className="h-8 px-2.5 rounded-xl bg-slate-100 hover:bg-purple-50 text-slate-700 hover:text-[#6D28D9] border border-slate-200 text-xs font-bold inline-flex items-center gap-1.5 transition-colors cursor-pointer disabled:opacity-60"
+                      >
+                        <RefreshCw className={`w-3.5 h-3.5 ${isLoadingGatewayBalances ? 'animate-spin' : ''}`} />
+                        <span>Refresh</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={handleOpenOwnerTopUpModal}
+                        className="h-8 px-3 rounded-xl bg-[#6D28D9] hover:bg-[#5B21B6] text-white text-xs font-bold inline-flex items-center gap-1.5 shadow-sm transition-colors cursor-pointer"
+                      >
+                        <DollarSign className="w-3.5 h-3.5" />
+                        <span>Top Up Gateways</span>
+                      </button>
+                    </div>
+                  </div>
+
+                  {/* 3 Engine Cards Grid */}
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                    {/* 1. SMS Engine */}
+                    {(() => {
+                      const item = gatewayBalances?.sms;
+                      const status = item?.status || 'green';
+                      const statusClasses =
+                        status === 'green'
+                          ? { badge: 'bg-emerald-50 text-emerald-700 border-emerald-200', dot: 'bg-emerald-500', label: 'Sufficient Balance' }
+                          : status === 'amber'
+                            ? { badge: 'bg-amber-50 text-amber-700 border-amber-200', dot: 'bg-amber-500 animate-pulse', label: 'Warning: Low Balance (< $5)' }
+                            : { badge: 'bg-rose-50 text-rose-700 border-rose-200', dot: 'bg-rose-500 animate-ping', label: 'Critical: Empty / Low' };
+                      const displayBal = item?.formatted || (smsBalance?.available ? smsBalance.formatted : '$0.00');
+
+                      return (
+                        <div className="rounded-2xl border border-slate-200/90 bg-slate-50/70 p-3.5 flex flex-col justify-between gap-3">
+                          <div className="flex items-start justify-between gap-2">
+                            <div className="flex items-center gap-2">
+                              <span className="w-7 h-7 rounded-lg bg-[#EAE1FE] text-[#6D28D9] flex items-center justify-center shrink-0">
+                                <Phone className="w-3.5 h-3.5" />
+                              </span>
+                              <div>
+                                <div className="text-xs font-extrabold text-slate-900">SMS Engine</div>
+                                <div className="text-[10px] text-slate-500 font-medium">SMSPool Wholesale</div>
+                              </div>
+                            </div>
+                            <span className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[9.5px] font-bold border ${statusClasses.badge}`}>
+                              <span className={`w-1.5 h-1.5 rounded-full ${statusClasses.dot}`} />
+                              {statusClasses.label}
+                            </span>
+                          </div>
+
+                          <div className="space-y-1">
+                            <div className="text-xl sm:text-2xl font-black text-slate-900 font-mono tabular-nums tracking-tight">
+                              {displayBal}
+                            </div>
+                            <div className="flex items-center justify-between text-[11px] text-slate-500">
+                              <span>Warning: &lt; $5.00</span>
+                              <span className="font-semibold text-slate-600">USD ($)</span>
+                            </div>
+                          </div>
+                        </div>
+                      );
+                    })()}
+
+                    {/* 2. Utility Engine */}
+                    {(() => {
+                      const item = gatewayBalances?.utility;
+                      const status = item?.status || 'green';
+                      const statusClasses =
+                        status === 'green'
+                          ? { badge: 'bg-emerald-50 text-emerald-700 border-emerald-200', dot: 'bg-emerald-500', label: 'Sufficient Balance' }
+                          : status === 'amber'
+                            ? { badge: 'bg-amber-50 text-amber-700 border-amber-200', dot: 'bg-amber-500 animate-pulse', label: 'Warning: Low Balance (< ₦2k)' }
+                            : { badge: 'bg-rose-50 text-rose-700 border-rose-200', dot: 'bg-rose-500 animate-ping', label: 'Critical: Empty / Low' };
+                      const displayBal =
+                        item?.formatted ||
+                        (ownerProfitData?.providerBalances?.clubkonnect?.formatted || '₦0');
+
+                      return (
+                        <div className="rounded-2xl border border-slate-200/90 bg-slate-50/70 p-3.5 flex flex-col justify-between gap-3">
+                          <div className="flex items-start justify-between gap-2">
+                            <div className="flex items-center gap-2">
+                              <span className="w-7 h-7 rounded-lg bg-amber-100 text-amber-700 flex items-center justify-center shrink-0">
+                                <Zap className="w-3.5 h-3.5" />
+                              </span>
+                              <div>
+                                <div className="text-xs font-extrabold text-slate-900">Utility Engine</div>
+                                <div className="text-[10px] text-slate-500 font-medium">Clubkonnect Bills</div>
+                              </div>
+                            </div>
+                            <span className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[9.5px] font-bold border ${statusClasses.badge}`}>
+                              <span className={`w-1.5 h-1.5 rounded-full ${statusClasses.dot}`} />
+                              {statusClasses.label}
+                            </span>
+                          </div>
+
+                          <div className="space-y-1">
+                            <div className="text-xl sm:text-2xl font-black text-slate-900 font-mono tabular-nums tracking-tight">
+                              {displayBal}
+                            </div>
+                            <div className="flex items-center justify-between text-[11px] text-slate-500">
+                              <span>Warning: &lt; ₦2,000</span>
+                              <span className="font-semibold text-slate-600">NGN (₦)</span>
+                            </div>
+                          </div>
+                        </div>
+                      );
+                    })()}
+
+                    {/* 3. eSIM Engine */}
+                    {(() => {
+                      const item = gatewayBalances?.esim;
+                      const status = item?.status || 'green';
+                      const statusClasses =
+                        status === 'green'
+                          ? { badge: 'bg-emerald-50 text-emerald-700 border-emerald-200', dot: 'bg-emerald-500', label: 'Sufficient Balance' }
+                          : status === 'amber'
+                            ? { badge: 'bg-amber-50 text-amber-700 border-amber-200', dot: 'bg-amber-500 animate-pulse', label: 'Warning: Low Balance (< $10)' }
+                            : { badge: 'bg-rose-50 text-rose-700 border-rose-200', dot: 'bg-rose-500 animate-ping', label: 'Critical: Empty / Low' };
+                      const displayBal =
+                        item?.formatted ||
+                        (esimDiag?.configured && esimDiag.balanceFormatted ? esimDiag.balanceFormatted : '$0.00');
+
+                      return (
+                        <div className="rounded-2xl border border-slate-200/90 bg-slate-50/70 p-3.5 flex flex-col justify-between gap-3">
+                          <div className="flex items-start justify-between gap-2">
+                            <div className="flex items-center gap-2">
+                              <span className="w-7 h-7 rounded-lg bg-sky-100 text-sky-700 flex items-center justify-center shrink-0">
+                                <Globe className="w-3.5 h-3.5" />
+                              </span>
+                              <div>
+                                <div className="text-xs font-extrabold text-slate-900">eSIM Engine</div>
+                                <div className="text-[10px] text-slate-500 font-medium">eSIM Access Wholesale</div>
+                              </div>
+                            </div>
+                            <span className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[9.5px] font-bold border ${statusClasses.badge}`}>
+                              <span className={`w-1.5 h-1.5 rounded-full ${statusClasses.dot}`} />
+                              {statusClasses.label}
+                            </span>
+                          </div>
+
+                          <div className="space-y-1">
+                            <div className="text-xl sm:text-2xl font-black text-slate-900 font-mono tabular-nums tracking-tight">
+                              {displayBal}
+                            </div>
+                            <div className="flex items-center justify-between text-[11px] text-slate-500">
+                              <span>Warning: &lt; $10.00</span>
+                              <span className="font-semibold text-slate-600">USD ($)</span>
+                            </div>
+                          </div>
+                        </div>
+                      );
+                    })()}
+                  </div>
+
+                  {/* Low Balance Warning Banner if any engine is amber or red */}
+                  {((gatewayBalances?.sms?.status && gatewayBalances.sms.status !== 'green') ||
+                    (gatewayBalances?.utility?.status && gatewayBalances.utility.status !== 'green') ||
+                    (gatewayBalances?.esim?.status && gatewayBalances.esim.status !== 'green')) && (
+                    <div className="p-3 bg-amber-50 border border-amber-200 rounded-xl flex items-center justify-between gap-3">
+                      <div className="flex items-center gap-2 text-xs font-bold text-amber-900">
+                        <AlertCircle className="w-4 h-4 text-amber-600 shrink-0" />
+                        <span>
+                          Upstream wholesale balance is low. Automated alerts sent to Owner bell &amp; email. Please top up your reseller wallet to prevent customer order failures.
+                        </span>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={handleOpenOwnerTopUpModal}
+                        className="px-2.5 py-1 rounded-lg bg-amber-600 hover:bg-amber-700 text-white text-xs font-bold shrink-0 cursor-pointer"
+                      >
+                        Top Up Now
+                      </button>
+                    </div>
+                  )}
+                </section>
+              )}
 
               {/* Owner Read-Only Self-Serve Provider Activation Checklist */}
               {isOwner && (

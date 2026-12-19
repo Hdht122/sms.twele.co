@@ -1,12 +1,9 @@
 import { useCallback, useEffect, useState } from 'react';
 import {
   CheckCircle2,
-  Crown,
   Gift,
   Loader2,
-  Lock,
   Sparkles,
-  Trophy,
   X,
 } from 'lucide-react';
 import { authedFetchJson } from '../lib/authedFetch';
@@ -41,8 +38,6 @@ interface SanitizedTierSummary {
 
 interface CelebrationPayload {
   tierNumber: number;
-  tierName: string;
-  shortLabel: string;
   rewardNaira: number;
 }
 
@@ -59,7 +54,6 @@ export function MysteryMilestoneCard({
   const [isLoading, setIsLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [isClaiming, setIsClaiming] = useState(false);
-  const [justUnlockedLabel, setJustUnlockedLabel] = useState<string | null>(null);
   const [celebration, setCelebration] = useState<CelebrationPayload | null>(null);
 
   const fetchTierState = useCallback(async () => {
@@ -113,18 +107,14 @@ export function MysteryMilestoneCard({
       }
 
       const unlockedTierNum = data.tierNumber ?? tierState.tierNumber;
-      const unlockedShort = data.shortLabel || `Tier ${unlockedTierNum}`;
 
       if (typeof data.newBalanceKobo === 'number') {
         onRewardClaimed(data.newBalanceKobo);
       }
 
-      setJustUnlockedLabel(`${unlockedShort} Unlocked`);
       playOtpArrivalDing();
       setCelebration({
         tierNumber: unlockedTierNum,
-        tierName: data.tierName || tierState.tierName,
-        shortLabel: unlockedShort,
         rewardNaira: data.rewardNaira,
       });
     } catch (err) {
@@ -134,34 +124,21 @@ export function MysteryMilestoneCard({
     }
   };
 
-  const renderTierIcon = (tierNumber: 1 | 2 | 3, allClaimed: boolean) => {
-    if (allClaimed || tierNumber === 3) {
-      return <Crown className="w-5 h-5" />;
-    }
-    if (tierNumber === 2) {
-      return <Trophy className="w-5 h-5" />;
-    }
-    return <Gift className="w-5 h-5" />;
-  };
-
   if (isLoading) {
     return (
       <section
-        aria-label="Mystery Milestone"
-        className="bg-white border border-purple-100/90 shadow-sm rounded-3xl p-5 space-y-4 animate-pulse"
+        aria-label="Exclusive Mystery Reward"
+        className="bg-white border border-purple-100 shadow-sm rounded-3xl p-5 space-y-3.5 animate-pulse"
       >
-        <div className="flex items-center justify-between gap-3">
-          <div className="flex items-center gap-3">
-            <div className="w-11 h-11 rounded-2xl bg-purple-100" />
-            <div className="space-y-1.5">
-              <div className="h-2.5 w-24 rounded-full bg-purple-100" />
-              <div className="h-4 w-40 rounded-full bg-slate-200" />
-            </div>
+        <div className="flex items-center gap-3">
+          <div className="w-10 h-10 rounded-2xl bg-purple-100 shrink-0" />
+          <div className="space-y-1.5 min-w-0 flex-1">
+            <div className="h-4 w-44 rounded-full bg-slate-200" />
+            <div className="h-3 w-56 rounded-full bg-purple-50" />
           </div>
-          <div className="h-6 w-12 rounded-full bg-purple-100" />
         </div>
-        <div className="h-3.5 w-full rounded-full bg-purple-100" />
-        <div className="h-12 w-full rounded-full bg-slate-100" />
+        <div className="h-4 w-full rounded-full bg-purple-100" />
+        <div className="h-11 w-full rounded-full bg-slate-100" />
       </section>
     );
   }
@@ -169,16 +146,21 @@ export function MysteryMilestoneCard({
   if (loadError || !tierState) {
     return (
       <section
-        aria-label="Mystery Milestone"
-        className="bg-white border border-purple-100 shadow-sm rounded-3xl p-5 flex items-center justify-between gap-3"
+        aria-label="Exclusive Mystery Reward"
+        className="bg-white border border-purple-100 shadow-sm rounded-3xl p-4 sm:p-5 flex items-center justify-between gap-3"
       >
-        <div className="min-w-0">
-          <div className="text-[11px] font-bold uppercase tracking-wider text-[#7C3AED]">
-            Mystery Milestone
+        <div className="flex items-center gap-3 min-w-0">
+          <div className="w-10 h-10 rounded-2xl bg-[#F5F3FF] border border-purple-100 flex items-center justify-center text-[#7C3AED] shrink-0">
+            <Gift className="w-5 h-5" />
           </div>
-          <p className="text-xs text-slate-600 mt-0.5">
-            {loadError || 'Unable to load your milestone progress.'}
-          </p>
+          <div className="min-w-0">
+            <h3 className="text-sm font-bold text-slate-900 font-display truncate">
+              Exclusive Mystery Reward
+            </h3>
+            <p className="text-xs text-slate-500 truncate">
+              Fills automatically with every successful order
+            </p>
+          </div>
         </div>
         <button
           type="button"
@@ -186,7 +168,7 @@ export function MysteryMilestoneCard({
             setIsLoading(true);
             void fetchTierState();
           }}
-          className="min-h-[40px] px-4 py-2 text-xs font-bold text-[#7C3AED] bg-[#F5F3FF] hover:bg-purple-100 rounded-full cursor-pointer shrink-0 transition-colors"
+          className="min-h-[38px] px-3.5 py-1.5 text-xs font-bold text-[#7C3AED] bg-[#F5F3FF] hover:bg-purple-100 rounded-full cursor-pointer shrink-0 transition-colors"
         >
           Retry
         </button>
@@ -197,12 +179,11 @@ export function MysteryMilestoneCard({
   const progressClamped = Math.max(0, Math.min(100, Math.round(tierState.progressPercent)));
   const isReady = tierState.status === 'ready_to_unlock';
   const isAllClaimed = tierState.allTiersClaimed;
-  const claimedTiers = tierState.tiers.filter((t) => t.status === 'claimed');
 
   return (
     <>
       <section
-        aria-label="Mystery Milestone"
+        aria-label="Exclusive Mystery Reward"
         className="relative overflow-hidden bg-white border border-purple-100 shadow-sm rounded-3xl p-5 space-y-4"
       >
         {/* Subtle violet ambient top accent */}
@@ -211,82 +192,44 @@ export function MysteryMilestoneCard({
           className="pointer-events-none absolute -top-16 -right-12 w-44 h-44 rounded-full bg-purple-200/35 blur-3xl"
         />
 
-        {/* Header: Tier Identity + Clean Progress Percent */}
-        <div className="relative flex items-start justify-between gap-3">
-          <div className="flex items-center gap-3 min-w-0">
-            <div
-              className={`w-11 h-11 rounded-2xl flex items-center justify-center shrink-0 shadow-xs ${
-                isAllClaimed
-                  ? 'bg-emerald-50 text-emerald-600 border border-emerald-200/80'
-                  : isReady
-                  ? 'bg-gradient-to-br from-[#7C3AED] to-emerald-500 text-white shadow-purple-500/25'
-                  : 'bg-[#F5F3FF] text-[#7C3AED] border border-purple-100'
-              }`}
-            >
-              {renderTierIcon(tierState.tierNumber, isAllClaimed)}
-            </div>
-            <div className="min-w-0">
-              <div className="text-[11px] font-bold uppercase tracking-wider text-[#7C3AED]">
-                Mystery Milestone
-              </div>
-              <h2 className="text-base font-bold text-slate-900 font-display truncate">
-                {isAllClaimed ? 'All VIP Milestones Unlocked' : tierState.tierName}
-              </h2>
-            </div>
+        {/* Header: Clean purple gift icon with title & subtitle (Zero raw dev labels or percentages) */}
+        <div className="relative flex items-center gap-3">
+          <div className="w-10 h-10 rounded-2xl bg-[#F5F3FF] border border-purple-100 flex items-center justify-center text-[#7C3AED] shrink-0 shadow-xs">
+            <Gift className="w-5 h-5" />
           </div>
-
-          <div className="text-right shrink-0">
-            <div
-              className={`text-lg font-extrabold tabular-nums leading-tight ${
-                isAllClaimed || isReady ? 'text-emerald-600' : 'text-[#6D28D9]'
-              }`}
-            >
-              {progressClamped}%
-            </div>
-            <div className="text-[10px] font-semibold text-slate-400">
-              {isAllClaimed
-                ? 'Complete'
-                : isReady
-                ? 'Ready!'
-                : `Stage ${tierState.tierNumber} of ${tierState.totalTiers}`}
-            </div>
+          <div className="min-w-0 flex-1">
+            <h2 className="text-base font-bold text-slate-900 font-display leading-tight truncate">
+              Exclusive Mystery Reward
+            </h2>
+            <p className="text-xs text-slate-500 mt-0.5 truncate">
+              Fills automatically with every successful order
+            </p>
           </div>
         </div>
 
-        {/* Unlocked Tier Confirmation Strip (shown once any tier is claimed) */}
-        {(justUnlockedLabel || claimedTiers.length > 0) && (
-          <div className="relative flex flex-wrap items-center gap-2">
-            {claimedTiers.map((tier) => (
-              <div
-                key={tier.tierId}
-                className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-emerald-50 border border-emerald-200/80 text-emerald-700 text-[11px] font-bold"
-              >
-                <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
-                <span>{tier.shortLabel} Unlocked</span>
-              </div>
-            ))}
-          </div>
-        )}
-
-        {/* Animated Rounded Purple Progress Bar */}
-        <div className="relative space-y-2">
+        {/* Thick, smooth, pill-shaped purple gradient bar that animates as it fills (No percentage numbers) */}
+        <div className="relative">
           <div
             role="progressbar"
             aria-valuenow={progressClamped}
             aria-valuemin={0}
             aria-valuemax={100}
-            aria-label={`${tierState.tierName} progress`}
-            className="w-full h-3.5 rounded-full bg-purple-100/90 overflow-hidden p-0.5 shadow-inner"
+            aria-label="Exclusive Mystery Reward Progress"
+            className="w-full h-4 rounded-full bg-purple-100/90 overflow-hidden p-0.5 shadow-inner"
           >
             <div
               className={`h-full rounded-full transition-[width] duration-700 ease-out relative overflow-hidden ${
                 isAllClaimed
                   ? 'bg-gradient-to-r from-emerald-500 to-teal-500'
                   : isReady
-                  ? 'bg-gradient-to-r from-[#7C3AED] via-[#8B5CF6] to-emerald-500'
+                  ? 'bg-gradient-to-r from-[#7C3AED] via-[#8B5CF6] to-[#C084FC]'
                   : 'bg-gradient-to-r from-[#6D28D9] via-[#7C3AED] to-[#A855F7]'
               }`}
-              style={{ width: `${Math.max(progressClamped, progressClamped > 0 ? 4 : 0)}%` }}
+              style={{
+                width: isAllClaimed
+                  ? '100%'
+                  : `${Math.max(progressClamped, progressClamped > 0 ? 5 : 0)}%`,
+              }}
             >
               {progressClamped > 0 && !isAllClaimed && (
                 <span
@@ -296,31 +239,21 @@ export function MysteryMilestoneCard({
               )}
             </div>
           </div>
-
-          <div className="flex items-center justify-between text-[11px] text-slate-500">
-            <span>
-              {isAllClaimed
-                ? 'You have unlocked every mystery bonus tier!'
-                : isReady
-                ? 'Milestone reached! Tap below to reveal your cash bonus.'
-                : 'Complete successful orders to fill your mystery bar.'}
-            </span>
-          </div>
         </div>
 
-        {/* Status Pill Button Directly Below Progress Bar */}
+        {/* Status Pill / Unlock Button */}
         <div className="relative pt-0.5">
           {isAllClaimed ? (
-            <div className="w-full min-h-[48px] px-5 py-3 rounded-full bg-emerald-50 border border-emerald-200 text-emerald-700 text-sm font-bold flex items-center justify-center gap-2">
+            <div className="w-full min-h-[46px] px-5 py-2.5 rounded-full bg-emerald-50 border border-emerald-200 text-emerald-700 text-xs sm:text-sm font-bold flex items-center justify-center gap-2 select-none">
               <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
-              <span>Tier 3 Unlocked</span>
+              <span>All Mystery Rewards Unlocked!</span>
             </div>
           ) : isReady ? (
             <button
               type="button"
               onClick={() => void handleUnlockReward()}
               disabled={isClaiming}
-              className="w-full min-h-[48px] px-5 py-3 rounded-full bg-gradient-to-r from-[#7C3AED] via-[#6D28D9] to-emerald-500 hover:from-[#6D28D9] hover:to-emerald-600 text-white text-sm font-bold flex items-center justify-center gap-2 shadow-lg shadow-purple-500/25 animate-pulse hover:animate-none active:scale-[0.98] transition-all cursor-pointer disabled:opacity-70 disabled:animate-none"
+              className="w-full min-h-[48px] px-5 py-3 rounded-full bg-gradient-to-r from-[#7C3AED] via-[#6D28D9] to-[#9333EA] hover:from-[#6D28D9] hover:to-[#7E22CE] text-white text-sm font-bold flex items-center justify-center gap-2 shadow-lg shadow-purple-500/25 animate-pulse hover:animate-none active:scale-[0.98] transition-all cursor-pointer disabled:opacity-70 disabled:animate-none"
             >
               {isClaiming ? (
                 <>
@@ -328,32 +261,25 @@ export function MysteryMilestoneCard({
                   <span>Unlocking Reward...</span>
                 </>
               ) : (
-                <>
-                  <Sparkles className="w-4 h-4 shrink-0" />
-                  <span>Unlock Reward</span>
-                </>
+                <span>🎁 Tap to Unlock Reward</span>
               )}
             </button>
           ) : (
-            <button
-              type="button"
-              disabled
-              className="w-full min-h-[48px] px-5 py-3 rounded-full bg-slate-100 border border-slate-200/90 text-slate-400 text-sm font-semibold flex items-center justify-center gap-2 cursor-not-allowed"
-            >
-              <Lock className="w-4 h-4 shrink-0" />
-              <span>In Progress...</span>
-            </button>
+            <div className="w-full min-h-[44px] px-5 py-2.5 rounded-full bg-slate-50 border border-purple-100/80 text-slate-500 text-xs sm:text-sm font-semibold flex items-center justify-center gap-2 select-none">
+              <Sparkles className="w-3.5 h-3.5 text-[#7C3AED]/70 animate-pulse shrink-0" />
+              <span>Milestone in progress...</span>
+            </div>
           )}
         </div>
       </section>
 
-      {/* Clean Celebration Pop-Up Modal */}
+      {/* Celebratory Reward Modal */}
       {celebration && (
         <div
           className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-xs"
           role="dialog"
           aria-modal="true"
-          aria-label="Milestone Reward Unlocked"
+          aria-label="Mystery Reward Unlocked"
           onClick={() => setCelebration(null)}
         >
           <div
@@ -374,30 +300,25 @@ export function MysteryMilestoneCard({
               <X className="w-4 h-4" />
             </button>
 
-            <div className="relative mx-auto w-16 h-16 rounded-2xl bg-gradient-to-br from-[#7C3AED] to-emerald-500 text-white flex items-center justify-center shadow-lg shadow-purple-500/30">
+            <div className="relative mx-auto w-16 h-16 rounded-2xl bg-gradient-to-br from-[#7C3AED] to-[#9333EA] text-white flex items-center justify-center shadow-lg shadow-purple-500/30">
               <Gift className="w-8 h-8" />
             </div>
 
             <div className="relative space-y-2">
-              <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-emerald-50 border border-emerald-200 text-emerald-700 text-xs font-bold">
-                <CheckCircle2 className="w-3.5 h-3.5" />
-                <span>{celebration.shortLabel} Unlocked</span>
-              </div>
-
               <h3 className="text-xl font-extrabold text-slate-900 font-display leading-snug">
                 🎉 Congratulations!
               </h3>
 
               <p className="text-sm font-semibold text-slate-700 leading-relaxed">
-                You unlocked Tier {celebration.tierNumber}:{' '}
+                🎉 You unlocked a{' '}
                 <span className="text-emerald-600 font-extrabold">
                   ₦{celebration.rewardNaira.toLocaleString()}
                 </span>{' '}
-                added to your wallet!
+                cash bonus! Added to your wallet.
               </p>
 
               <p className="text-xs text-slate-500">
-                Your bonus credit is live in your wallet now and ready to spend on Twele SMS orders.
+                Your bonus credit is immediately available in your wallet to spend on any Twele SMS orders.
               </p>
             </div>
 
