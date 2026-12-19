@@ -1,5 +1,4 @@
 import { useEffect, useState } from 'react';
-import QRCode from 'qrcode';
 import {
   AlertTriangle,
   ArrowLeft,
@@ -150,11 +149,14 @@ export function FundWalletModal({
       return;
     }
     let cancelled = false;
-    QRCode.toDataURL(generatedDeposit.payAddress, {
-      width: 240,
-      margin: 2,
-      color: { dark: '#0f172a', light: '#ffffff' },
-    })
+    import('qrcode')
+      .then((mod) =>
+        mod.default.toDataURL(generatedDeposit.payAddress, {
+          width: 240,
+          margin: 2,
+          color: { dark: '#0f172a', light: '#ffffff' },
+        })
+      )
       .then((url) => {
         if (!cancelled) setCryptoQrDataUrl(url);
       })

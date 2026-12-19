@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
+import { Suspense, lazy, useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import { onAuthStateChanged, signOut, type User } from 'firebase/auth';
 import {
   collection,
@@ -19,31 +19,109 @@ import {
   Smartphone,
   X,
 } from 'lucide-react';
-import { ActiveNumberInbox } from './components/ActiveNumberInbox';
-import { AdminDashboardView } from './components/AdminDashboardView';
 import { AppBackground } from './components/AppBackground';
-import { BuyNumberHome } from './components/BuyNumberHome';
-import { DigitalServicesView, type DigitalServiceKind } from './components/DigitalServicesView';
-import { EmailOtpVerifyGate } from './components/EmailOtpVerifyGate';
-import { FundWalletModal } from './components/FundWalletModal';
-import { GetAppModal } from './components/GetAppModal';
+import type { DigitalServiceKind } from './components/DigitalServicesView';
 import { LaunchSplashScreen } from './components/LaunchSplashScreen';
 import { LoginPortal } from './components/LoginPortal';
 import { OfflineIndicator } from './components/OfflineIndicator';
-import { OrderHistoryView } from './components/OrderHistoryView';
-import { OwnerTotpSetupModal } from './components/OwnerTotpSetupModal';
-import {
-  OwnerTotpVerifyGate,
-  type OwnerTotpStatusSnapshot,
-} from './components/OwnerTotpVerifyGate';
+import type { OwnerTotpStatusSnapshot } from './components/OwnerTotpVerifyGate';
 import { PlusVerifyHome } from './components/PlusVerifyHome';
-import { ProfileView } from './components/ProfileView';
 import { PullToRefresh } from './components/PullToRefresh';
-import { SideDrawerMenu } from './components/SideDrawerMenu';
-import { StaffInvitePortal } from './components/StaffInvitePortal';
-import { SupportView } from './components/SupportView';
-import { TutorialView } from './components/TutorialView';
 import { UserAvatar } from './components/UserAvatar';
+
+const ActiveNumberInbox = lazy(() =>
+  import('./components/ActiveNumberInbox').then((m) => ({ default: m.ActiveNumberInbox }))
+);
+const AdminDashboardView = lazy(() =>
+  import('./components/AdminDashboardView').then((m) => ({ default: m.AdminDashboardView }))
+);
+const BuyNumberHome = lazy(() =>
+  import('./components/BuyNumberHome').then((m) => ({ default: m.BuyNumberHome }))
+);
+const DigitalServicesView = lazy(() =>
+  import('./components/DigitalServicesView').then((m) => ({ default: m.DigitalServicesView }))
+);
+const EmailOtpVerifyGate = lazy(() =>
+  import('./components/EmailOtpVerifyGate').then((m) => ({ default: m.EmailOtpVerifyGate }))
+);
+const FundWalletModal = lazy(() =>
+  import('./components/FundWalletModal').then((m) => ({ default: m.FundWalletModal }))
+);
+const GetAppModal = lazy(() =>
+  import('./components/GetAppModal').then((m) => ({ default: m.GetAppModal }))
+);
+const OrderHistoryView = lazy(() =>
+  import('./components/OrderHistoryView').then((m) => ({ default: m.OrderHistoryView }))
+);
+const OwnerTotpSetupModal = lazy(() =>
+  import('./components/OwnerTotpSetupModal').then((m) => ({ default: m.OwnerTotpSetupModal }))
+);
+const OwnerTotpVerifyGate = lazy(() =>
+  import('./components/OwnerTotpVerifyGate').then((m) => ({ default: m.OwnerTotpVerifyGate }))
+);
+const ProfileView = lazy(() =>
+  import('./components/ProfileView').then((m) => ({ default: m.ProfileView }))
+);
+const SideDrawerMenu = lazy(() =>
+  import('./components/SideDrawerMenu').then((m) => ({ default: m.SideDrawerMenu }))
+);
+const StaffInvitePortal = lazy(() =>
+  import('./components/StaffInvitePortal').then((m) => ({ default: m.StaffInvitePortal }))
+);
+const SupportView = lazy(() =>
+  import('./components/SupportView').then((m) => ({ default: m.SupportView }))
+);
+const TutorialView = lazy(() =>
+  import('./components/TutorialView').then((m) => ({ default: m.TutorialView }))
+);
+
+const CACHED_PROFILE_KEY = 'twelesms_profile_cache_v1';
+
+function readCachedUserProfile(uid: string): UserProfile | null {
+  if (typeof window === 'undefined') return null;
+  try {
+    const raw = localStorage.getItem(CACHED_PROFILE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as Partial<UserProfile>;
+    if (parsed && parsed.uid === uid && typeof parsed.email === 'string') {
+      return {
+        uid: parsed.uid,
+        email: parsed.email,
+        displayName: String(parsed.displayName || 'Account User'),
+        username: String(parsed.username || ''),
+        photoURL: parsed.photoURL ?? null,
+        balanceCents: Number(parsed.balanceCents ?? 0),
+        createdAt: String(parsed.createdAt || new Date().toISOString()),
+        updatedAt: String(parsed.updatedAt || new Date().toISOString()),
+      };
+    }
+  } catch {
+    // Ignore cache errors
+  }
+  return null;
+}
+
+function writeCachedUserProfile(profile: UserProfile | null): void {
+  if (typeof window === 'undefined') return;
+  try {
+    if (!profile) {
+      localStorage.removeItem(CACHED_PROFILE_KEY);
+    } else {
+      localStorage.setItem(CACHED_PROFILE_KEY, JSON.stringify(profile));
+    }
+  } catch {
+    // Ignore storage quota errors
+  }
+}
+
+const LazyFallback = (
+  <div className="w-full min-h-[240px] flex items-center justify-center py-12">
+    <div
+      aria-label="Loading view"
+      className="w-7 h-7 rounded-full border-[3px] border-purple-100 border-t-[#7C3AED] animate-spin"
+    />
+  </div>
+);
 import { usePWAInstall } from './hooks/usePWAInstall';
 import { auth, db } from './firebase';
 import { authedFetchJson } from './lib/authedFetch';
@@ -229,12 +307,12 @@ export default function App() {
     ordersRef.current = orders;
   }, [orders]);
 
-  // Brief 1.2s branded purple launch splash timer ONLY when launched from Home Screen app icon
+  // Fast 250ms branded purple launch splash handoff ONLY when launched from Home Screen app icon
   useEffect(() => {
     if (!isStandalonePwa) return;
     const timer = window.setTimeout(() => {
       setSplashMinElapsed(true);
-    }, 1200);
+    }, 250);
     return () => window.clearTimeout(timer);
   }, [isStandalonePwa]);
 
@@ -323,17 +401,22 @@ export default function App() {
         return null;
       };
 
-      const [profile, clientRole, totpSnap] = await Promise.all([
+      const [profile, serverRole, totpSnap] = await Promise.all([
         ensureUserProfile(nextUser),
-        getUserAdminRole(nextUser),
+        fetchServerRole(),
         fetchOwnerStatus(),
       ]);
-      const role = clientRole ?? (await fetchServerRole());
+      const role: AdminRole | null = isOwnerAcct
+        ? 'owner'
+        : serverRole ?? (await getUserAdminRole(nextUser).catch(() => null));
       setOwnerTotpStatus(totpSnap);
       if (totpSnap?.sessionTotpVerified || totpSnap?.adminReady === false) {
         setIsOwnerTotpVerified(true);
       }
       setUserProfile(profile);
+      if (!isOwnerAcct && !role) {
+        writeCachedUserProfile(profile);
+      }
       setAdminRole(role);
       if (role) {
         setActiveTab('admin');
@@ -355,6 +438,7 @@ export default function App() {
       setUser(nextUser);
       setIsEmailVerified(Boolean(nextUser?.emailVerified));
       if (!nextUser) {
+        writeCachedUserProfile(null);
         setUserProfile(null);
         setAdminRole(null);
         setIsUserOtpVerified(false);
@@ -407,6 +491,15 @@ export default function App() {
         setIsOwnerTotpVerified(!isOwnerAcct);
         setIsStaffOtpVerified(false);
         setIsUserOtpVerified(false);
+      }
+
+      // Instant returning-customer hydration from local cache while live profile syncs in background
+      if (!isOwnerAcct) {
+        const cached = readCachedUserProfile(nextUser.uid);
+        if (cached) {
+          setUserProfile(cached);
+          setAuthReady(true);
+        }
       }
 
       await loadUserSession(nextUser);
@@ -733,18 +826,14 @@ export default function App() {
   }, []);
 
   const handlePullToRefresh = useCallback(async () => {
-    const [creditedNaira] = await Promise.all([
+    await Promise.all([
       syncPendingPaystackDeposits({ silent: true }),
       refreshServiceAvailability(),
     ]);
     await refreshCustomerWorkspace();
-    if (creditedNaira <= 0) {
-      showToast('Balance, deposits & orders updated');
-    }
   }, [
     refreshCustomerWorkspace,
     refreshServiceAvailability,
-    showToast,
     syncPendingPaystackDeposits,
   ]);
 
@@ -1640,10 +1729,10 @@ export default function App() {
   };
 
   const withLaunchSplash = (content: ReactNode) => (
-    <>
+    <Suspense fallback={LazyFallback}>
       {content}
       {showLaunchSplash && <LaunchSplashScreen isExiting={isSplashExiting} />}
-    </>
+    </Suspense>
   );
 
   if (!isBootSettled) {
@@ -2123,6 +2212,7 @@ export default function App() {
 
       {/* Main Content */}
       <main className="relative z-10 flex-1 w-full min-w-0 overflow-x-hidden">
+        <Suspense fallback={LazyFallback}>
 
         {activeTab === 'home' && homeSection === 'dashboard' && (
           <PlusVerifyHome
@@ -2283,12 +2373,13 @@ export default function App() {
           />
         )}
 
+        </Suspense>
       </main>
 
       {/* Bottom Navigation Bar (Home, Buy Numbers, History, Active Inbox) */}
       <nav
         aria-label="Bottom navigation"
-        className="fixed bottom-0 inset-x-0 z-30 bg-white pb-[env(safe-area-inset-bottom)] border-t border-purple-100/80 shadow-lg"
+        className="fixed bottom-0 inset-x-0 z-30 bg-white/95 backdrop-blur-md border-t border-purple-100/80 shadow-lg"
       >
         <div className="max-w-xl mx-auto grid grid-cols-4 h-16">
           {(
@@ -2362,35 +2453,39 @@ export default function App() {
       </nav>
 
       {/* Slide-out 3-Line Menu Drawer */}
-      <SideDrawerMenu
-        isOpen={isDrawerOpen}
-        activeNumbersCount={activeNumbersCount}
-        showGetApp={!isPwaInstalled}
-        isOwner={isOwnerEmailMatch}
-        serviceAvailability={serviceAvailability}
-        onClose={() => setIsDrawerOpen(false)}
-        onGoHome={() => navigateHomeSection('dashboard')}
-        onGoBuyNumber={() => setActiveTab('buy-numbers')}
-        onOpenRent30Day={() => {
-          setOpenedFromHistory(false);
-          setInboxInitialSubTab('rent');
-          navigateHomeSection('inbox');
-        }}
-        onOpenActiveInbox={() => {
-          setOpenedFromHistory(false);
-          setInboxInitialSubTab('active');
-          navigateHomeSection('inbox');
-        }}
-        onGoHistory={() => {
-          void refreshCustomerWorkspace();
-          setActiveTab('history');
-        }}
-        onGoTutorial={() => setActiveTab('tutorial')}
-        onGoSupport={() => setActiveTab('support')}
-        onGoProfile={() => setActiveTab('profile')}
-        onOpenDigitalService={openDigitalService}
-        onGetApp={() => void handleOpenGetApp()}
-      />
+      {isDrawerOpen && (
+        <Suspense fallback={null}>
+          <SideDrawerMenu
+            isOpen={isDrawerOpen}
+            activeNumbersCount={activeNumbersCount}
+            showGetApp={!isPwaInstalled}
+            isOwner={isOwnerEmailMatch}
+            serviceAvailability={serviceAvailability}
+            onClose={() => setIsDrawerOpen(false)}
+            onGoHome={() => navigateHomeSection('dashboard')}
+            onGoBuyNumber={() => setActiveTab('buy-numbers')}
+            onOpenRent30Day={() => {
+              setOpenedFromHistory(false);
+              setInboxInitialSubTab('rent');
+              navigateHomeSection('inbox');
+            }}
+            onOpenActiveInbox={() => {
+              setOpenedFromHistory(false);
+              setInboxInitialSubTab('active');
+              navigateHomeSection('inbox');
+            }}
+            onGoHistory={() => {
+              void refreshCustomerWorkspace();
+              setActiveTab('history');
+            }}
+            onGoTutorial={() => setActiveTab('tutorial')}
+            onGoSupport={() => setActiveTab('support')}
+            onGoProfile={() => setActiveTab('profile')}
+            onOpenDigitalService={openDigitalService}
+            onGetApp={() => void handleOpenGetApp()}
+          />
+        </Suspense>
+      )}
 
       {/* Toast Notification */}
       {toastMessage && (
@@ -2400,43 +2495,53 @@ export default function App() {
         </div>
       )}
 
-      <FundWalletModal
-        isOpen={isFundModalOpen}
-        userName={userProfile.displayName}
-        currentBalanceKobo={userProfile.balanceCents}
-        bankName={platformSettings.bankName}
-        exchangeRateNgn={platformSettings.exchangeRateNgn}
-        onClose={() => setIsFundModalOpen(false)}
-        onGoSupport={() => setActiveTab('support')}
-        onDepositActivity={() => void refreshCustomerWorkspace()}
-      />
+      {isFundModalOpen && (
+        <Suspense fallback={null}>
+          <FundWalletModal
+            isOpen={isFundModalOpen}
+            userName={userProfile.displayName}
+            currentBalanceKobo={userProfile.balanceCents}
+            bankName={platformSettings.bankName}
+            exchangeRateNgn={platformSettings.exchangeRateNgn}
+            onClose={() => setIsFundModalOpen(false)}
+            onGoSupport={() => setActiveTab('support')}
+            onDepositActivity={() => void refreshCustomerWorkspace()}
+          />
+        </Suspense>
+      )}
 
-      <GetAppModal
-        isOpen={isGetAppModalOpen}
-        isInstallable={isPwaInstallable}
-        isInstalled={isPwaInstalled}
-        detectedPlatform={pwaPlatform}
-        onInstallPrompt={async () => {
-          const accepted = await promptPwaInstall();
-          if (accepted) {
-            showToast('TweleSMS added to your Home Screen!');
-          }
-          return accepted;
-        }}
-        onClose={() => setIsGetAppModalOpen(false)}
-      />
+      {isGetAppModalOpen && (
+        <Suspense fallback={null}>
+          <GetAppModal
+            isOpen={isGetAppModalOpen}
+            isInstallable={isPwaInstallable}
+            isInstalled={isPwaInstalled}
+            detectedPlatform={pwaPlatform}
+            onInstallPrompt={async () => {
+              const accepted = await promptPwaInstall();
+              if (accepted) {
+                showToast('TweleSMS added to your Home Screen!');
+              }
+              return accepted;
+            }}
+            onClose={() => setIsGetAppModalOpen(false)}
+          />
+        </Suspense>
+      )}
 
       <OfflineIndicator />
 
       {isOwnerTotpModalOpen && adminRole === 'owner' && (
-        <OwnerTotpSetupModal
-          user={user}
-          onComplete={async () => {
-            setIsOwnerTotpModalOpen(false);
-            await handleOwnerTotpVerified();
-          }}
-          onClose={() => setIsOwnerTotpModalOpen(false)}
-        />
+        <Suspense fallback={null}>
+          <OwnerTotpSetupModal
+            user={user}
+            onComplete={async () => {
+              setIsOwnerTotpModalOpen(false);
+              await handleOwnerTotpVerified();
+            }}
+            onClose={() => setIsOwnerTotpModalOpen(false)}
+          />
+        </Suspense>
       )}
 
       {showLaunchSplash && <LaunchSplashScreen isExiting={isSplashExiting} />}

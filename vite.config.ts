@@ -35,7 +35,7 @@ export default defineConfig(() => {
               handler: 'NetworkFirst',
               options: {
                 cacheName: 'html-navigation-cache',
-                networkTimeoutSeconds: 3,
+                networkTimeoutSeconds: 1.5,
                 expiration: {
                   maxEntries: 5,
                   maxAgeSeconds: 60 * 60 * 24,

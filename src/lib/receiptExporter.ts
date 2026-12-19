@@ -1,5 +1,3 @@
-import { jsPDF } from 'jspdf';
-
 export interface ExportableReceiptRow {
   label: string;
   value: string;
@@ -531,6 +529,7 @@ export async function exportAndShareReceipt(
     mimeType = 'image/png';
   } else {
     // Proportional single-page non-editable PDF matching the official receipt aspect ratio
+    const { jsPDF } = await import('jspdf');
     const pdfWidthPt = 420;
     const pdfHeightPt = Math.round((canvas.height / canvas.width) * pdfWidthPt);
     const pdf = new jsPDF({
