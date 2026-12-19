@@ -187,9 +187,17 @@ export default function App() {
   const [isStaffOtpVerified, setIsStaffOtpVerified] = useState<boolean>(false);
   const [isOwnerTotpModalOpen, setIsOwnerTotpModalOpen] = useState<boolean>(false);
   const [isBiometricLaunchLocked, setIsBiometricLaunchLocked] = useState<boolean>(false);
-  const [showLaunchSplash, setShowLaunchSplash] = useState<boolean>(true);
+  const [isStandalonePwa] = useState<boolean>(() => {
+    if (typeof window === 'undefined') return false;
+    const navWithStandalone = window.navigator as Navigator & { standalone?: boolean };
+    return (
+      Boolean(window.matchMedia?.('(display-mode: standalone)').matches) ||
+      navWithStandalone.standalone === true
+    );
+  });
+  const [showLaunchSplash, setShowLaunchSplash] = useState<boolean>(() => isStandalonePwa);
   const [isSplashExiting, setIsSplashExiting] = useState<boolean>(false);
-  const [splashMinElapsed, setSplashMinElapsed] = useState<boolean>(false);
+  const [splashMinElapsed, setSplashMinElapsed] = useState<boolean>(() => !isStandalonePwa);
   const [sessionExpiredNotice, setSessionExpiredNotice] = useState<string | null>(null);
   const appHiddenAtMsRef = useRef<number | null>(null);
   const [pendingStaffInvite, setPendingStaffInvite] = useState<{
@@ -221,13 +229,14 @@ export default function App() {
     ordersRef.current = orders;
   }, [orders]);
 
-  // Brief 1.2s branded purple launch splash timer on initial app open
+  // Brief 1.2s branded purple launch splash timer ONLY when launched from Home Screen app icon
   useEffect(() => {
+    if (!isStandalonePwa) return;
     const timer = window.setTimeout(() => {
       setSplashMinElapsed(true);
     }, 1200);
     return () => window.clearTimeout(timer);
-  }, []);
+  }, [isStandalonePwa]);
 
   const isBootSettled = authReady && (!user || Boolean(userProfile) || Boolean(profileLoadError));
 
@@ -239,6 +248,18 @@ export default function App() {
     }, 220);
     return () => window.clearTimeout(fadeTimer);
   }, [isBootSettled, showLaunchSplash, splashMinElapsed]);
+
+  // Keep purple document chrome ONLY during standalone Home Screen PWA cold launch,
+  // restoring clean white browser/safe-area chrome immediately when the app UI appears.
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const usePurpleLaunchChrome = isStandalonePwa && showLaunchSplash && !isSplashExiting;
+    document.documentElement.classList.toggle('pwa-launching', usePurpleLaunchChrome);
+    const themeMeta = document.querySelector('meta[name="theme-color"]');
+    if (themeMeta) {
+      themeMeta.setAttribute('content', usePurpleLaunchChrome ? '#743DE3' : '#ffffff');
+    }
+  }, [isStandalonePwa, showLaunchSplash, isSplashExiting]);
 
   const showToast = useCallback((msg: string) => {
     setToastMessage(msg);
@@ -1626,7 +1647,17 @@ export default function App() {
   );
 
   if (!isBootSettled) {
-    return <LaunchSplashScreen isExiting={false} />;
+    if (showLaunchSplash) {
+      return <LaunchSplashScreen isExiting={false} />;
+    }
+    return (
+      <div className="min-h-screen w-full bg-white flex items-center justify-center">
+        <div
+          aria-label="Loading Twele SMS"
+          className="w-8 h-8 rounded-full border-[3px] border-purple-100 border-t-[#7C3AED] animate-spin"
+        />
+      </div>
+    );
   }
 
   if (pendingStaffInvite) {
@@ -1929,8 +1960,8 @@ export default function App() {
     <div className="relative min-h-screen w-full max-w-full overflow-x-clip flex flex-col bg-[#F7F6FB] text-slate-900">
       <AppBackground />
       {/* Permanent Locked Top Header (fixed so it never scrolls away on iOS Safari / PWA) */}
-      <header className="fixed top-0 left-0 right-0 z-30 pt-[env(safe-area-inset-top)] bg-white/92 backdrop-blur-md border-b border-purple-100/80 shadow-[0_1px_10px_rgba(124,58,237,0.05)]">
-        <div className="max-w-xl mx-auto px-4 py-3 relative">
+      <header className="fixed top-0 left-0 right-0 z-30 pt-[env(safe-area-inset-top)] bg-white/95 backdrop-blur-md border-b border-purple-100/80 shadow-[0_1px_10px_rgba(124,58,237,0.05)]">
+        <div className="max-w-xl mx-auto px-4 pt-1.5 pb-2 relative">
           <div className="flex items-center justify-between gap-2">
             <button
               type="button"
@@ -2081,7 +2112,7 @@ export default function App() {
 
       {/* Safe-area + fixed header spacer so scrollable content starts cleanly underneath */}
       <div aria-hidden="true" className="shrink-0 pt-[env(safe-area-inset-top)]">
-        <div className="h-[64px]" />
+        <div className="h-[54px]" />
       </div>
 
       {/* Mobile Pull-to-Refresh (syncs pending deposits, balance, and orders) */}
@@ -2257,7 +2288,7 @@ export default function App() {
       {/* Bottom Navigation Bar (Home, Buy Numbers, History, Active Inbox) */}
       <nav
         aria-label="Bottom navigation"
-        className="fixed bottom-0 inset-x-0 z-30 bg-white/95 backdrop-blur-md border-t border-purple-100/80 shadow-lg"
+        className="fixed bottom-0 inset-x-0 z-30 bg-white pb-[env(safe-area-inset-bottom)] border-t border-purple-100/80 shadow-lg"
       >
         <div className="max-w-xl mx-auto grid grid-cols-4 h-16">
           {(

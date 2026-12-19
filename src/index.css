@@ -15,12 +15,18 @@
     overflow-x: clip;
     overscroll-behavior-x: none;
     overscroll-behavior-y: contain;
-    background-color: #743DE3;
+    background-color: #ffffff;
     -webkit-text-size-adjust: 100%;
     -webkit-user-select: none;
     user-select: none;
     -webkit-touch-callout: none;
     -webkit-tap-highlight-color: transparent;
+  }
+
+  html.pwa-launching,
+  html.pwa-launching body,
+  html.pwa-launching #root {
+    background-color: #743DE3;
   }
 
   html {
