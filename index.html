@@ -98,21 +98,109 @@
     </noscript>
   </head>
   <body class="bg-[#5b11ed] text-slate-900 antialiased overflow-x-clip selection:bg-purple-500/20 selection:text-slate-900">
-    <div id="root" style="min-height:100dvh;background-color:#5b11ed;"></div>
+    <div id="root" style="min-height:100dvh;background-color:#5b11ed;">
+      <div
+        id="twele-initial-boot"
+        style="min-height:100dvh;width:100%;background-color:#5b11ed;color:#ffffff;display:flex;flex-direction:column;align-items:center;justify-content:space-between;padding:max(24px,env(safe-area-inset-top)) 24px max(32px,env(safe-area-inset-bottom));box-sizing:border-box;font-family:-apple-system,BlinkMacSystemFont,'Plus Jakarta Sans',sans-serif;text-align:center;"
+      >
+        <div style="height:32px;"></div>
+        <div style="display:flex;flex-direction:column;align-items:center;gap:16px;">
+          <img
+            src="/pwa-192x192.png"
+            alt="Twele"
+            width="112"
+            height="112"
+            style="width:112px;height:112px;border-radius:26px;object-fit:contain;box-shadow:0 20px 45px rgba(15,5,45,0.45);"
+          />
+          <button
+            id="twele-boot-retry"
+            type="button"
+            onclick="window.__tweleForceReload && window.__tweleForceReload()"
+            style="display:none;margin-top:8px;padding:10px 20px;border-radius:9999px;border:1px solid rgba(255,255,255,0.35);background:rgba(255,255,255,0.16);color:#ffffff;font-size:13px;font-weight:700;cursor:pointer;"
+          >
+            Tap to Refresh Twele
+          </button>
+        </div>
+        <div style="display:flex;flex-direction:column;align-items:center;gap:6px;max-width:300px;padding-bottom:16px;">
+          <div style="font-size:28px;font-weight:800;letter-spacing:-0.02em;line-height:1.1;">Twele</div>
+          <div style="font-size:13px;font-weight:500;color:rgba(243,232,255,0.95);line-height:1.35;">
+            Virtual Numbers, Cheap Data, Bills &amp; Social Boost
+          </div>
+        </div>
+      </div>
+    </div>
     <script>
-      window.addEventListener('vite:preloadError', function () {
-        try {
-          if (sessionStorage.getItem('twele_sw_reload_once') === '1') return;
-          sessionStorage.setItem('twele_sw_reload_once', '1');
-          if ('serviceWorker' in navigator) {
-            navigator.serviceWorker.getRegistrations().then(function (regs) {
-              return Promise.all(regs.map(function (r) { return r.unregister(); }));
-            }).finally(function () { window.location.reload(); });
-            return;
+      (function () {
+        var RECOVERY_KEY = 'twele_sw_reload_once_v2';
+        function purgeCachesAndReload(force) {
+          try {
+            if (!force && sessionStorage.getItem(RECOVERY_KEY) === '1') {
+              var retryBtn = document.getElementById('twele-boot-retry');
+              if (retryBtn) retryBtn.style.display = 'inline-block';
+              return;
+            }
+            sessionStorage.setItem(RECOVERY_KEY, '1');
+            var tasks = [];
+            if ('serviceWorker' in navigator && navigator.serviceWorker.getRegistrations) {
+              tasks.push(
+                navigator.serviceWorker.getRegistrations().then(function (regs) {
+                  return Promise.all(regs.map(function (r) { return r.unregister(); }));
+                })
+              );
+            }
+            if ('caches' in window && caches.keys) {
+              tasks.push(
+                caches.keys().then(function (keys) {
+                  return Promise.all(keys.map(function (k) { return caches.delete(k); }));
+                })
+              );
+            }
+            Promise.all(tasks).finally(function () {
+              try {
+                var url = new URL(window.location.href);
+                url.searchParams.set('_r', String(Date.now()));
+                window.location.replace(url.toString());
+              } catch (e) {
+                window.location.reload();
+              }
+            });
+          } catch (e) {
+            window.location.reload();
           }
-          window.location.reload();
-        } catch (e) {}
-      });
+        }
+        window.__tweleForceReload = function () {
+          purgeCachesAndReload(true);
+        };
+        window.addEventListener('vite:preloadError', function () {
+          purgeCachesAndReload(false);
+        });
+        // Catch broken module script or CSS chunk loads (e.g. stale SW HTML after deploy)
+        window.addEventListener(
+          'error',
+          function (evt) {
+            var target = evt && evt.target;
+            if (target && (target.tagName === 'SCRIPT' || target.tagName === 'LINK')) {
+              var src = target.src || target.href || '';
+              if (src.indexOf('/assets/') !== -1) {
+                purgeCachesAndReload(false);
+              }
+            }
+          },
+          true
+        );
+        // Boot watchdog: if React hasn't mounted after 6s, auto-heal stale caches once; after 8s show manual refresh button
+        window.setTimeout(function () {
+          if (!window.__TWELE_BOOTED__) {
+            purgeCachesAndReload(false);
+          }
+        }, 6000);
+        window.setTimeout(function () {
+          if (!window.__TWELE_BOOTED__) {
+            var retryBtn = document.getElementById('twele-boot-retry');
+            if (retryBtn) retryBtn.style.display = 'inline-block';
+          }
+        }, 8500);
+      })();
     </script>
     <script type="module" crossorigin="anonymous" src="/src/main.tsx"></script>
   </body>

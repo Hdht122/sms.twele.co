@@ -26,11 +26,45 @@ export default defineConfig(() => {
           skipWaiting: true,
           clientsClaim: true,
           maximumFileSizeToCacheInBytes: 5 * 1024 * 1024,
-          globPatterns: ['**/*.{js,css,html,ico,png,svg,woff,woff2}'],
-          globIgnores: ['splash/**'],
-          navigateFallback: '/index.html',
-          navigateFallbackDenylist: [/^\/api\//, /^\/webhooks\//, /^\/healthz$/],
+          // Precache ONLY the 6 lightweight brand icons & manifest from includeAssets (never 60+ lazy JS chunks)
+          globPatterns: [],
+          navigateFallback: null,
           runtimeCaching: [
+            {
+              // Always prefer fresh HTML after a deploy; fall back to cached shell if network is slow/offline
+              urlPattern: ({ request, url }) =>
+                request.mode === 'navigate' &&
+                !url.pathname.startsWith('/api/') &&
+                !url.pathname.startsWith('/webhooks/') &&
+                url.pathname !== '/healthz',
+              handler: 'NetworkFirst',
+              options: {
+                cacheName: 'twele-html-nav-v2',
+                networkTimeoutSeconds: 3,
+                expiration: {
+                  maxEntries: 5,
+                  maxAgeSeconds: 60 * 60 * 24 * 7,
+                },
+                cacheableResponse: {
+                  statuses: [200],
+                },
+              },
+            },
+            {
+              // Cache hashed JS/CSS chunks on demand (never caches 404s)
+              urlPattern: ({ url }) => url.pathname.startsWith('/assets/'),
+              handler: 'StaleWhileRevalidate',
+              options: {
+                cacheName: 'twele-assets-v2',
+                expiration: {
+                  maxEntries: 60,
+                  maxAgeSeconds: 60 * 60 * 24 * 30,
+                },
+                cacheableResponse: {
+                  statuses: [200],
+                },
+              },
+            },
             {
               urlPattern: /\/splash\/apple-splash-.*\.png$/i,
               handler: 'CacheFirst',

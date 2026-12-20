@@ -359,9 +359,13 @@ export default function App() {
         if (!isOwnerAcct) return null;
         try {
           const token = await nextUser.getIdToken();
+          const timeoutSignal =
+            typeof AbortSignal !== 'undefined' && typeof AbortSignal.timeout === 'function'
+              ? AbortSignal.timeout(6000)
+              : undefined;
           const res = await fetch('/api/auth/owner/totp-status', {
             headers: { Authorization: `Bearer ${token}` },
-            signal: AbortSignal.timeout(6000),
+            ...(timeoutSignal ? { signal: timeoutSignal } : {}),
           });
           const data = (await res.json().catch(() => ({}))) as {
             ok?: boolean;
@@ -386,9 +390,13 @@ export default function App() {
         if (isOwnerAcct) return null;
         try {
           const token = await nextUser.getIdToken();
+          const timeoutSignal =
+            typeof AbortSignal !== 'undefined' && typeof AbortSignal.timeout === 'function'
+              ? AbortSignal.timeout(6000)
+              : undefined;
           const res = await fetch('/api/auth/session-role', {
             headers: { Authorization: `Bearer ${token}` },
-            signal: AbortSignal.timeout(6000),
+            ...(timeoutSignal ? { signal: timeoutSignal } : {}),
           });
           const data = (await res.json().catch(() => ({}))) as {
             ok?: boolean;

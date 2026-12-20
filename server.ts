@@ -6892,18 +6892,43 @@ async function startServer() {
     app.use(vite.middlewares);
   } else {
     const distDir = path.resolve(process.cwd(), 'dist');
+    const staticAssetExtRegex = /\.(?:js|mjs|cjs|css|map|json|png|jpe?g|gif|svg|ico|webp|avif|woff2?|ttf|eot|txt|xml|webmanifest)$/i;
     app.use(
       express.static(distDir, {
         setHeaders(res, filePath) {
-          if (filePath.endsWith('index.html') || filePath.endsWith('sw.js')) {
+          const baseName = path.basename(filePath);
+          if (
+            baseName === 'index.html' ||
+            baseName === 'sw.js' ||
+            baseName === 'manifest.json' ||
+            baseName.startsWith('workbox-')
+          ) {
             res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
+          } else if (filePath.includes(`${path.sep}assets${path.sep}`)) {
+            res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
           }
         },
       })
     );
     app.use((req, res, next) => {
-      if ((req.method !== 'GET' && req.method !== 'HEAD') || req.path.startsWith('/api/')) {
+      if (
+        (req.method !== 'GET' && req.method !== 'HEAD') ||
+        req.path.startsWith('/api/') ||
+        req.path.startsWith('/webhooks/') ||
+        req.path === '/healthz'
+      ) {
         next();
+        return;
+      }
+      // Never serve index.html for missing hashed chunks or static files —
+      // returning 200 text/html for a missing .js file causes Safari module MIME errors & blank screens.
+      if (
+        req.path.startsWith('/assets/') ||
+        req.path.startsWith('/splash/') ||
+        staticAssetExtRegex.test(req.path)
+      ) {
+        res.setHeader('Cache-Control', 'no-store');
+        res.status(404).type('text/plain').send('Asset not found');
         return;
       }
       res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
