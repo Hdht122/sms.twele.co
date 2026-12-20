@@ -1286,7 +1286,7 @@ export default function App() {
       });
       if (liveOrder.mode !== 'live' || !liveOrder.phoneNumber || !liveOrder.providerOrderId) {
         throw new Error(
-          'Live SMS number provider (SMSPool) is not connected yet. Your wallet was not charged.'
+          'This verification service is temporarily unavailable. Your wallet was not charged.'
         );
       }
       provider = liveOrder.provider;

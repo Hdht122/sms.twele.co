@@ -54,7 +54,7 @@ export interface ProviderHealthEntry {
 
 export interface ProviderLowFundsAlert {
   id: string;
-  provider: 'smspool' | 'clubkonnect';
+  provider: 'smspool' | 'clubkonnect' | 'esim_access';
   label: string;
   serviceName: string;
   errorMessage: string;

@@ -94,20 +94,6 @@ export default defineConfig(() => {
           type: 'module',
         },
       }),
-      // Prevent Vite's injected production stylesheet from blocking iOS WebView's first purple paint
-      {
-        name: 'non-blocking-app-css',
-        apply: 'build',
-        transformIndexHtml: {
-          order: 'post',
-          handler(html) {
-            return html.replace(
-              /<link\s+rel="stylesheet"\s+crossorigin\s+href="(\/assets\/[^"]+\.css)"\s*\/?>/g,
-              '<link rel="stylesheet" crossorigin href="$1" media="print" onload="this.media=\'all\'" /><noscript><link rel="stylesheet" crossorigin href="$1" /></noscript>'
-            );
-          },
-        },
-      },
       // Copies src/assets into dist/ so root-relative URLs like
       // "/src/assets/images/..." (e.g. generate_image output) still resolve
       // in production builds. Do not remove.

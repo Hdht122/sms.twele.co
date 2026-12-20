@@ -125,7 +125,7 @@ async function hydrateAlertStateFromFirestore(): Promise<void> {
         const snap = await db.collection('system_status').doc('providers').get();
         if (snap.exists) {
           const data = (snap.data() || {}) as Record<string, unknown>;
-          for (const key of ['smspool', 'clubkonnect'] as MonitoredProviderId[]) {
+          for (const key of ['smspool', 'clubkonnect', 'esim_access'] as MonitoredProviderId[]) {
             const p = (data[key] || {}) as Record<string, unknown>;
             const savedSentMs = Number(p.lastAlertSentAtMs || 0);
             const savedActive = Boolean(p.alertActive);
@@ -149,7 +149,7 @@ async function hydrateAlertStateFromFirestore(): Promise<void> {
         const lowSnap = await db.collection('system_status').doc('provider_low_funds_alerts').get();
         if (lowSnap.exists) {
           const lowData = (lowSnap.data() || {}) as Record<string, unknown>;
-          for (const key of ['smspool', 'clubkonnect'] as MonitoredProviderId[]) {
+          for (const key of ['smspool', 'clubkonnect', 'esim_access'] as MonitoredProviderId[]) {
             const raw = lowData[key] as Partial<ProviderLowFundsAlert> | null | undefined;
             if (raw && typeof raw.errorMessage === 'string' && raw.errorMessage.trim()) {
               lowFundsAlerts[key] = {
@@ -508,8 +508,10 @@ function persistLowFundsAlerts(): void {
         {
           smspool: lowFundsAlerts.smspool ?? null,
           clubkonnect: lowFundsAlerts.clubkonnect ?? null,
+          esim_access: lowFundsAlerts.esim_access ?? null,
           smspoolLastEmailSentAtMs: lowFundsEmailLastSentMs.smspool,
           clubkonnectLastEmailSentAtMs: lowFundsEmailLastSentMs.clubkonnect,
+          esim_accessLastEmailSentAtMs: lowFundsEmailLastSentMs.esim_access,
           updatedAt: FieldValue.serverTimestamp(),
         },
         { merge: true }
@@ -630,6 +632,7 @@ export interface GatewayResellerBalancesSnapshot {
   sms: {
     provider: string;
     currency: string;
+    configured: boolean;
     balance: number | null;
     formatted: string;
     status: 'green' | 'amber' | 'red';
@@ -637,6 +640,7 @@ export interface GatewayResellerBalancesSnapshot {
   utility: {
     provider: string;
     currency: string;
+    configured: boolean;
     balance: number | null;
     formatted: string;
     status: 'green' | 'amber' | 'red';
@@ -644,6 +648,7 @@ export interface GatewayResellerBalancesSnapshot {
   esim: {
     provider: string;
     currency: string;
+    configured: boolean;
     balance: number | null;
     formatted: string;
     status: 'green' | 'amber' | 'red';
@@ -651,15 +656,26 @@ export interface GatewayResellerBalancesSnapshot {
 }
 
 export async function getLiveGatewayBalancesForOwner(): Promise<GatewayResellerBalancesSnapshot> {
+  const smsCfg = getSmsProviderConfig();
+  const ckCfg = getClubkonnectConfigStatus();
+  const smsConfigured = Boolean(smsCfg.configured && smsCfg.provider !== 'simulation');
+  const ckConfigured = Boolean(ckCfg.configured);
+
   const [smsBal, ckBal, esimBal] = await Promise.all([
-    getLiveSmsProviderBalance().catch(() => ({ available: false, balance: null, formatted: '$0.00' })),
-    getClubkonnectWalletBalance().catch(() => ({ available: false, balanceNgn: null, formatted: '₦0' })),
+    smsConfigured
+      ? getLiveSmsProviderBalance().catch(() => ({ available: false, balance: null, formatted: '$0.00' }))
+      : Promise.resolve({ available: false, balance: null, formatted: '$0.00' }),
+    ckConfigured
+      ? getClubkonnectWalletBalance().catch(() => ({ available: false, balanceNgn: null, formatted: '₦0' }))
+      : Promise.resolve({ available: false, balanceNgn: null, formatted: '₦0' }),
     getEsimAccessBalance().catch(() => ({ configured: false, available: false, balanceUsd: null, formatted: '$0.00' })),
   ]);
 
+  const esimConfigured = Boolean(esimBal.configured);
+
   const smsBalanceNum = typeof smsBal.balance === 'number' ? smsBal.balance : null;
   const smsStatus: 'green' | 'amber' | 'red' =
-    !smsBal.available || smsBalanceNum === null || smsBalanceNum <= 0
+    !smsConfigured || !smsBal.available || smsBalanceNum === null || smsBalanceNum <= 0
       ? 'red'
       : smsBalanceNum < 5.0
         ? 'amber'
@@ -667,7 +683,7 @@ export async function getLiveGatewayBalancesForOwner(): Promise<GatewayResellerB
 
   const utilityBalanceNum = typeof ckBal.balanceNgn === 'number' ? ckBal.balanceNgn : null;
   const utilityStatus: 'green' | 'amber' | 'red' =
-    !ckBal.available || utilityBalanceNum === null || utilityBalanceNum <= 0
+    !ckConfigured || !ckBal.available || utilityBalanceNum === null || utilityBalanceNum <= 0
       ? 'red'
       : utilityBalanceNum < 2000
         ? 'amber'
@@ -675,28 +691,28 @@ export async function getLiveGatewayBalancesForOwner(): Promise<GatewayResellerB
 
   const esimBalanceNum = typeof esimBal.balanceUsd === 'number' ? esimBal.balanceUsd : null;
   const esimStatus: 'green' | 'amber' | 'red' =
-    !esimBal.available || esimBalanceNum === null || esimBalanceNum <= 0
+    !esimConfigured || !esimBal.available || esimBalanceNum === null || esimBalanceNum <= 0
       ? 'red'
       : esimBalanceNum < 10.0
         ? 'amber'
         : 'green';
 
-  // Trigger automated owner alerts if thresholds breached
-  if (utilityStatus === 'amber' || utilityStatus === 'red') {
+  // Trigger automated owner alerts ONLY for configured gateways whose live balance is low or empty
+  if (ckConfigured && (utilityStatus === 'amber' || utilityStatus === 'red')) {
     recordProviderLowFundsIncident({
       provider: 'clubkonnect',
       serviceName: 'Utility Gateway',
       errorMessage: `Utility Gateway balance is low (${ckBal.formatted}). Please top up your reseller wallet to prevent customer order failures.`,
     });
   }
-  if (smsStatus === 'amber' || smsStatus === 'red') {
+  if (smsConfigured && (smsStatus === 'amber' || smsStatus === 'red')) {
     recordProviderLowFundsIncident({
       provider: 'smspool',
       serviceName: 'SMS Engine',
       errorMessage: `SMS wholesale balance is low (${smsBal.formatted}). Top up required.`,
     });
   }
-  if (esimStatus === 'amber' || esimStatus === 'red') {
+  if (esimConfigured && (esimStatus === 'amber' || esimStatus === 'red')) {
     recordProviderLowFundsIncident({
       provider: 'esim_access',
       serviceName: 'eSIM Engine',
@@ -708,22 +724,25 @@ export async function getLiveGatewayBalancesForOwner(): Promise<GatewayResellerB
     sms: {
       provider: 'SMSPool',
       currency: 'USD',
+      configured: smsConfigured,
       balance: smsBalanceNum,
-      formatted: smsBal.formatted || '$0.00',
+      formatted: smsConfigured ? (smsBal.formatted || '$0.00') : 'Not linked',
       status: smsStatus,
     },
     utility: {
       provider: 'Clubkonnect',
       currency: 'NGN',
+      configured: ckConfigured,
       balance: utilityBalanceNum,
-      formatted: ckBal.formatted || '₦0',
+      formatted: ckConfigured ? (ckBal.formatted || '₦0') : 'Not linked',
       status: utilityStatus,
     },
     esim: {
       provider: 'eSIM Access',
       currency: 'USD',
+      configured: esimConfigured,
       balance: esimBalanceNum,
-      formatted: esimBal.formatted || '$0.00',
+      formatted: esimConfigured ? (esimBal.formatted || '$0.00') : 'Not linked',
       status: esimStatus,
     },
   };

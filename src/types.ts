@@ -163,6 +163,7 @@ export interface GatewayResellerBalances {
   sms: {
     provider: string;
     currency: string;
+    configured?: boolean;
     balance: number | null;
     formatted: string;
     status: 'green' | 'amber' | 'red';
@@ -170,6 +171,7 @@ export interface GatewayResellerBalances {
   utility: {
     provider: string;
     currency: string;
+    configured?: boolean;
     balance: number | null;
     formatted: string;
     status: 'green' | 'amber' | 'red';
@@ -177,6 +179,7 @@ export interface GatewayResellerBalances {
   esim: {
     provider: string;
     currency: string;
+    configured?: boolean;
     balance: number | null;
     formatted: string;
     status: 'green' | 'amber' | 'red';

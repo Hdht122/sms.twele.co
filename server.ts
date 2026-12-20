@@ -5341,7 +5341,7 @@ async function startServer() {
     if (!config.configured || config.provider === 'simulation') {
       res.status(503).json({
         error:
-          'Live SMS number provider (SMSPool) is not connected yet. Your wallet was not charged.',
+          'This verification service is temporarily unavailable. Your wallet was not charged.',
       });
       return;
     }
@@ -5397,7 +5397,7 @@ async function startServer() {
       }
       res.status(502).json({
         error:
-          'This verification is temporarily at capacity Your wallet has been refunded. Please try another route or retry shortly.',
+          'This verification is temporarily at capacity. Your wallet has been refunded. Please try another route or retry shortly.',
       });
     }
   });
@@ -6184,7 +6184,11 @@ async function startServer() {
       selectedPkg = allPackages.find((p) => p.packageCode === packageCode);
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Unable to verify eSIM plan.';
-      res.status(502).json({ error: msg });
+      console.error('[eSIMAccess] Package lookup failed before purchase:', msg);
+      res.status(502).json({
+        error:
+          'This travel package is temporarily unavailable. Your wallet was not charged. Please try again shortly.',
+      });
       return;
     }
 
@@ -6278,6 +6282,14 @@ async function startServer() {
     } catch (err) {
       const reason =
         err instanceof Error ? err.message : 'Travel eSIM purchase could not be completed.';
+      recordProviderFailure('esim_access', reason);
+      if (isLowFundsProviderError(reason)) {
+        recordProviderLowFundsIncident({
+          provider: 'esim_access',
+          serviceName: title,
+          errorMessage: reason,
+        });
+      }
       console.error(`[eSIMAccess] Order ${orderId} failed for user ${authUser.uid}:`, reason);
       let refunded = false;
       let newBalanceKobo: number | undefined;

@@ -517,7 +517,8 @@ export function AdminDashboardView({
     }
   }, [isOwner]);
 
-  const handleDismissLowFundsAlert = useCallback(async (provider: 'smspool' | 'clubkonnect') => {
+  const handleDismissLowFundsAlert = useCallback(
+    async (provider: 'smspool' | 'clubkonnect' | 'esim_access') => {
     try {
       const data = await adminApiFetch<{
         ok?: boolean;
@@ -2912,9 +2913,11 @@ export function AdminDashboardView({
                     {/* 1. SMS Engine */}
                     {(() => {
                       const item = gatewayBalances?.sms;
+                      const isConfigured = item ? item.configured !== false : true;
                       const status = item?.status || 'green';
-                      const statusClasses =
-                        status === 'green'
+                      const statusClasses = !isConfigured
+                        ? { badge: 'bg-slate-100 text-slate-600 border-slate-200', dot: 'bg-slate-400', label: 'Not Linked' }
+                        : status === 'green'
                           ? { badge: 'bg-emerald-50 text-emerald-700 border-emerald-200', dot: 'bg-emerald-500', label: 'Sufficient Balance' }
                           : status === 'amber'
                             ? { badge: 'bg-amber-50 text-amber-700 border-amber-200', dot: 'bg-amber-500 animate-pulse', label: 'Warning: Low Balance (< $5)' }
@@ -2955,9 +2958,11 @@ export function AdminDashboardView({
                     {/* 2. Utility Engine */}
                     {(() => {
                       const item = gatewayBalances?.utility;
+                      const isConfigured = item ? item.configured !== false : true;
                       const status = item?.status || 'green';
-                      const statusClasses =
-                        status === 'green'
+                      const statusClasses = !isConfigured
+                        ? { badge: 'bg-slate-100 text-slate-600 border-slate-200', dot: 'bg-slate-400', label: 'Not Linked' }
+                        : status === 'green'
                           ? { badge: 'bg-emerald-50 text-emerald-700 border-emerald-200', dot: 'bg-emerald-500', label: 'Sufficient Balance' }
                           : status === 'amber'
                             ? { badge: 'bg-amber-50 text-amber-700 border-amber-200', dot: 'bg-amber-500 animate-pulse', label: 'Warning: Low Balance (< ₦2k)' }
@@ -3000,9 +3005,11 @@ export function AdminDashboardView({
                     {/* 3. eSIM Engine */}
                     {(() => {
                       const item = gatewayBalances?.esim;
+                      const isConfigured = item ? item.configured !== false : Boolean(esimDiag?.configured);
                       const status = item?.status || 'green';
-                      const statusClasses =
-                        status === 'green'
+                      const statusClasses = !isConfigured
+                        ? { badge: 'bg-slate-100 text-slate-600 border-slate-200', dot: 'bg-slate-400', label: 'Not Linked' }
+                        : status === 'green'
                           ? { badge: 'bg-emerald-50 text-emerald-700 border-emerald-200', dot: 'bg-emerald-500', label: 'Sufficient Balance' }
                           : status === 'amber'
                             ? { badge: 'bg-amber-50 text-amber-700 border-amber-200', dot: 'bg-amber-500 animate-pulse', label: 'Warning: Low Balance (< $10)' }
@@ -3043,10 +3050,10 @@ export function AdminDashboardView({
                     })()}
                   </div>
 
-                  {/* Low Balance Warning Banner if any engine is amber or red */}
-                  {((gatewayBalances?.sms?.status && gatewayBalances.sms.status !== 'green') ||
-                    (gatewayBalances?.utility?.status && gatewayBalances.utility.status !== 'green') ||
-                    (gatewayBalances?.esim?.status && gatewayBalances.esim.status !== 'green')) && (
+                  {/* Low Balance Warning Banner if any configured engine is amber or red */}
+                  {((gatewayBalances?.sms?.configured !== false && gatewayBalances?.sms?.status && gatewayBalances.sms.status !== 'green') ||
+                    (gatewayBalances?.utility?.configured !== false && gatewayBalances?.utility?.status && gatewayBalances.utility.status !== 'green') ||
+                    (gatewayBalances?.esim?.configured !== false && gatewayBalances?.esim?.status && gatewayBalances.esim.status !== 'green')) && (
                     <div className="p-3 bg-amber-50 border border-amber-200 rounded-xl flex items-center justify-between gap-3">
                       <div className="flex items-center gap-2 text-xs font-bold text-amber-900">
                         <AlertCircle className="w-4 h-4 text-amber-600 shrink-0" />

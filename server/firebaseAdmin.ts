@@ -3281,7 +3281,7 @@ export async function getUserWorkspaceAdmin(uid: string): Promise<{
         kind: 'bill',
         direction: 'debit',
         title: String(d.title || 'Utility Bill'),
-        subtitle: String(d.targetLabel || d.provider || 'Clubkonnect'),
+        subtitle: String(d.targetLabel || 'Bills & Top-Ups'),
         provider: String(d.provider || 'clubkonnect'),
         amountKobo: Math.max(0, Math.round(Number(d.costKobo ?? 0))),
         status: String(d.status || 'processing'),
