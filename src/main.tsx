@@ -9,6 +9,11 @@ if (import.meta.env.PROD && typeof window !== 'undefined' && 'serviceWorker' in 
   try {
     registerSW({
       immediate: true,
+      onRegisteredSW(_swUrl, registration) {
+        if (registration) {
+          void registration.update().catch(() => {});
+        }
+      },
       onRegisterError() {
         // Ignore service worker registration errors in restricted iframe or private contexts
       },

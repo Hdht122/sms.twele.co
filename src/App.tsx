@@ -21,7 +21,6 @@ import {
 } from 'lucide-react';
 import { AppBackground } from './components/AppBackground';
 import type { DigitalServiceKind } from './components/DigitalServicesView';
-import { LaunchSplashScreen } from './components/LaunchSplashScreen';
 import { LoginPortal } from './components/LoginPortal';
 import { OfflineIndicator } from './components/OfflineIndicator';
 import type { OwnerTotpStatusSnapshot } from './components/OwnerTotpVerifyGate';
@@ -77,13 +76,13 @@ const TutorialView = lazy(() =>
 
 const CACHED_PROFILE_KEY = 'twelesms_profile_cache_v1';
 
-function readCachedUserProfile(uid: string): UserProfile | null {
+function readAnyCachedUserProfile(): UserProfile | null {
   if (typeof window === 'undefined') return null;
   try {
     const raw = localStorage.getItem(CACHED_PROFILE_KEY);
     if (!raw) return null;
     const parsed = JSON.parse(raw) as Partial<UserProfile>;
-    if (parsed && parsed.uid === uid && typeof parsed.email === 'string') {
+    if (parsed && typeof parsed.uid === 'string' && parsed.uid && typeof parsed.email === 'string') {
       return {
         uid: parsed.uid,
         email: parsed.email,
@@ -99,6 +98,27 @@ function readCachedUserProfile(uid: string): UserProfile | null {
     // Ignore cache errors
   }
   return null;
+}
+
+function readCachedUserProfile(uid: string): UserProfile | null {
+  const cached = readAnyCachedUserProfile();
+  return cached && cached.uid === uid ? cached : null;
+}
+
+function buildOptimisticUserProfile(nextUser: User): UserProfile {
+  const email = (nextUser.email || '').trim();
+  const displayName = (nextUser.displayName || email.split('@')[0] || 'Account User').trim();
+  const nowIso = new Date().toISOString();
+  return {
+    uid: nextUser.uid,
+    email,
+    displayName,
+    username: buildDefaultUsername(displayName, email, nextUser.uid),
+    photoURL: nextUser.photoURL ?? null,
+    balanceCents: 0,
+    createdAt: nowIso,
+    updatedAt: nowIso,
+  };
 }
 
 function writeCachedUserProfile(profile: UserProfile | null): void {
@@ -220,9 +240,15 @@ function readStaffInviteFromUrl(): { token: string; email: string } | null {
 }
 
 export default function App() {
+  const initialCachedProfileRef = useRef<UserProfile | null>(readAnyCachedUserProfile());
   const [authReady, setAuthReady] = useState(false);
-  const [user, setUser] = useState<User | null>(null);
-  const [userProfile, setUserProfile] = useState<UserProfile | null>(null);
+  const [user, setUser] = useState<User | null>(() => auth.currentUser);
+  const [userProfile, setUserProfile] = useState<UserProfile | null>(
+    () => initialCachedProfileRef.current
+  );
+  const [isBalanceSyncing, setIsBalanceSyncing] = useState<boolean>(
+    () => Boolean(initialCachedProfileRef.current || auth.currentUser)
+  );
   const [channels, setChannels] = useState<Channel[]>([]);
   const [messages, setMessages] = useState<VerificationMessage[]>([]);
   const [orders, setOrders] = useState<OrderRecord[]>([]);
@@ -258,24 +284,25 @@ export default function App() {
   } = usePWAInstall();
   const [adminRole, setAdminRole] = useState<AdminRole | null>(null);
   const [wantsAdminRoute, setWantsAdminRoute] = useState<boolean>(() => isAdminPath());
-  const [isEmailVerified, setIsEmailVerified] = useState<boolean>(false);
-  const [isUserOtpVerified, setIsUserOtpVerified] = useState<boolean>(false);
+  const [isEmailVerified, setIsEmailVerified] = useState<boolean>(
+    () => Boolean(initialCachedProfileRef.current)
+  );
+  const [isUserOtpVerified, setIsUserOtpVerified] = useState<boolean>(
+    () => Boolean(initialCachedProfileRef.current)
+  );
   const [isOwnerTotpVerified, setIsOwnerTotpVerified] = useState<boolean>(false);
   const [ownerTotpStatus, setOwnerTotpStatus] = useState<OwnerTotpStatusSnapshot | null>(null);
   const [isStaffOtpVerified, setIsStaffOtpVerified] = useState<boolean>(false);
   const [isOwnerTotpModalOpen, setIsOwnerTotpModalOpen] = useState<boolean>(false);
-  const [isBiometricLaunchLocked, setIsBiometricLaunchLocked] = useState<boolean>(false);
-  const [isStandalonePwa] = useState<boolean>(() => {
-    if (typeof window === 'undefined') return false;
-    const navWithStandalone = window.navigator as Navigator & { standalone?: boolean };
+  const [isBiometricLaunchLocked, setIsBiometricLaunchLocked] = useState<boolean>(() => {
+    const cached = initialCachedProfileRef.current;
+    const enrolledOnDevice = loadLocalBiometricProfile();
+    if (!cached || !enrolledOnDevice) return false;
     return (
-      Boolean(window.matchMedia?.('(display-mode: standalone)').matches) ||
-      navWithStandalone.standalone === true
+      enrolledOnDevice.uid === cached.uid &&
+      !isBiometricSessionUnlockedForUid(cached.uid)
     );
   });
-  const [showLaunchSplash, setShowLaunchSplash] = useState<boolean>(false);
-  const [isSplashExiting, setIsSplashExiting] = useState<boolean>(false);
-  const [splashMinElapsed, setSplashMinElapsed] = useState<boolean>(true);
   const [sessionExpiredNotice, setSessionExpiredNotice] = useState<string | null>(null);
   const appHiddenAtMsRef = useRef<number | null>(null);
   const [pendingStaffInvite, setPendingStaffInvite] = useState<{
@@ -307,38 +334,6 @@ export default function App() {
     ordersRef.current = orders;
   }, [orders]);
 
-  // Fast 250ms branded purple launch splash handoff ONLY when launched from Home Screen app icon
-  useEffect(() => {
-    if (!isStandalonePwa) return;
-    const timer = window.setTimeout(() => {
-      setSplashMinElapsed(true);
-    }, 250);
-    return () => window.clearTimeout(timer);
-  }, [isStandalonePwa]);
-
-  const isBootSettled = authReady && (!user || Boolean(userProfile) || Boolean(profileLoadError));
-
-  useEffect(() => {
-    if (!showLaunchSplash || !splashMinElapsed || !isBootSettled) return;
-    setIsSplashExiting(true);
-    const fadeTimer = window.setTimeout(() => {
-      setShowLaunchSplash(false);
-    }, 220);
-    return () => window.clearTimeout(fadeTimer);
-  }, [isBootSettled, showLaunchSplash, splashMinElapsed]);
-
-  // Keep purple document chrome ONLY during standalone Home Screen PWA cold launch,
-  // restoring clean white browser/safe-area chrome immediately when the app UI appears.
-  useEffect(() => {
-    if (typeof window === 'undefined') return;
-    const usePurpleLaunchChrome = isStandalonePwa && showLaunchSplash && !isSplashExiting;
-    document.documentElement.classList.toggle('pwa-launching', usePurpleLaunchChrome);
-    const themeMeta = document.querySelector('meta[name="theme-color"]');
-    if (themeMeta) {
-      themeMeta.setAttribute('content', usePurpleLaunchChrome ? '#743DE3' : '#ffffff');
-    }
-  }, [isStandalonePwa, showLaunchSplash, isSplashExiting]);
-
   const showToast = useCallback((msg: string) => {
     setToastMessage(msg);
     if (toastTimerRef.current) {
@@ -361,6 +356,7 @@ export default function App() {
           const token = await nextUser.getIdToken();
           const res = await fetch('/api/auth/owner/totp-status', {
             headers: { Authorization: `Bearer ${token}` },
+            signal: AbortSignal.timeout(6000),
           });
           const data = (await res.json().catch(() => ({}))) as {
             ok?: boolean;
@@ -387,6 +383,7 @@ export default function App() {
           const token = await nextUser.getIdToken();
           const res = await fetch('/api/auth/session-role', {
             headers: { Authorization: `Bearer ${token}` },
+            signal: AbortSignal.timeout(6000),
           });
           const data = (await res.json().catch(() => ({}))) as {
             ok?: boolean;
@@ -414,14 +411,14 @@ export default function App() {
         setIsOwnerTotpVerified(true);
       }
       setUserProfile(profile);
-      if (!isOwnerAcct && !role) {
-        writeCachedUserProfile(profile);
-      }
+      setIsBalanceSyncing(false);
       setAdminRole(role);
       if (role) {
         setActiveTab('admin');
       }
     } catch (err) {
+      setIsBalanceSyncing(false);
+      // Only show a connection interruption notice if we have no profile at all
       const msg = err instanceof Error ? err.message : 'Unable to reach database.';
       setProfileLoadError(
         msg.toLowerCase().includes('offline') || msg.toLowerCase().includes('unavailable')
@@ -436,10 +433,11 @@ export default function App() {
   useEffect(() => {
     const unsubscribe = onAuthStateChanged(auth, async (nextUser) => {
       setUser(nextUser);
-      setIsEmailVerified(Boolean(nextUser?.emailVerified));
       if (!nextUser) {
+        setIsEmailVerified(false);
         writeCachedUserProfile(null);
         setUserProfile(null);
+        setIsBalanceSyncing(false);
         setAdminRole(null);
         setIsUserOtpVerified(false);
         setIsOwnerTotpVerified(false);
@@ -458,8 +456,7 @@ export default function App() {
         return;
       }
 
-      // Raenest-style Home Screen Face ID lock: if this device has Face ID enrolled for this account
-      // and this fresh app launch hasn't unlocked yet, lock immediately so Face ID pops up on open.
+      // Immediate Face ID lock check: if enrolled on this device and not yet unlocked this session
       const enrolledOnDevice = loadLocalBiometricProfile();
       const shouldLockWithFaceId =
         Boolean(enrolledOnDevice && enrolledOnDevice.uid === nextUser.uid) &&
@@ -475,34 +472,45 @@ export default function App() {
 
       const isOwnerAcct =
         (nextUser.email || '').trim().toLowerCase() === BOOTSTRAP_ADMIN_EMAIL.toLowerCase();
-      try {
-        const tokenResult = await nextUser.getIdTokenResult();
-        const isWebAuthn = tokenResult.claims.webauthnVerified === true;
-        const hasOtpClaim = tokenResult.claims.otpVerified === true;
-        if (isWebAuthn) {
-          setIsEmailVerified(true);
-        }
-        setIsOwnerTotpVerified(
-          isOwnerAcct ? tokenResult.claims.totpVerified === true || isWebAuthn : true
-        );
-        setIsStaffOtpVerified(hasOtpClaim || isWebAuthn);
-        setIsUserOtpVerified(hasOtpClaim || isWebAuthn);
-      } catch {
-        setIsOwnerTotpVerified(!isOwnerAcct);
-        setIsStaffOtpVerified(false);
-        setIsUserOtpVerified(false);
-      }
 
-      // Instant returning-customer hydration from local cache while live profile syncs in background
-      if (!isOwnerAcct) {
-        const cached = readCachedUserProfile(nextUser.uid);
-        if (cached) {
-          setUserProfile(cached);
-          setAuthReady(true);
-        }
+      // Immediately hydrate UI with cached or optimistic profile so screen NEVER freezes on network/Firestore
+      const cached = readCachedUserProfile(nextUser.uid);
+      setIsEmailVerified(Boolean(nextUser.emailVerified || cached));
+      if (cached) {
+        setIsUserOtpVerified(true);
       }
+      setUserProfile((prev) => {
+        if (prev && prev.uid === nextUser.uid) return prev;
+        return cached || buildOptimisticUserProfile(nextUser);
+      });
+      setIsBalanceSyncing(true);
+      if (isOwnerAcct) {
+        setAdminRole('owner');
+        setActiveTab('admin');
+      }
+      setAuthReady(true);
 
-      await loadUserSession(nextUser);
+      // Refresh custom claims and live profile/balance asynchronously in the background
+      void (async () => {
+        try {
+          const tokenResult = await nextUser.getIdTokenResult();
+          const isWebAuthn = tokenResult.claims.webauthnVerified === true;
+          const hasOtpClaim = tokenResult.claims.otpVerified === true;
+          if (isWebAuthn) {
+            setIsEmailVerified(true);
+          }
+          setIsOwnerTotpVerified(
+            isOwnerAcct ? tokenResult.claims.totpVerified === true || isWebAuthn : true
+          );
+          setIsStaffOtpVerified(hasOtpClaim || isWebAuthn);
+          setIsUserOtpVerified(hasOtpClaim || isWebAuthn);
+        } catch {
+          setIsOwnerTotpVerified(!isOwnerAcct);
+          setIsStaffOtpVerified(false);
+          setIsUserOtpVerified(false);
+        }
+        await loadUserSession(nextUser);
+      })();
     });
     return unsubscribe;
   }, [loadUserSession]);
@@ -715,35 +723,16 @@ export default function App() {
   );
 
   useEffect(() => {
-    const resetViewportTop = () => {
-      try {
-        const activeEl = document.activeElement as HTMLElement | null;
-        if (activeEl && (activeEl.tagName === 'INPUT' || activeEl.tagName === 'TEXTAREA')) {
-          activeEl.blur();
-        }
-      } catch {
-        // Ignore focus errors
-      }
-      window.scrollTo(0, 0);
-      document.documentElement.scrollTop = 0;
-      document.body.scrollTop = 0;
-    };
-    resetViewportTop();
-    const rafId = window.requestAnimationFrame(resetViewportTop);
-    const timer1 = window.setTimeout(resetViewportTop, 160);
-    const timer2 = window.setTimeout(resetViewportTop, 380);
-    return () => {
-      window.cancelAnimationFrame(rafId);
-      window.clearTimeout(timer1);
-      window.clearTimeout(timer2);
-    };
-  }, [isProfileReady, isCustomerShellVisible, isAdminShellVisible, activeTab, homeSection]);
+    window.scrollTo(0, 0);
+  }, [isCustomerShellVisible, isAdminShellVisible, activeTab, homeSection]);
 
   const refreshCustomerWorkspace = useCallback(async () => {
     const snap = await fetchUserWorkspaceFromServer();
     if (!snap) return;
     if (snap.profile) {
       setUserProfile(snap.profile);
+      writeCachedUserProfile(snap.profile);
+      setIsBalanceSyncing(false);
     }
     setChannels(snap.channels);
     const activeOnly = snap.channels.filter((c) => c.status === 'active');
@@ -1069,11 +1058,12 @@ export default function App() {
               ? d.username.trim()
               : buildDefaultUsername(displayName, email, uid);
           const nextBalanceCents = Number(d.balanceCents ?? 0);
+          setIsBalanceSyncing(false);
           setUserProfile((prev) => {
             if (prev && prev.uid === String(d.uid) && nextBalanceCents > prev.balanceCents) {
               playSuccessDing();
             }
-            return {
+            const nextProfile: UserProfile = {
               uid: String(d.uid),
               email,
               displayName,
@@ -1083,6 +1073,8 @@ export default function App() {
               createdAt: tsToIso(d.createdAt),
               updatedAt: tsToIso(d.updatedAt),
             };
+            writeCachedUserProfile(nextProfile);
+            return nextProfile;
           });
         }
       },
@@ -1728,29 +1720,12 @@ export default function App() {
     setPendingStaffInvite(null);
   };
 
-  const withLaunchSplash = (content: ReactNode) => (
-    <Suspense fallback={LazyFallback}>
-      {content}
-      {showLaunchSplash && <LaunchSplashScreen isExiting={isSplashExiting} />}
-    </Suspense>
+  const wrapLazy = (content: ReactNode) => (
+    <Suspense fallback={LazyFallback}>{content}</Suspense>
   );
 
-  if (!isBootSettled) {
-    if (showLaunchSplash) {
-      return <LaunchSplashScreen isExiting={false} />;
-    }
-    return (
-      <div className="min-h-screen w-full bg-white flex items-center justify-center">
-        <div
-          aria-label="Loading Twele SMS"
-          className="w-8 h-8 rounded-full border-[3px] border-purple-100 border-t-[#7C3AED] animate-spin"
-        />
-      </div>
-    );
-  }
-
   if (pendingStaffInvite) {
-    return withLaunchSplash(
+    return wrapLazy(
       <StaffInvitePortal
         inviteToken={pendingStaffInvite.token}
         invitedEmail={pendingStaffInvite.email}
@@ -1770,8 +1745,31 @@ export default function App() {
     );
   }
 
+  // Biometric launch gate: triggers native Face ID immediately on mount if enrolled on this device
+  if (isBiometricLaunchLocked && userProfile) {
+    return wrapLazy(
+      <LoginPortal
+        biometricLockMode
+        lockedUserEmail={userProfile.email}
+        onBiometricUnlocked={(method) => {
+          const unlockUid = user?.uid || userProfile.uid;
+          if (unlockUid) {
+            markBiometricSessionUnlocked(unlockUid);
+          }
+          if (method === 'biometric') {
+            setIsEmailVerified(true);
+            setIsOwnerTotpVerified(true);
+            setIsStaffOtpVerified(true);
+            setIsUserOtpVerified(true);
+          }
+          setIsBiometricLaunchLocked(false);
+        }}
+      />
+    );
+  }
+
   if (user && !userProfile && profileLoadError) {
-    return withLaunchSplash(
+    return wrapLazy(
       <div className="relative min-h-screen w-full flex items-center justify-center px-6">
         <AppBackground />
         <div className="relative z-10 w-full max-w-sm bg-white/95 backdrop-blur-md border border-purple-100 rounded-3xl p-6 shadow-xl text-center space-y-4">
@@ -1817,43 +1815,25 @@ export default function App() {
     );
   }
 
-  if (!user || !userProfile) {
-    return withLaunchSplash(
+  // Optimistic instant dashboard for returning cached customers while Firebase Auth hydrates in background
+  const hasOptimisticCachedCustomer = Boolean(!authReady && !user && userProfile);
+
+  if ((!user && !hasOptimisticCachedCustomer) || !userProfile) {
+    return wrapLazy(
       <LoginPortal
-        deferAutoBiometric={showLaunchSplash}
         sessionExpiredNotice={sessionExpiredNotice}
         onDismissNotice={() => setSessionExpiredNotice(null)}
       />
     );
   }
 
-  // Home Screen Launch / Return Biometric Gate: triggers native Face ID immediately after splash clears
-  if (isBiometricLaunchLocked) {
-    return withLaunchSplash(
-      <LoginPortal
-        biometricLockMode
-        deferAutoBiometric={showLaunchSplash}
-        lockedUserEmail={userProfile.email}
-        onBiometricUnlocked={(method) => {
-          markBiometricSessionUnlocked(user.uid);
-          if (method === 'biometric') {
-            setIsEmailVerified(true);
-            setIsOwnerTotpVerified(true);
-            setIsStaffOtpVerified(true);
-            setIsUserOtpVerified(true);
-          }
-          setIsBiometricLaunchLocked(false);
-        }}
-      />
-    );
-  }
-
   const isOwnerAccount =
-    (user.email || '').trim().toLowerCase() === BOOTSTRAP_ADMIN_EMAIL.toLowerCase();
+    ((user?.email || userProfile.email || '').trim().toLowerCase() ===
+      BOOTSTRAP_ADMIN_EMAIL.toLowerCase());
 
   // TIER 1 OWNER: Mandatory 6-digit Authenticator TOTP on Email+Password (Face ID/Passkey bypasses directly)
-  if (isOwnerAccount && !isOwnerTotpVerified) {
-    return withLaunchSplash(
+  if (user && isOwnerAccount && !isOwnerTotpVerified) {
+    return wrapLazy(
       <OwnerTotpVerifyGate
         user={user}
         initialStatus={ownerTotpStatus}
@@ -1864,8 +1844,8 @@ export default function App() {
   }
 
   // TIER 2 SECOND ADMIN (STAFF): Mandatory 5-digit Email OTP on Email+Password (Face ID/Passkey bypasses directly)
-  if (!isOwnerAccount && adminRole === 'staff' && !isStaffOtpVerified) {
-    return withLaunchSplash(
+  if (user && !isOwnerAccount && adminRole === 'staff' && !isStaffOtpVerified) {
+    return wrapLazy(
       <EmailOtpVerifyGate
         user={user}
         role="staff"
@@ -1876,8 +1856,8 @@ export default function App() {
   }
 
   // TIER 3 REGULAR USER: Mandatory 6-digit Email OTP on Email+Password (Face ID/Passkey bypasses directly)
-  if (!isOwnerAccount && adminRole !== 'staff' && (!isUserOtpVerified || !isEmailVerified)) {
-    return withLaunchSplash(
+  if (user && !isOwnerAccount && adminRole !== 'staff' && (!isUserOtpVerified || !isEmailVerified)) {
+    return wrapLazy(
       <EmailOtpVerifyGate
         user={user}
         role="user"
@@ -1890,8 +1870,8 @@ export default function App() {
   // STANDALONE ADMIN SHELL: Lock verified Owner & Staff strictly inside Admin Dashboard
   // (No customer header, no side drawer, no notifications dropdown, no customer bottom bar)
   const resolvedAdminRole = isOwnerAccount ? 'owner' : adminRole;
-  if (resolvedAdminRole === 'owner' || resolvedAdminRole === 'staff') {
-    return withLaunchSplash(
+  if (user && (resolvedAdminRole === 'owner' || resolvedAdminRole === 'staff')) {
+    return wrapLazy(
       <div className="relative min-h-[100dvh] w-full max-w-full overflow-x-clip flex flex-col text-slate-900">
         <AppBackground />
         <main className="relative z-10 flex-1 w-full min-w-0">
@@ -2221,6 +2201,7 @@ export default function App() {
           <PlusVerifyHome
             userProfile={userProfile}
             activeChannels={activeChannelsList}
+            isLoadingBalance={isBalanceSyncing}
             showGetApp={!isPwaInstalled}
             isOwner={isOwnerEmailMatch}
             serviceAvailability={serviceAvailability}
@@ -2355,16 +2336,19 @@ export default function App() {
           <ProfileView
             userProfile={userProfile}
             onUpdateDisplayName={async (displayName) => {
-              await updateUserDisplayName(user.uid, displayName);
+              const targetUid = user?.uid || userProfile.uid;
+              await updateUserDisplayName(targetUid, displayName);
               setUserProfile((prev) => (prev ? { ...prev, displayName } : prev));
             }}
             onUpdateUsername={async (username) => {
-              const saved = await updateUserUsername(user.uid, userProfile.email, username);
+              const targetUid = user?.uid || userProfile.uid;
+              const saved = await updateUserUsername(targetUid, userProfile.email, username);
               setUserProfile((prev) => (prev ? { ...prev, username: saved } : prev));
               return saved;
             }}
             onUpdatePhotoURL={async (photoURL) => {
-              await updateUserPhotoURL(user.uid, photoURL);
+              const targetUid = user?.uid || userProfile.uid;
+              await updateUserPhotoURL(targetUid, photoURL);
               setUserProfile((prev) => (prev ? { ...prev, photoURL } : prev));
             }}
             onRewardBalanceUpdated={(newBalanceKobo) => {
@@ -2537,7 +2521,7 @@ export default function App() {
 
       <OfflineIndicator />
 
-      {isOwnerTotpModalOpen && adminRole === 'owner' && (
+      {isOwnerTotpModalOpen && adminRole === 'owner' && user && (
         <Suspense fallback={null}>
           <OwnerTotpSetupModal
             user={user}
@@ -2549,8 +2533,6 @@ export default function App() {
           />
         </Suspense>
       )}
-
-      {showLaunchSplash && <LaunchSplashScreen isExiting={isSplashExiting} />}
     </div>
   );
 }

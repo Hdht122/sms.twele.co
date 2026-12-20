@@ -48,7 +48,6 @@ interface LoginPortalProps {
   onDismissNotice?: () => void;
   biometricLockMode?: boolean;
   lockedUserEmail?: string;
-  deferAutoBiometric?: boolean;
   onBiometricUnlocked?: (method: 'biometric' | 'password') => void;
 }
 
@@ -123,7 +122,6 @@ export function LoginPortal({
   onDismissNotice,
   biometricLockMode = false,
   lockedUserEmail,
-  deferAutoBiometric = false,
   onBiometricUnlocked,
 }: LoginPortalProps = {}) {
   const [enrolledProfile, setEnrolledProfile] = useState<LocalBiometricProfile | null>(() =>
@@ -281,7 +279,7 @@ export function LoginPortal({
     ]
   );
 
-  // Pre-warm the WebAuthn challenge immediately on mount (even while the 1.2s launch splash is visible)
+  // Pre-warm the WebAuthn challenge immediately on mount
   useEffect(() => {
     if (!enrolledProfile || !activeBiometricEmail || isLockedOut || prefetchedOptionsRef.current) {
       return;
@@ -290,10 +288,9 @@ export function LoginPortal({
   }, [activeBiometricEmail, enrolledProfile, isLockedOut, refreshPrefetchedChallenge]);
 
   // IMMEDIATE BIOMETRIC LAUNCH:
-  // Once the 1.2s launch splash clears, trigger native Face ID immediately using the pre-warmed challenge.
+  // Trigger native Face ID / Passkey immediately on mount if enrolled on this device.
   useEffect(() => {
     if (
-      deferAutoBiometric ||
       !enrolledProfile ||
       !activeBiometricEmail ||
       isLockedOut ||
@@ -320,7 +317,6 @@ export function LoginPortal({
     };
   }, [
     activeBiometricEmail,
-    deferAutoBiometric,
     enrolledProfile,
     isLockedOut,
     refreshPrefetchedChallenge,

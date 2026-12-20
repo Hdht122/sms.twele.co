@@ -24,6 +24,7 @@ import type { DigitalServiceKind } from './DigitalServicesView';
 interface PlusVerifyHomeProps {
   userProfile: UserProfile;
   activeChannels: Channel[];
+  isLoadingBalance?: boolean;
   showGetApp?: boolean;
   isOwner?: boolean;
   serviceAvailability?: Partial<Record<DigitalServiceKind, boolean>>;
@@ -39,6 +40,7 @@ interface PlusVerifyHomeProps {
 export function PlusVerifyHome({
   userProfile,
   activeChannels,
+  isLoadingBalance = false,
   showGetApp = true,
   isOwner = false,
   serviceAvailability,
@@ -53,26 +55,13 @@ export function PlusVerifyHome({
   const [hideBalance, setHideBalance] = useState(false);
 
   useEffect(() => {
-    const snapTop = () => {
-      window.scrollTo(0, 0);
-      document.documentElement.scrollTop = 0;
-      document.body.scrollTop = 0;
-    };
-    snapTop();
-    const rafId = window.requestAnimationFrame(snapTop);
-    const t1 = window.setTimeout(snapTop, 180);
-    const t2 = window.setTimeout(snapTop, 380);
-    return () => {
-      window.cancelAnimationFrame(rafId);
-      window.clearTimeout(t1);
-      window.clearTimeout(t2);
-    };
+    window.scrollTo(0, 0);
   }, []);
 
   return (
     <div className="max-w-xl mx-auto px-4 pt-5 pb-24 space-y-6">
       {/* Purple Gradient Wallet Balance Card */}
-      <section className="relative overflow-hidden rounded-3xl bg-gradient-to-br from-[#7C3AED] via-[#6D28D9] to-[#4C1D95] p-5 text-white shadow-xl shadow-purple-700/20">
+      <section className="relative overflow-hidden min-h-[168px] rounded-3xl bg-gradient-to-br from-[#7C3AED] via-[#6D28D9] to-[#4C1D95] p-5 text-white shadow-xl shadow-purple-700/20">
         <img
           src="/wallet-card-bg.jpeg"
           alt=""
@@ -99,8 +88,17 @@ export function PlusVerifyHome({
                 {hideBalance ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
               </button>
             </div>
-            <div className="text-3xl sm:text-4xl font-bold font-mono tabular-nums tracking-tight text-white drop-shadow-xs">
-              {hideBalance ? '₦••••••••' : formatNaira(userProfile.balanceCents)}
+            <div className="min-h-[36px] sm:min-h-[40px] flex items-center text-3xl sm:text-4xl font-bold font-mono tabular-nums tracking-tight text-white drop-shadow-xs">
+              {hideBalance ? (
+                '₦••••••••'
+              ) : isLoadingBalance ? (
+                <span
+                  aria-label="Syncing wallet balance"
+                  className="inline-block h-8 sm:h-9 w-44 rounded-xl bg-white/25 animate-pulse"
+                />
+              ) : (
+                formatNaira(userProfile.balanceCents)
+              )}
             </div>
           </div>
 
