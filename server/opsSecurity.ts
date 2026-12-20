@@ -236,12 +236,12 @@ export async function sendOwnerSecurityAlertEmail(input: {
       ? `₦${input.amountNaira.toLocaleString('en-NG', { maximumFractionDigits: 2 })}`
       : 'N/A';
 
-  const subject = `[TweleSMS Security Alert] Staff Action: ${input.actionType} (${amountText})`;
+  const subject = `[Twele Security Alert] Staff Action: ${input.actionType} (${amountText})`;
 
   const text = [
     'Dear Owner,',
     '',
-    'A sensitive administrative action was performed on TweleSMS:',
+    'A sensitive administrative action was performed on Twele:',
     '',
     `Action Type: ${input.actionType}`,
     `Amount: ${amountText}`,
@@ -256,7 +256,7 @@ export async function sendOwnerSecurityAlertEmail(input: {
     'This event has been permanently recorded in the Owner Staff Activity Log.',
     '',
     'Regards,',
-    'TweleSMS Security Team',
+    'Twele Security Team',
   ].join('\n');
 
   const html = buildTweleEmailShell({
@@ -306,7 +306,7 @@ export async function sendOwnerSecurityAlertEmail(input: {
 
   await sendTransactionalEmail({
     to: OWNER_EMAIL,
-    toName: 'TweleSMS Owner',
+    toName: 'Twele Owner',
     subject,
     text,
     html,
@@ -325,8 +325,8 @@ export async function sendOwnerProviderStatusAlertEmail(input: {
   const isRecovery = input.status === 'operational';
   const statusUpper = input.status.toUpperCase();
   const subject = isRecovery
-    ? `[TweleSMS Provider Recovered] ${input.label} is OPERATIONAL`
-    : `[TweleSMS Provider Alert] ${input.label} is ${statusUpper}`;
+    ? `[Twele Provider Recovered] ${input.label} is OPERATIONAL`
+    : `[Twele Provider Alert] ${input.label} is ${statusUpper}`;
 
   const text = isRecovery
     ? [
@@ -342,12 +342,12 @@ export async function sendOwnerProviderStatusAlertEmail(input: {
         'All customer services on this provider are active. Automated health check alert cooldown is set to 3 hours.',
         '',
         'Regards,',
-        'TweleSMS Health Monitor',
+        'Twele Health Monitor',
       ].join('\n')
     : [
         'Dear Owner,',
         '',
-        `TweleSMS automated provider health monitoring detected a status change for ${input.label}:`,
+        `Twele automated provider health monitoring detected a status change for ${input.label}:`,
         '',
         `Provider: ${input.label} (${input.provider})`,
         `Current Status: ${statusUpper}`,
@@ -361,7 +361,7 @@ export async function sendOwnerProviderStatusAlertEmail(input: {
           : 'Automated health check alert cooldown is set to 3 hours. You will receive one recovery email when it returns to operational.',
         '',
         'Regards,',
-        'TweleSMS Health Monitor',
+        'Twele Health Monitor',
       ].join('\n');
 
   const badgeColor = isRecovery
@@ -370,8 +370,8 @@ export async function sendOwnerProviderStatusAlertEmail(input: {
       ? '#be123c'
       : '#b45309';
   const headerLabel = isRecovery
-    ? 'TweleSMS Provider Recovery'
-    : 'TweleSMS Provider Health Alert';
+    ? 'Twele Provider Recovery'
+    : 'Twele Provider Health Alert';
   const headline = isRecovery
     ? `${escapeHtml(input.label)} is back to OPERATIONAL`
     : `${escapeHtml(input.label)} is currently ${escapeHtml(statusUpper)}`;
@@ -425,7 +425,7 @@ export async function sendOwnerProviderStatusAlertEmail(input: {
 
   await sendTransactionalEmail({
     to: OWNER_EMAIL,
-    toName: 'TweleSMS Owner',
+    toName: 'Twele Owner',
     subject,
     text,
     html,
@@ -441,7 +441,7 @@ export async function sendOwnerProviderLowFundsAlertEmail(input: {
   occurrences: number;
 }): Promise<void> {
   const exactTimestamp = formatWatTimestamp();
-  const subject = '[Twele SMS Alert] Upstream Gateway Balance Low';
+  const subject = '[Twele Alert] Upstream Gateway Balance Low';
   const balanceLine = input.balanceFormatted || 'Unavailable / Depleted';
 
   const text = [
@@ -456,10 +456,10 @@ export async function sendOwnerProviderLowFundsAlertEmail(input: {
     `Failed Attempts Recorded: ${input.occurrences}`,
     `Exact Timestamp: ${exactTimestamp}`,
     '',
-    'Please top up your provider account immediately from your TweleSMS Admin Dashboard (Receive / Top-up) so customer orders resume without interruption.',
+    'Please top up your provider account immediately from your Twele Admin Dashboard (Receive / Top-up) so customer orders resume without interruption.',
     '',
     'Regards,',
-    'TweleSMS Operations Monitor',
+    'Twele Operations Monitor',
   ].join('\n');
 
   const html = buildTweleEmailShell({
@@ -493,14 +493,14 @@ export async function sendOwnerProviderLowFundsAlertEmail(input: {
         </tr>
       </table>
       <p style="font-size: 12px; color: #64748b; line-height: 1.6; margin: 16px 0 0;">
-        Open <strong>TweleSMS Admin &rarr; Receive / Top-up</strong> to view live provider balances and fund your upstream provider wallet.
+        Open <strong>Twele Admin &rarr; Receive / Top-up</strong> to view live provider balances and fund your upstream provider wallet.
       </p>
     `.trim(),
   });
 
   await sendTransactionalEmail({
     to: OWNER_EMAIL,
-    toName: 'TweleSMS Owner',
+    toName: 'Twele Owner',
     subject,
     text,
     html,
@@ -1047,7 +1047,7 @@ export async function listDisputesAdmin(): Promise<{ disputes: DisputeRecord[] }
       return {
         id: docSnap.id,
         customerUserId,
-        customerEmail: String(d.customerEmail || uInfo?.email || 'customer@twele.co'),
+        customerEmail: String(d.customerEmail || uInfo?.email || 'customer@sms.twele.co'),
         customerWalletKobo: uInfo?.balanceCents ?? 0,
         orderId: String(d.orderId || ''),
         orderSource: d.orderSource === 'service' ? ('service' as const) : ('sms' as const),
@@ -1421,7 +1421,7 @@ export async function sendOwnerRefundApprovalRequestEmail(input: {
 }): Promise<void> {
   const exactTimestamp = formatWatTimestamp();
   const amountText = `₦${input.amountNaira.toLocaleString('en-NG', { maximumFractionDigits: 2 })}`;
-  const subject = `[TweleSMS Approval Required] Refund Request ${input.requestId} (${amountText})`;
+  const subject = `[Twele Approval Required] Refund Request ${input.requestId} (${amountText})`;
 
   const text = [
     'Dear Owner,',
@@ -1442,7 +1442,7 @@ export async function sendOwnerRefundApprovalRequestEmail(input: {
     'Sign in to your Owner Control Hub (Pending Approvals) on sms.twele.co to [Approve Refund] or [Reject Refund].',
     '',
     'Regards,',
-    'TweleSMS Security Team',
+    'Twele Security Team',
   ].join('\n');
 
   const html = buildTweleEmailShell({
@@ -1499,7 +1499,7 @@ export async function sendOwnerRefundApprovalRequestEmail(input: {
 
   await sendTransactionalEmail({
     to: OWNER_EMAIL,
-    toName: 'TweleSMS Owner',
+    toName: 'Twele Owner',
     subject,
     text,
     html,

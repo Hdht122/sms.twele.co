@@ -222,6 +222,7 @@ import {
 import {
   calculateSocialOrderPricingKobo,
   checkSocialOrderStatus,
+  clearSocialCatalogCache,
   fetchSocialServicesCatalog,
   getSocialGatewayConfigStatus,
   placeSocialBoostOrder,
@@ -1040,7 +1041,7 @@ async function startServer() {
         const verified = await verifyMonnifyTransaction(txRef);
         if (!isTweleMoniepointAccountRef(verified.accountReference)) {
           console.log(
-            `[Monnify Webhook] Ignored non-Twele SMS account reference: ${verified.accountReference}`
+            `[Monnify Webhook] Ignored non-Twele account reference: ${verified.accountReference}`
           );
           res.status(200).json({ ok: true, ignored: true, reason: 'non_twelesms_account' });
           return;
@@ -1120,7 +1121,7 @@ async function startServer() {
       const paymentId = String(body.payment_id ?? '').trim();
       const orderId = String(body.order_id || '').trim();
       if (!paymentId || !isValidCryptoOrderId(orderId)) {
-        console.warn(`[Crypto Webhook] Ignored non-Twele SMS crypto order: "${orderId}"`);
+        console.warn(`[Crypto Webhook] Ignored non-Twele crypto order: "${orderId}"`);
         res.status(200).json({ ok: true, ignored: true });
         return;
       }
@@ -1772,7 +1773,7 @@ async function startServer() {
     }
   });
 
-  // Branded TweleSMS 6-Digit Password Reset (Zero Firebase Links or Domains)
+  // Branded Twele 6-Digit Password Reset (Zero Firebase Links or Domains)
   app.post('/api/auth/password-reset/send', async (req, res) => {
     const rawEmail = typeof req.body?.email === 'string' ? req.body.email.trim().toLowerCase() : '';
     if (!isValidEmailAddress(rawEmail)) {
@@ -2674,7 +2675,7 @@ async function startServer() {
         amountKobo,
         recipientCode: recipient.recipientCode,
         reference,
-        reason: note || 'Twele SMS Owner Withdrawal',
+        reason: note || 'Twele Owner Withdrawal',
       });
 
       // 4. Only after Paystack succeeds in initiating the transfer, record & deduct from Owner ledger
@@ -2692,7 +2693,7 @@ async function startServer() {
         transferCode: transfer.transferCode,
         recipientCode: recipient.recipientCode,
         status: ledgerStatus,
-        note: note || 'Twele SMS Owner Withdrawal',
+        note: note || 'Twele Owner Withdrawal',
         requestedByUid: ownerUser.uid,
         requestedByEmail: ownerUser.email,
       });
@@ -3147,7 +3148,7 @@ async function startServer() {
     try {
       const dispute = await createCustomerDisputeAdmin({
         customerUserId,
-        customerEmail: customerEmail || 'customer@twele.co',
+        customerEmail: customerEmail || 'customer@sms.twele.co',
         orderId,
         orderSource,
         serviceType,
@@ -3619,6 +3620,18 @@ async function startServer() {
     const ownerUser = res.locals.ownerUser as VerifiedAdminToken;
     const exchangeRateNgn = Math.round(Number(req.body?.exchangeRateNgn));
     const markupNgn = Math.round(Number(req.body?.markupNgn));
+    const rawAirtime =
+      req.body?.airtimeMarkupPercent === undefined ? 0 : Number(req.body?.airtimeMarkupPercent);
+    const airtimeMarkupPercent = Math.round(rawAirtime * 10) / 10;
+    const dataMarkupNgn = Math.round(
+      req.body?.dataMarkupNgn === undefined ? 50 : Number(req.body?.dataMarkupNgn)
+    );
+    const billsFeeNgn = Math.round(
+      req.body?.billsFeeNgn === undefined ? 100 : Number(req.body?.billsFeeNgn)
+    );
+    const socialMarkupPercent = Math.round(
+      req.body?.socialMarkupPercent === undefined ? 65 : Number(req.body?.socialMarkupPercent)
+    );
     const bankName = req.body?.bankName;
     const smsProvider = req.body?.smsProvider;
 
@@ -3628,6 +3641,30 @@ async function startServer() {
     }
     if (!Number.isFinite(markupNgn) || markupNgn < 0 || markupNgn > 50000) {
       res.status(400).json({ error: 'markupNgn must be between 0 and 50000.' });
+      return;
+    }
+    if (
+      !Number.isFinite(airtimeMarkupPercent) ||
+      airtimeMarkupPercent < -5 ||
+      airtimeMarkupPercent > 20
+    ) {
+      res.status(400).json({ error: 'airtimeMarkupPercent must be between -5% and 20%.' });
+      return;
+    }
+    if (!Number.isFinite(dataMarkupNgn) || dataMarkupNgn < 0 || dataMarkupNgn > 5000) {
+      res.status(400).json({ error: 'dataMarkupNgn must be between ₦0 and ₦5,000.' });
+      return;
+    }
+    if (!Number.isFinite(billsFeeNgn) || billsFeeNgn < 0 || billsFeeNgn > 5000) {
+      res.status(400).json({ error: 'billsFeeNgn must be between ₦0 and ₦5,000.' });
+      return;
+    }
+    if (
+      !Number.isFinite(socialMarkupPercent) ||
+      socialMarkupPercent < 0 ||
+      socialMarkupPercent > 500
+    ) {
+      res.status(400).json({ error: 'socialMarkupPercent must be between 0% and 500%.' });
       return;
     }
     if (bankName !== 'Wema Bank' && bankName !== 'Moniepoint') {
@@ -3648,22 +3685,31 @@ async function startServer() {
       await savePlatformPricingAdmin(ownerUser.uid, {
         exchangeRateNgn,
         markupNgn,
+        airtimeMarkupPercent,
+        dataMarkupNgn,
+        billsFeeNgn,
+        socialMarkupPercent,
         bankName,
         smsProvider,
       });
+      clearSocialCatalogCache();
       void recordAdminActionLog({
         actorUid: ownerUser.uid,
         actorEmail: ownerUser.email,
         actorRole: 'owner',
         action: 'Updated Pricing & Provider',
         target: smsProvider,
-        details: `Rate ₦${exchangeRateNgn}/$, Markup +₦${markupNgn}, Bank ${bankName}`,
+        details: `Rate ₦${exchangeRateNgn}/$, SMS +₦${markupNgn}, Airtime ${airtimeMarkupPercent >= 0 ? '+' : ''}${airtimeMarkupPercent}%, Data +₦${dataMarkupNgn}, Bills +₦${billsFeeNgn}, Social +${socialMarkupPercent}%, Bank ${bankName}`,
       });
       res.json({
         ok: true,
         settings: {
           exchangeRateNgn,
           markupNgn,
+          airtimeMarkupPercent,
+          dataMarkupNgn,
+          billsFeeNgn,
+          socialMarkupPercent,
           bankName,
           smsProvider,
           updatedBy: ownerUser.uid,
@@ -3931,7 +3977,7 @@ async function startServer() {
     const customerName =
       typeof req.body?.fullName === 'string' && req.body.fullName.trim()
         ? req.body.fullName.trim().slice(0, 80)
-        : authUser.name || authUser.email.split('@')[0] || 'Twele SMS User';
+        : authUser.name || authUser.email.split('@')[0] || 'Twele User';
     const idType = req.body?.idType === 'bvn' ? 'bvn' : 'nin';
     const idNumber = typeof req.body?.idNumber === 'string' ? req.body.idNumber.trim() : '';
 
@@ -5220,7 +5266,7 @@ async function startServer() {
         orderId,
         amountUsd,
         payCurrency,
-        description: `Twele SMS Wallet Top-Up (₦${creditAmountNaira.toLocaleString('en-NG')})`,
+        description: `Twele Wallet Top-Up (₦${creditAmountNaira.toLocaleString('en-NG')})`,
         ipnCallbackUrl: `${baseUrl}/api/webhook/nowpayments`,
       });
 
@@ -5319,9 +5365,14 @@ async function startServer() {
 
   // Customer-safe public pricing config (excludes upstream smsProvider; /settings/pricing Firestore doc is Owner-only)
   app.get('/api/pricing/public', async (_req, res) => {
+    res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
     const defaults = {
       exchangeRateNgn: 1650,
       markupNgn: 350,
+      airtimeMarkupPercent: 0,
+      dataMarkupNgn: 50,
+      billsFeeNgn: 100,
+      socialMarkupPercent: 65,
       bankName: 'Wema Bank' as 'Wema Bank' | 'Moniepoint',
     };
     if (!isAdminFirestoreConfigured()) {
@@ -5342,6 +5393,28 @@ async function startServer() {
             : defaults.exchangeRateNgn,
         markupNgn:
           typeof d.markupNgn === 'number' && d.markupNgn >= 0 ? d.markupNgn : defaults.markupNgn,
+        airtimeMarkupPercent:
+          typeof d.airtimeMarkupPercent === 'number' &&
+          d.airtimeMarkupPercent >= -5 &&
+          d.airtimeMarkupPercent <= 20
+            ? d.airtimeMarkupPercent
+            : defaults.airtimeMarkupPercent,
+        dataMarkupNgn:
+          typeof d.dataMarkupNgn === 'number' &&
+          d.dataMarkupNgn >= 0 &&
+          d.dataMarkupNgn <= 5000
+            ? d.dataMarkupNgn
+            : defaults.dataMarkupNgn,
+        billsFeeNgn:
+          typeof d.billsFeeNgn === 'number' && d.billsFeeNgn >= 0 && d.billsFeeNgn <= 5000
+            ? d.billsFeeNgn
+            : defaults.billsFeeNgn,
+        socialMarkupPercent:
+          typeof d.socialMarkupPercent === 'number' &&
+          d.socialMarkupPercent >= 0 &&
+          d.socialMarkupPercent <= 500
+            ? d.socialMarkupPercent
+            : defaults.socialMarkupPercent,
         bankName: d.bankName === 'Moniepoint' ? 'Moniepoint' : 'Wema Bank',
       });
     } catch {
@@ -5723,12 +5796,14 @@ async function startServer() {
     const rawTelco = typeof req.query?.telco === 'string' ? req.query.telco.trim() : 'MTN';
     const telco = VTU_NETWORKS.has(rawTelco) ? rawTelco : 'MTN';
     const ckStatus = getClubkonnectConfigStatus();
+    const pricing = await getPlatformPricingAdmin();
+    const dataMarkupNgn = pricing.dataMarkupNgn;
 
     const fallbackPlans = Object.entries(VTU_DATA_BUNDLES).map(([id, spec]) => ({
       id,
       telco,
       label: spec.label,
-      priceNgn: spec.priceNgn,
+      priceNgn: spec.priceNgn + dataMarkupNgn,
       isDirect: true,
     }));
 
@@ -5754,7 +5829,7 @@ async function startServer() {
                 id: p.id,
                 telco: p.telco,
                 label: p.label,
-                priceNgn: p.priceNgn,
+                priceNgn: p.priceNgn + dataMarkupNgn,
                 isDirect: p.isDirect,
               }))
             : fallbackPlans,
@@ -5877,6 +5952,9 @@ async function startServer() {
         ? req.body.bettingCustomerId.trim().slice(0, 40)
         : '';
 
+    const pricing = await getPlatformPricingAdmin();
+    let retailPriceNgn = 0;
+
     if (mode === 'airtime') {
       if (!VTU_NETWORKS.has(telco)) {
         res.status(400).json({ error: 'Select a supported Nigerian mobile network.' });
@@ -5891,6 +5969,10 @@ async function startServer() {
         res.status(400).json({ error: 'Airtime amount must be between ₦50 and ₦50,000.' });
         return;
       }
+      retailPriceNgn = Math.max(
+        50,
+        Math.round(amountNgn * (1 + pricing.airtimeMarkupPercent / 100))
+      );
       title = `${telco} Airtime · ₦${amountNgn.toLocaleString('en-NG')}`;
       targetLabel = normalizedPhone;
     } else if (mode === 'data') {
@@ -5924,6 +6006,7 @@ async function startServer() {
         amountNgn = bundle.priceNgn;
         title = `${telco} Data · ${bundle.label}`;
       }
+      retailPriceNgn = amountNgn + pricing.dataMarkupNgn;
       targetLabel = normalizedPhone;
     } else if (mode === 'betting') {
       const providerName = VTU_BETTING_NAMES[bettingProviderId];
@@ -5940,6 +6023,7 @@ async function startServer() {
         res.status(400).json({ error: 'Betting top-up amount must be between ₦100 and ₦500,000.' });
         return;
       }
+      retailPriceNgn = amountNgn + pricing.billsFeeNgn;
       title = `${providerName} · ₦${amountNgn.toLocaleString('en-NG')}`;
       targetLabel = `User ID: ${bettingCustomerId}`;
     } else {
@@ -5972,10 +6056,12 @@ async function startServer() {
         }
         title = `${billerName} ${meterType === '01' ? 'Prepaid' : 'Postpaid'} · ₦${amountNgn.toLocaleString('en-NG')}`;
       }
+      retailPriceNgn = amountNgn + pricing.billsFeeNgn;
       targetLabel = billAccountNumber;
     }
 
-    const costKobo = amountNgn * 100;
+    const costKobo = retailPriceNgn * 100;
+    const wholesaleKobo = amountNgn * 100;
     const requestId = buildClubkonnectRequestId();
 
     let holdResult: { previousBalanceKobo: number; newBalanceKobo: number };
@@ -5988,6 +6074,9 @@ async function startServer() {
         title,
         targetLabel,
         costKobo,
+        wholesaleKobo,
+        retailPriceNgn,
+        wholesaleCostNgn: amountNgn,
       });
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Unable to debit wallet.';
@@ -6363,9 +6452,16 @@ async function startServer() {
     try {
       const pricing = await getPlatformPricingAdmin().catch(() => ({
         exchangeRateNgn: 1650,
-        markupNgn: 500,
+        markupNgn: 350,
+        airtimeMarkupPercent: 0,
+        dataMarkupNgn: 50,
+        billsFeeNgn: 100,
+        socialMarkupPercent: 65,
       }));
-      const { configured, items } = await fetchSocialServicesCatalog(pricing.exchangeRateNgn);
+      const { configured, items } = await fetchSocialServicesCatalog(
+        pricing.exchangeRateNgn,
+        pricing.socialMarkupPercent
+      );
       res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
       res.json({
         ok: true,
@@ -6418,9 +6514,16 @@ async function startServer() {
 
     const pricing = await getPlatformPricingAdmin().catch(() => ({
       exchangeRateNgn: 1650,
-      markupNgn: 500,
+      markupNgn: 350,
+      airtimeMarkupPercent: 0,
+      dataMarkupNgn: 50,
+      billsFeeNgn: 100,
+      socialMarkupPercent: 65,
     }));
-    const { configured, items } = await fetchSocialServicesCatalog(pricing.exchangeRateNgn);
+    const { configured, items } = await fetchSocialServicesCatalog(
+      pricing.exchangeRateNgn,
+      pricing.socialMarkupPercent
+    );
     const selectedService = items.find((s) => s.id === serviceId);
 
     if (!selectedService) {

@@ -159,9 +159,24 @@ service cloud.firestore {
 
     function isValidPlatformSettings(data) {
       return data.keys().hasAll(['exchangeRateNgn', 'markupNgn', 'bankName', 'smsProvider', 'updatedBy', 'updatedAt'])
-        && data.keys().hasOnly(['exchangeRateNgn', 'markupNgn', 'bankName', 'smsProvider', 'updatedBy', 'updatedAt'])
+        && data.keys().hasOnly([
+          'exchangeRateNgn',
+          'markupNgn',
+          'airtimeMarkupPercent',
+          'dataMarkupNgn',
+          'billsFeeNgn',
+          'socialMarkupPercent',
+          'bankName',
+          'smsProvider',
+          'updatedBy',
+          'updatedAt'
+        ])
         && data.exchangeRateNgn is number && data.exchangeRateNgn >= 100 && data.exchangeRateNgn <= 10000
         && data.markupNgn is number && data.markupNgn >= 0 && data.markupNgn <= 50000
+        && (!('airtimeMarkupPercent' in data) || (data.airtimeMarkupPercent is number && data.airtimeMarkupPercent >= -5 && data.airtimeMarkupPercent <= 20))
+        && (!('dataMarkupNgn' in data) || (data.dataMarkupNgn is number && data.dataMarkupNgn >= 0 && data.dataMarkupNgn <= 5000))
+        && (!('billsFeeNgn' in data) || (data.billsFeeNgn is number && data.billsFeeNgn >= 0 && data.billsFeeNgn <= 5000))
+        && (!('socialMarkupPercent' in data) || (data.socialMarkupPercent is number && data.socialMarkupPercent >= 0 && data.socialMarkupPercent <= 500))
         && data.bankName in ['Wema Bank', 'Moniepoint']
         && data.smsProvider in ['5sim', 'sms-activate', 'daisysms', 'smspool']
         && isValidId(data.updatedBy)
@@ -229,7 +244,18 @@ service cloud.firestore {
         && settingId == 'pricing'
         && isValidPlatformSettings(incoming())
         && incoming().updatedAt == request.time
-        && incoming().diff(existing()).affectedKeys().hasOnly(['exchangeRateNgn', 'markupNgn', 'bankName', 'smsProvider', 'updatedBy', 'updatedAt']);
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'exchangeRateNgn',
+          'markupNgn',
+          'airtimeMarkupPercent',
+          'dataMarkupNgn',
+          'billsFeeNgn',
+          'socialMarkupPercent',
+          'bankName',
+          'smsProvider',
+          'updatedBy',
+          'updatedAt'
+        ]);
 
       allow delete: if false;
     }

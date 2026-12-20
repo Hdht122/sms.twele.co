@@ -23,6 +23,8 @@ import type { PublicSocialServiceItem, SocialPlatformId, UserProfile } from '../
 
 interface SocialBoostViewProps {
   userProfile: UserProfile;
+  exchangeRateNgn?: number;
+  socialMarkupPercent?: number;
   onOpenFund: () => void;
   onBackHome: () => void;
   onCopyToast: (msg: string) => void;
@@ -170,6 +172,8 @@ function computeRetailNgn(retailNgnPer1000: number, quantity: number): number {
 
 export function SocialBoostView({
   userProfile,
+  exchangeRateNgn,
+  socialMarkupPercent,
   onOpenFund,
   onBackHome,
   onCopyToast,
@@ -221,7 +225,7 @@ export function SocialBoostView({
   useEffect(() => {
     window.scrollTo(0, 0);
     void loadCatalog();
-  }, [loadCatalog]);
+  }, [loadCatalog, exchangeRateNgn, socialMarkupPercent]);
 
   const platformMeta = useMemo(
     () => PLATFORMS.find((p) => p.id === selectedPlatform) || PLATFORMS[0],

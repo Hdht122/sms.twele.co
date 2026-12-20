@@ -68,9 +68,12 @@ export function GetAppModal({
           <div className="flex items-center gap-3 min-w-0">
             <div className="w-11 h-11 rounded-[11px] overflow-hidden shrink-0 shadow-md">
               <img
-                src="/email-logo.png"
-                alt="TweleSMS app icon"
-                className="w-full h-full object-contain"
+                src="/pwa-512x512.png"
+                alt="Twele app icon"
+                width={44}
+                height={44}
+                referrerPolicy="no-referrer"
+                className="w-full h-full object-cover"
               />
             </div>
             <div className="min-w-0">
@@ -78,7 +81,7 @@ export function GetAppModal({
                 id="get-app-modal-title"
                 className="text-base font-bold font-display truncate"
               >
-                Get TweleSMS App
+                Get Twele App
               </h2>
               <p className="text-[11px] text-purple-100 truncate">
                 Save to your Home Screen for quick access
@@ -102,7 +105,7 @@ export function GetAppModal({
               <CheckCircle2 className="w-5 h-5 text-emerald-600 shrink-0 mt-0.5" />
               <div className="space-y-1">
                 <div className="text-sm font-bold text-emerald-950">
-                  TweleSMS App is Installed
+                  Twele App is Installed
                 </div>
                 <p className="text-xs text-emerald-800 leading-relaxed">
                   You are already using the installed app version from your Home Screen.

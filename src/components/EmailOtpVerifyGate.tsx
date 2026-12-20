@@ -5,6 +5,7 @@ import { auth } from '../firebase';
 import { AppBackground } from './AppBackground';
 import { AuthFooter } from './AuthFooter';
 import { OtpCodeInput } from './OtpCodeInput';
+import { TweleBrandLogo } from './TweleBrandLogo';
 
 interface EmailOtpVerifyGateProps {
   user: User;
@@ -186,23 +187,12 @@ export function EmailOtpVerifyGate({
   );
 
   return (
-    <div className="relative min-h-screen w-full max-w-full overflow-x-hidden text-slate-900 flex flex-col justify-center px-4 py-10">
+    <div className="relative min-h-[100dvh] w-full max-w-full overflow-x-hidden text-slate-900 flex flex-col justify-center px-4 pt-10 pb-36 sm:pb-40">
       <AppBackground />
 
       <div className="relative z-10 w-full max-w-md mx-auto space-y-5">
         {/* Brand Title */}
-        <div className="text-center space-y-2.5">
-          <div className="w-16 h-16 rounded-2xl overflow-hidden shadow-lg shadow-purple-500/25 mx-auto">
-            <img
-              src="/email-logo.png"
-              alt="TweleSMS logo"
-              className="w-full h-full object-contain"
-            />
-          </div>
-          <div className="text-2xl font-extrabold font-display tracking-tight text-slate-900">
-            Twele<span className="text-[#7C3AED]">SMS</span>
-          </div>
-        </div>
+        <TweleBrandLogo variant="auth" />
 
         {/* Verification Card */}
         <div className="bg-white/95 backdrop-blur-md border border-purple-100 rounded-3xl p-6 sm:p-7 shadow-xl shadow-purple-500/10 space-y-5">

@@ -23,12 +23,16 @@ import {
   Shield,
   ShieldCheck,
   SlidersHorizontal,
+  Smartphone,
   Ticket,
   Trash2,
+  TrendingUp,
   UserPlus,
   Users,
   Wallet,
+  Wifi,
   X,
+  Zap,
 } from 'lucide-react';
 import { calculateTieredNairaPrice, formatNaira } from '../../lib/catalog';
 import { BOOTSTRAP_ADMIN_EMAIL } from '../../services/firestoreService';
@@ -142,6 +146,14 @@ export interface AdminWorkspaceViewsProps {
   setExchangeRateNgn: (v: string) => void;
   markupNgn: string;
   setMarkupNgn: (v: string) => void;
+  airtimeMarkupPercent: string;
+  setAirtimeMarkupPercent: (v: string) => void;
+  dataMarkupNgn: string;
+  setDataMarkupNgn: (v: string) => void;
+  billsFeeNgn: string;
+  setBillsFeeNgn: (v: string) => void;
+  socialMarkupPercent: string;
+  setSocialMarkupPercent: (v: string) => void;
   bankName: PlatformSettings['bankName'];
   setBankName: (v: PlatformSettings['bankName']) => void;
   smsProvider: PlatformSettings['smsProvider'];
@@ -338,6 +350,14 @@ export function AdminWorkspaceViews(props: AdminWorkspaceViewsProps) {
     setExchangeRateNgn,
     markupNgn,
     setMarkupNgn,
+    airtimeMarkupPercent,
+    setAirtimeMarkupPercent,
+    dataMarkupNgn,
+    setDataMarkupNgn,
+    billsFeeNgn,
+    setBillsFeeNgn,
+    socialMarkupPercent,
+    setSocialMarkupPercent,
     bankName,
     setBankName,
     smsProvider,
@@ -397,8 +417,19 @@ export function AdminWorkspaceViews(props: AdminWorkspaceViewsProps) {
   const filteredOrderOwner = orderOwnerFilter ? usersById.get(orderOwnerFilter) : null;
 
   const previewRate = Math.max(100, Number(exchangeRateNgn) || 1650);
+  const previewAirtimePct = Number.isFinite(Number(airtimeMarkupPercent))
+    ? Math.max(-5, Math.min(20, Number(airtimeMarkupPercent)))
+    : 0;
+  const previewDataMarkup = Math.max(0, Math.round(Number(dataMarkupNgn) || 0));
+  const previewBillsFee = Math.max(0, Math.round(Number(billsFeeNgn) || 0));
+  const previewSocialPct = Math.max(0, Math.min(500, Math.round(Number(socialMarkupPercent) || 65)));
   const sampleUnder2 = calculateTieredNairaPrice(0.97, previewRate);
   const sample2Plus = calculateTieredNairaPrice(3.0, previewRate);
+  const sampleAirtime1000 = Math.max(50, Math.round(1000 * (1 + previewAirtimePct / 100)));
+  const sampleData1Gb = 380 + previewDataMarkup;
+  const sampleBill5000 = 5000 + previewBillsFee;
+  const sampleSocial1kRaw = Math.round(Math.round(1.45 * previewRate) * (1 + previewSocialPct / 100));
+  const sampleSocial1k = Math.max(500, Math.ceil(sampleSocial1kRaw / 50) * 50);
 
   const ADMIN_TICKET_QUICK_TEMPLATES = [
     {
@@ -574,7 +605,7 @@ export function AdminWorkspaceViews(props: AdminWorkspaceViewsProps) {
             <div className="bg-purple-50/75 border border-purple-200/80 rounded-xl p-3 space-y-1">
               <div className="flex items-center justify-between gap-2 text-xs">
                 <span className="font-bold text-slate-900">
-                  {ticket.adminReplyByName || 'Twele SMS Support'}
+                  {ticket.adminReplyByName || 'Twele Support'}
                 </span>
               </div>
               <p className="text-xs text-slate-800 leading-relaxed whitespace-pre-wrap break-words">
@@ -1350,96 +1381,237 @@ export function AdminWorkspaceViews(props: AdminWorkspaceViewsProps) {
     return (
       <section className="space-y-4">
         <SectionTopBar
-          title="Pricing & Markup"
-          subtitle="Control Naira exchange rate, per-number markup, and primary bank rail"
+          title="Pricing & Rate Control"
+          subtitle="Set live Naira retail rates across Virtual Numbers, Airtime, Data, Utility Bills & Social Boost"
           onBack={onBackToDashboard}
         />
 
         <form
           onSubmit={onSavePricingForm}
-          className="bg-white border border-slate-200/80 rounded-3xl p-5 sm:p-6 shadow-2xs space-y-5"
+          className="bg-white border border-slate-200/80 rounded-3xl p-5 sm:p-6 shadow-2xs space-y-6"
         >
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-            <label className="space-y-1.5 block">
-              <span className="text-xs font-bold text-slate-700 flex items-center gap-1.5">
-                <Coins className="w-3.5 h-3.5 text-[#6D28D9]" />
-                USD → NGN Exchange Rate (₦)
-              </span>
-              <input
-                type="number"
-                min={100}
-                max={10000}
-                step={1}
-                value={exchangeRateNgn}
-                onChange={(e) => setExchangeRateNgn(e.target.value)}
-                className="w-full h-11 px-3.5 rounded-xl bg-slate-50 border border-slate-200 text-sm font-bold text-slate-900 font-mono focus:bg-white focus:outline-none focus:border-[#6D28D9]"
-              />
-            </label>
+          {/* Group 1: Virtual Numbers & USD Services */}
+          <div className="space-y-3">
+            <div className="text-[11px] font-bold uppercase tracking-wider text-[#6D28D9]">
+              Virtual Numbers &amp; USD Services
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+              <label className="space-y-1.5 block">
+                <span className="text-xs font-bold text-slate-700 flex items-center gap-1.5">
+                  <Coins className="w-3.5 h-3.5 text-[#6D28D9]" />
+                  USD → NGN Exchange Rate (₦)
+                </span>
+                <input
+                  type="number"
+                  min={100}
+                  max={10000}
+                  step={1}
+                  value={exchangeRateNgn}
+                  onChange={(e) => setExchangeRateNgn(e.target.value)}
+                  className="w-full h-11 px-3.5 rounded-xl bg-slate-50 border border-slate-200 text-sm font-bold text-slate-900 font-mono focus:bg-white focus:outline-none focus:border-[#6D28D9]"
+                />
+                <span className="text-[11px] text-slate-500 block">
+                  Used for Virtual Numbers, eSIMs, and Social Boost USD conversion
+                </span>
+              </label>
 
-            <label className="space-y-1.5 block">
-              <span className="text-xs font-bold text-slate-700 flex items-center gap-1.5">
-                <SlidersHorizontal className="w-3.5 h-3.5 text-[#6D28D9]" />
-                Profit Markup per Order (₦)
-              </span>
-              <input
-                type="number"
-                min={0}
-                max={50000}
-                step={10}
-                value={markupNgn}
-                onChange={(e) => setMarkupNgn(e.target.value)}
-                className="w-full h-11 px-3.5 rounded-xl bg-slate-50 border border-slate-200 text-sm font-bold text-slate-900 font-mono focus:bg-white focus:outline-none focus:border-[#6D28D9]"
-              />
-            </label>
-          </div>
-
-          <div className="space-y-1.5">
-            <span className="text-xs font-bold text-slate-700 block">
-              Primary Virtual Account Bank
-            </span>
-            <div className="grid grid-cols-2 gap-2.5">
-              {(['Moniepoint', 'Wema Bank'] as Array<PlatformSettings['bankName']>).map((bank) => (
-                <button
-                  key={bank}
-                  type="button"
-                  onClick={() => setBankName(bank)}
-                  className={`h-11 rounded-xl text-xs font-bold border transition-colors cursor-pointer ${
-                    bankName === bank
-                      ? 'bg-purple-50 border-[#6D28D9] text-[#6D28D9]'
-                      : 'bg-white border-slate-200 text-slate-600 hover:bg-slate-50'
-                  }`}
-                >
-                  {bank}
-                </button>
-              ))}
+              <label className="space-y-1.5 block">
+                <span className="text-xs font-bold text-slate-700 flex items-center gap-1.5">
+                  <SlidersHorizontal className="w-3.5 h-3.5 text-[#6D28D9]" />
+                  Virtual Number Profit Markup (₦)
+                </span>
+                <input
+                  type="number"
+                  min={0}
+                  max={50000}
+                  step={10}
+                  value={markupNgn}
+                  onChange={(e) => setMarkupNgn(e.target.value)}
+                  className="w-full h-11 px-3.5 rounded-xl bg-slate-50 border border-slate-200 text-sm font-bold text-slate-900 font-mono focus:bg-white focus:outline-none focus:border-[#6D28D9]"
+                />
+                <span className="text-[11px] text-slate-500 block">
+                  Fixed Naira margin added on top of wholesale USD orders
+                </span>
+              </label>
             </div>
           </div>
 
+          {/* Group 2: Nigerian Airtime, Data & Utility Bills */}
+          <div className="space-y-3 pt-4 border-t border-slate-100">
+            <div className="text-[11px] font-bold uppercase tracking-wider text-[#6D28D9]">
+              Airtime, Data Plans &amp; Utility Bills
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+              <label className="space-y-1.5 block">
+                <span className="text-xs font-bold text-slate-700 flex items-center gap-1.5">
+                  <Smartphone className="w-3.5 h-3.5 text-[#6D28D9]" />
+                  Airtime Rate Adjustment (%)
+                </span>
+                <input
+                  type="number"
+                  min={-5}
+                  max={20}
+                  step={0.5}
+                  value={airtimeMarkupPercent}
+                  onChange={(e) => setAirtimeMarkupPercent(e.target.value)}
+                  className="w-full h-11 px-3.5 rounded-xl bg-slate-50 border border-slate-200 text-sm font-bold text-slate-900 font-mono focus:bg-white focus:outline-none focus:border-[#6D28D9]"
+                />
+                <span className="text-[11px] text-slate-500 block">
+                  0% = face value, negative = discount, positive = fee
+                </span>
+              </label>
+
+              <label className="space-y-1.5 block">
+                <span className="text-xs font-bold text-slate-700 flex items-center gap-1.5">
+                  <Wifi className="w-3.5 h-3.5 text-[#6D28D9]" />
+                  Data Plan Markup (₦)
+                </span>
+                <input
+                  type="number"
+                  min={0}
+                  max={5000}
+                  step={10}
+                  value={dataMarkupNgn}
+                  onChange={(e) => setDataMarkupNgn(e.target.value)}
+                  className="w-full h-11 px-3.5 rounded-xl bg-slate-50 border border-slate-200 text-sm font-bold text-slate-900 font-mono focus:bg-white focus:outline-none focus:border-[#6D28D9]"
+                />
+                <span className="text-[11px] text-slate-500 block">
+                  Added to every MTN, Airtel, Glo &amp; 9mobile data bundle
+                </span>
+              </label>
+
+              <label className="space-y-1.5 block">
+                <span className="text-xs font-bold text-slate-700 flex items-center gap-1.5">
+                  <Zap className="w-3.5 h-3.5 text-[#6D28D9]" />
+                  Utility Bills &amp; Betting Fee (₦)
+                </span>
+                <input
+                  type="number"
+                  min={0}
+                  max={5000}
+                  step={10}
+                  value={billsFeeNgn}
+                  onChange={(e) => setBillsFeeNgn(e.target.value)}
+                  className="w-full h-11 px-3.5 rounded-xl bg-slate-50 border border-slate-200 text-sm font-bold text-slate-900 font-mono focus:bg-white focus:outline-none focus:border-[#6D28D9]"
+                />
+                <span className="text-[11px] text-slate-500 block">
+                  Convenience fee for Electricity, Cable TV &amp; Betting
+                </span>
+              </label>
+            </div>
+          </div>
+
+          {/* Group 3: Social Boost Services & Bank Rail */}
+          <div className="space-y-3 pt-4 border-t border-slate-100">
+            <div className="text-[11px] font-bold uppercase tracking-wider text-[#6D28D9]">
+              Social Boost &amp; Deposit Rail
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+              <label className="space-y-1.5 block">
+                <span className="text-xs font-bold text-slate-700 flex items-center gap-1.5">
+                  <TrendingUp className="w-3.5 h-3.5 text-[#6D28D9]" />
+                  Social Boost Profit Margin (%)
+                </span>
+                <input
+                  type="number"
+                  min={0}
+                  max={500}
+                  step={5}
+                  value={socialMarkupPercent}
+                  onChange={(e) => setSocialMarkupPercent(e.target.value)}
+                  className="w-full h-11 px-3.5 rounded-xl bg-slate-50 border border-slate-200 text-sm font-bold text-slate-900 font-mono focus:bg-white focus:outline-none focus:border-[#6D28D9]"
+                />
+                <span className="text-[11px] text-slate-500 block">
+                  Applied over wholesale USD/1,000 cost (rounded neatly to ₦50)
+                </span>
+              </label>
+
+              <div className="space-y-1.5">
+                <span className="text-xs font-bold text-slate-700 block">
+                  Primary Virtual Account Bank
+                </span>
+                <div className="grid grid-cols-2 gap-2.5">
+                  {(['Moniepoint', 'Wema Bank'] as Array<PlatformSettings['bankName']>).map(
+                    (bank) => (
+                      <button
+                        key={bank}
+                        type="button"
+                        onClick={() => setBankName(bank)}
+                        className={`h-11 rounded-xl text-xs font-bold border transition-colors cursor-pointer ${
+                          bankName === bank
+                            ? 'bg-purple-50 border-[#6D28D9] text-[#6D28D9]'
+                            : 'bg-white border-slate-200 text-slate-600 hover:bg-slate-50'
+                        }`}
+                      >
+                        {bank}
+                      </button>
+                    )
+                  )}
+                </div>
+              </div>
+            </div>
+          </div>
+
+          {/* Live Customer Price Preview Across All 5 Services */}
           <div className="bg-[#F5F3FF] border border-[#DDD6FE] rounded-2xl p-4 space-y-3">
             <div className="text-[11px] font-bold uppercase tracking-wide text-[#6D28D9]">
-              Live Customer Price Preview (Tiered Engine · Rounded to ₦50)
+              Live Customer Checkout Preview (All 5 Services)
             </div>
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-              <div className="bg-white/90 border border-[#DDD6FE] rounded-xl p-3 flex items-center justify-between gap-2">
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
+              <div className="bg-white/95 border border-[#DDD6FE] rounded-xl p-3 flex items-center justify-between gap-2">
                 <div>
-                  <div className="text-[11px] font-bold text-[#6D28D9]">Under $2.00 (2.0×)</div>
-                  <div className="text-[11px] text-slate-600">
-                    $0.97 wholesale at ₦{previewRate.toLocaleString()}/$
-                  </div>
+                  <div className="text-[11px] font-bold text-[#6D28D9]">SMS (&lt;$2 · 2.0×)</div>
+                  <div className="text-[11px] text-slate-600">$0.97 at ₦{previewRate.toLocaleString()}/$</div>
                 </div>
-                <div className="text-lg font-extrabold font-mono text-[#1E1B4B] tabular-nums">
+                <div className="text-base font-extrabold font-mono text-[#1E1B4B] tabular-nums">
                   ₦{sampleUnder2.totalNaira.toLocaleString('en-NG')}
                 </div>
               </div>
-              <div className="bg-white/90 border border-[#DDD6FE] rounded-xl p-3 flex items-center justify-between gap-2">
+              <div className="bg-white/95 border border-[#DDD6FE] rounded-xl p-3 flex items-center justify-between gap-2">
                 <div>
-                  <div className="text-[11px] font-bold text-[#6D28D9]">$2.00 &amp; Up (1.5×)</div>
+                  <div className="text-[11px] font-bold text-[#6D28D9]">SMS ($2+ · 1.5×)</div>
+                  <div className="text-[11px] text-slate-600">$3.00 at ₦{previewRate.toLocaleString()}/$</div>
+                </div>
+                <div className="text-base font-extrabold font-mono text-[#1E1B4B] tabular-nums">
+                  ₦{sample2Plus.totalNaira.toLocaleString('en-NG')}
+                </div>
+              </div>
+              <div className="bg-white/95 border border-[#DDD6FE] rounded-xl p-3 flex items-center justify-between gap-2">
+                <div>
+                  <div className="text-[11px] font-bold text-[#6D28D9]">₦1,000 Airtime</div>
                   <div className="text-[11px] text-slate-600">
-                    $3.00 wholesale at ₦{previewRate.toLocaleString()}/$
+                    {previewAirtimePct >= 0 ? `+${previewAirtimePct}%` : `${previewAirtimePct}%`} adjustment
                   </div>
                 </div>
-                <div className="text-lg font-extrabold font-mono text-[#1E1B4B] tabular-nums">
-                  ₦{sample2Plus.totalNaira.toLocaleString('en-NG')}
+                <div className="text-base font-extrabold font-mono text-[#1E1B4B] tabular-nums">
+                  ₦{sampleAirtime1000.toLocaleString('en-NG')}
+                </div>
+              </div>
+              <div className="bg-white/95 border border-[#DDD6FE] rounded-xl p-3 flex items-center justify-between gap-2">
+                <div>
+                  <div className="text-[11px] font-bold text-[#6D28D9]">1GB Data Plan</div>
+                  <div className="text-[11px] text-slate-600">Base ₦380 + ₦{previewDataMarkup.toLocaleString()}</div>
+                </div>
+                <div className="text-base font-extrabold font-mono text-[#1E1B4B] tabular-nums">
+                  ₦{sampleData1Gb.toLocaleString('en-NG')}
+                </div>
+              </div>
+              <div className="bg-white/95 border border-[#DDD6FE] rounded-xl p-3 flex items-center justify-between gap-2">
+                <div>
+                  <div className="text-[11px] font-bold text-[#6D28D9]">₦5,000 Utility Bill</div>
+                  <div className="text-[11px] text-slate-600">+ ₦{previewBillsFee.toLocaleString()} fee</div>
+                </div>
+                <div className="text-base font-extrabold font-mono text-[#1E1B4B] tabular-nums">
+                  ₦{sampleBill5000.toLocaleString('en-NG')}
+                </div>
+              </div>
+              <div className="bg-white/95 border border-[#DDD6FE] rounded-xl p-3 flex items-center justify-between gap-2">
+                <div>
+                  <div className="text-[11px] font-bold text-[#6D28D9]">1k Social Followers</div>
+                  <div className="text-[11px] text-slate-600">$1.45 base + {previewSocialPct}%</div>
+                </div>
+                <div className="text-base font-extrabold font-mono text-[#1E1B4B] tabular-nums">
+                  ₦{sampleSocial1k.toLocaleString('en-NG')}
                 </div>
               </div>
             </div>
@@ -1448,8 +1620,8 @@ export function AdminWorkspaceViews(props: AdminWorkspaceViewsProps) {
           <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
             <div className="text-xs text-slate-500">
               {pricingSavedAt
-                ? `Last saved at ${new Date(pricingSavedAt).toLocaleTimeString()}`
-                : 'Changes apply immediately to new customer orders.'}
+                ? `Saved to Firestore at ${new Date(pricingSavedAt).toLocaleTimeString()} · Active for all customers`
+                : 'Saved directly to Firestore and applied immediately across all customer checkouts.'}
             </div>
             <button
               type="submit"
@@ -1457,7 +1629,7 @@ export function AdminWorkspaceViews(props: AdminWorkspaceViewsProps) {
               className="h-11 px-5 rounded-xl bg-[#6D28D9] hover:bg-[#5B21B6] text-white text-xs font-bold inline-flex items-center gap-2 cursor-pointer disabled:opacity-60 transition-colors"
             >
               <Save className="w-4 h-4" />
-              <span>{isSavingPricing ? 'Saving...' : 'Save Pricing Rules'}</span>
+              <span>{isSavingPricing ? 'Saving...' : 'Save All Pricing Rates'}</span>
             </button>
           </div>
         </form>

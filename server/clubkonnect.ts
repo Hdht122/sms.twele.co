@@ -256,7 +256,7 @@ async function fetchRawClubkonnectPlansPayload(userId: string): Promise<Record<s
         method: 'GET',
         headers: {
           Accept: 'application/json, text/plain;q=0.9',
-          'User-Agent': 'TweleSMS/1.0',
+          'User-Agent': 'Twele/1.0',
         },
         signal: AbortSignal.timeout(15000),
       });

@@ -482,7 +482,7 @@ export function FundWalletModal({
           amount: Number(data.amount ?? parsedNaira),
           bankName: data.bankName || 'Wema Bank',
           accountNumber: data.accountNumber,
-          accountName: data.accountName || 'Paystack - Twele SMS',
+          accountName: data.accountName || 'Paystack - Twele',
           expiresAt: data.expiresAt ?? null,
         });
         setIsInitiatingPaystack(false);
@@ -664,7 +664,7 @@ export function FundWalletModal({
   const handleShareCryptoAddress = async () => {
     if (!generatedDeposit) return;
     const coinSymbol = generatedDeposit.coin.toUpperCase();
-    const shareText = `TweleSMS ${coinSymbol} (${generatedDeposit.networkLabel}) Deposit\nAmount: ${generatedDeposit.payAmount} ${coinSymbol}\nAddress: ${generatedDeposit.payAddress}`;
+    const shareText = `Twele ${coinSymbol} (${generatedDeposit.networkLabel}) Deposit\nAmount: ${generatedDeposit.payAmount} ${coinSymbol}\nAddress: ${generatedDeposit.payAddress}`;
     try {
       if (typeof navigator.share === 'function') {
         await navigator.share({
@@ -832,7 +832,7 @@ export function FundWalletModal({
               <p className="text-xs font-medium text-slate-500 px-1">
                 {ownerMode
                   ? 'Deposit funds via Paystack (NGN) or Crypto (USDC, USDT, LTC):'
-                  : 'Choose how you want to fund your Twele SMS wallet:'}
+                  : 'Choose how you want to fund your Twele wallet:'}
               </p>
 
               {/* Option 1: Nigeria Bank & Paystack (with Moniepoint status) */}
@@ -1430,7 +1430,7 @@ export function FundWalletModal({
                       {[
                         'Generate & copy your dedicated Moniepoint account number above.',
                         'Transfer any amount from any Nigerian bank app (OPay, Kuda, GTBank, PalmPay, etc.).',
-                        'Your Twele SMS balance updates automatically within seconds.',
+                        'Your Twele balance updates automatically within seconds.',
                       ].map((step, idx) => (
                         <div
                           key={step}
@@ -2160,7 +2160,7 @@ export function FundWalletModal({
                         : <span className="font-semibold text-[#6D28D9]">{supportedNetworksText}</span>.
                       </p>
                       <p className="text-[11px] text-slate-500">
-                        Supported crypto assets on Twele SMS: USDC (BEP20, Solana), USDT (BEP20,
+                        Supported crypto assets on Twele: USDC (BEP20, Solana), USDT (BEP20,
                         TRC20), and LTC (Litecoin).
                       </p>
                     </div>

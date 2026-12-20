@@ -317,7 +317,7 @@ export async function initializePaystackDirectBankTransfer(input: {
 
   const bankName = String(payload.data?.bank?.name || 'Wema Bank').trim() || 'Wema Bank';
   const rawAccountName = String(payload.data?.account_name || '').trim();
-  const accountName = rawAccountName || 'Paystack - Twele SMS';
+  const accountName = rawAccountName || 'Paystack - Twele';
 
   return {
     reference: String(payload.data?.reference || input.reference),
@@ -921,7 +921,7 @@ export async function initiatePaystackTransfer(input: {
   const amountKobo = Math.round(Number(input.amountKobo));
   const recipientCode = String(input.recipientCode || '').trim();
   const reference = String(input.reference || '').trim();
-  const reason = String(input.reason || 'Twele SMS Owner Withdrawal').trim().slice(0, 100);
+  const reason = String(input.reason || 'Twele Owner Withdrawal').trim().slice(0, 100);
 
   if (!Number.isFinite(amountKobo) || amountKobo < OWNER_PAYOUT_MIN_NGN * 100) {
     throw new Error(`Minimum withdrawal amount is ₦${OWNER_PAYOUT_MIN_NGN.toLocaleString()}.`);

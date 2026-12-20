@@ -216,6 +216,10 @@ type HomeSection = 'dashboard' | 'inbox' | 'services' | 'social-boost';
 const DEFAULT_PLATFORM_SETTINGS: PlatformSettings = {
   exchangeRateNgn: 1650,
   markupNgn: 350,
+  airtimeMarkupPercent: 0,
+  dataMarkupNgn: 50,
+  billsFeeNgn: 100,
+  socialMarkupPercent: 65,
   bankName: 'Moniepoint',
   smsProvider: 'smspool',
 };
@@ -435,7 +439,7 @@ export default function App() {
       const msg = err instanceof Error ? err.message : 'Unable to reach database.';
       setProfileLoadError(
         msg.toLowerCase().includes('offline') || msg.toLowerCase().includes('unavailable')
-          ? 'Could not reach Twele SMS servers. Please check your internet connection and tap Retry.'
+          ? 'Could not reach Twele servers. Please check your internet connection and tap Retry.'
           : 'Unable to load your account right now. Please tap Retry.'
       );
     } finally {
@@ -1166,13 +1170,17 @@ export default function App() {
     );
 
     // Load sanitized public pricing from backend API (/settings/pricing Firestore doc is strictly Owner-only)
-    fetch('/api/pricing/public')
+    fetch('/api/pricing/public', { cache: 'no-store' })
       .then((r) => (r.ok ? r.json() : null))
       .then(
         (
           data: {
             exchangeRateNgn?: number;
             markupNgn?: number;
+            airtimeMarkupPercent?: number;
+            dataMarkupNgn?: number;
+            billsFeeNgn?: number;
+            socialMarkupPercent?: number;
             bankName?: 'Wema Bank' | 'Moniepoint';
           } | null
         ) => {
@@ -1187,6 +1195,30 @@ export default function App() {
               typeof data.markupNgn === 'number' && data.markupNgn >= 0
                 ? data.markupNgn
                 : prev.markupNgn,
+            airtimeMarkupPercent:
+              typeof data.airtimeMarkupPercent === 'number' &&
+              data.airtimeMarkupPercent >= -5 &&
+              data.airtimeMarkupPercent <= 20
+                ? data.airtimeMarkupPercent
+                : prev.airtimeMarkupPercent,
+            dataMarkupNgn:
+              typeof data.dataMarkupNgn === 'number' &&
+              data.dataMarkupNgn >= 0 &&
+              data.dataMarkupNgn <= 5000
+                ? data.dataMarkupNgn
+                : prev.dataMarkupNgn,
+            billsFeeNgn:
+              typeof data.billsFeeNgn === 'number' &&
+              data.billsFeeNgn >= 0 &&
+              data.billsFeeNgn <= 5000
+                ? data.billsFeeNgn
+                : prev.billsFeeNgn,
+            socialMarkupPercent:
+              typeof data.socialMarkupPercent === 'number' &&
+              data.socialMarkupPercent >= 0 &&
+              data.socialMarkupPercent <= 500
+                ? data.socialMarkupPercent
+                : prev.socialMarkupPercent,
             bankName: data.bankName === 'Moniepoint' ? 'Moniepoint' : 'Wema Bank',
           }));
         }
@@ -1603,6 +1635,10 @@ export default function App() {
       body: JSON.stringify({
         exchangeRateNgn: next.exchangeRateNgn,
         markupNgn: next.markupNgn,
+        airtimeMarkupPercent: next.airtimeMarkupPercent,
+        dataMarkupNgn: next.dataMarkupNgn,
+        billsFeeNgn: next.billsFeeNgn,
+        socialMarkupPercent: next.socialMarkupPercent,
         bankName: next.bankName,
         smsProvider: next.smsProvider,
       }),
@@ -1623,6 +1659,10 @@ export default function App() {
       if (
         prev.exchangeRateNgn === loaded.exchangeRateNgn &&
         prev.markupNgn === loaded.markupNgn &&
+        prev.airtimeMarkupPercent === loaded.airtimeMarkupPercent &&
+        prev.dataMarkupNgn === loaded.dataMarkupNgn &&
+        prev.billsFeeNgn === loaded.billsFeeNgn &&
+        prev.socialMarkupPercent === loaded.socialMarkupPercent &&
         prev.bankName === loaded.bankName &&
         prev.smsProvider === loaded.smsProvider &&
         prev.updatedAt === loaded.updatedAt
@@ -1695,7 +1735,7 @@ export default function App() {
       } else {
         setActiveTab('home');
         setHomeSection('dashboard');
-        showToast('6-digit email verification complete — Welcome to Twele SMS');
+        showToast('6-digit email verification complete — Welcome to Twele');
       }
     },
     [user, showToast]
@@ -1788,9 +1828,12 @@ export default function App() {
         <div className="relative z-10 w-full max-w-sm bg-white/95 backdrop-blur-md border border-purple-100 rounded-3xl p-6 shadow-xl text-center space-y-4">
           <div className="w-16 h-16 rounded-2xl overflow-hidden shadow-md mx-auto">
             <img
-              src="/email-logo.png"
-              alt="Twele SMS logo"
-              className="w-full h-full object-contain"
+              src="/pwa-512x512.png"
+              alt="Twele logo"
+              width={64}
+              height={64}
+              referrerPolicy="no-referrer"
+              className="w-full h-full object-cover"
             />
           </div>
           <div className="space-y-1">
@@ -2319,6 +2362,9 @@ export default function App() {
             isOwner={isOwnerEmailMatch}
             exchangeRateNgn={platformSettings.exchangeRateNgn}
             markupNgn={platformSettings.markupNgn}
+            airtimeMarkupPercent={platformSettings.airtimeMarkupPercent}
+            dataMarkupNgn={platformSettings.dataMarkupNgn}
+            billsFeeNgn={platformSettings.billsFeeNgn}
             onDeductWallet={handleDeductWallet}
             onOpenFund={() => setIsFundModalOpen(true)}
             onBackHome={() => navigateHomeSection('dashboard')}
@@ -2334,6 +2380,8 @@ export default function App() {
         {activeTab === 'home' && homeSection === 'social-boost' && (
           <SocialBoostView
             userProfile={userProfile}
+            exchangeRateNgn={platformSettings.exchangeRateNgn}
+            socialMarkupPercent={platformSettings.socialMarkupPercent}
             onOpenFund={() => setIsFundModalOpen(true)}
             onBackHome={() => navigateHomeSection('dashboard')}
             onCopyToast={showToast}
@@ -2473,7 +2521,7 @@ export default function App() {
       {/* Bottom Navigation Bar (Home, Buy Numbers, History, Active Inbox) */}
       <nav
         aria-label="Bottom navigation"
-        className="fixed bottom-0 inset-x-0 z-30 bg-white/95 backdrop-blur-md border-t border-purple-100/80 shadow-lg"
+        className="fixed bottom-0 inset-x-0 z-30 bg-white/95 backdrop-blur-md border-t border-purple-100/80 shadow-lg pb-[env(safe-area-inset-bottom)]"
       >
         <div className="max-w-xl mx-auto grid grid-cols-4 h-16">
           {(
@@ -2615,7 +2663,7 @@ export default function App() {
             onInstallPrompt={async () => {
               const accepted = await promptPwaInstall();
               if (accepted) {
-                showToast('TweleSMS added to your Home Screen!');
+                showToast('Twele added to your Home Screen!');
               }
               return accepted;
             }}

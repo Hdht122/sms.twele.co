@@ -5,6 +5,7 @@ import { auth } from '../firebase';
 import { AppBackground } from './AppBackground';
 import { AuthFooter } from './AuthFooter';
 import { OwnerTotpSetupModal } from './OwnerTotpSetupModal';
+import { TweleBrandLogo } from './TweleBrandLogo';
 
 export interface OwnerTotpStatusSnapshot {
   totpEnabled: boolean;
@@ -227,19 +228,20 @@ export function OwnerTotpVerifyGate({
   if (statusLoading || !adminReady) {
     return (
       <div
-        className="relative min-h-screen w-full flex items-center justify-center px-6"
+        className="relative min-h-[100dvh] w-full flex items-center justify-center px-6"
         role="status"
-        aria-label="Loading Twele SMS"
+        aria-label="Loading Twele"
       >
         <AppBackground />
         <div className="relative z-10 flex flex-col items-center gap-5">
-          <div className="w-24 h-24 rounded-[22px] overflow-hidden shadow-xl shadow-purple-500/25">
-            <img
-              src="/email-logo.png"
-              alt="Twele SMS logo"
-              className="w-full h-full object-contain"
-            />
-          </div>
+          <img
+            src="/pwa-512x512.png"
+            alt="Twele logo"
+            width={96}
+            height={96}
+            referrerPolicy="no-referrer"
+            className="w-24 h-24 rounded-[22px] object-contain shadow-xl shadow-purple-500/25"
+          />
           <div
             aria-hidden="true"
             className="w-8 h-8 rounded-full border-[3px] border-purple-200 border-t-[#7C3AED] animate-spin"
@@ -262,9 +264,10 @@ export function OwnerTotpVerifyGate({
   }
 
   return (
-    <div className="relative min-h-screen w-full max-w-full overflow-x-hidden flex flex-col justify-center px-4 py-10 text-slate-900">
+    <div className="relative min-h-[100dvh] w-full max-w-full overflow-x-hidden flex flex-col justify-center px-4 pt-10 pb-36 sm:pb-40 text-slate-900">
       <AppBackground />
       <div className="relative z-10 w-full max-w-md mx-auto space-y-5">
+        <TweleBrandLogo variant="auth" />
         <div className="bg-white/95 backdrop-blur-md border border-purple-100 rounded-3xl p-6 sm:p-7 shadow-xl shadow-purple-500/10 space-y-6">
         <div className="text-center space-y-2.5">
           <div className="w-12 h-12 rounded-xl bg-[#5b11ed]/10 text-[#5b11ed] mx-auto flex items-center justify-center">

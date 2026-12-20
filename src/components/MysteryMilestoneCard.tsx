@@ -318,7 +318,7 @@ export function MysteryMilestoneCard({
               </p>
 
               <p className="text-xs text-slate-500">
-                Your bonus credit is immediately available in your wallet to spend on any Twele SMS orders.
+                Your bonus credit is immediately available in your wallet to spend on any Twele orders.
               </p>
             </div>
 

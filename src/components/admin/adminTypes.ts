@@ -435,7 +435,7 @@ export function sanitizeAdminError(raw: unknown, fallback: string): string {
     return 'Admin permissions check failed. Please refresh your session or tap Retry.';
   }
   if (/failed to fetch|networkerror|load failed/i.test(message)) {
-    return 'Could not connect to Twele SMS servers. Check your connection and tap Retry.';
+    return 'Could not connect to Twele servers. Check your connection and tap Retry.';
   }
   if (/FIREBASE_SERVICE_ACCOUNT/i.test(message)) {
     return 'Unable to reach the admin database right now. Please tap Retry.';

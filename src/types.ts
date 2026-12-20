@@ -150,6 +150,10 @@ export interface SupportTicket {
 export interface PlatformSettings {
   exchangeRateNgn: number;
   markupNgn: number;
+  airtimeMarkupPercent: number;
+  dataMarkupNgn: number;
+  billsFeeNgn: number;
+  socialMarkupPercent: number;
   bankName: 'Wema Bank' | 'Moniepoint';
   smsProvider: '5sim' | 'sms-activate' | 'daisysms' | 'smspool';
   updatedBy?: string;

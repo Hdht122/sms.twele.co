@@ -12,7 +12,7 @@ import {
 import { isoBase64URL, isoUint8Array } from '@simplewebauthn/server/helpers';
 import { getAdminDb, isAdminFirestoreConfigured } from './firebaseAdmin.ts';
 
-const RP_NAME = 'TweleSMS';
+const RP_NAME = 'Twele';
 const CHALLENGE_TTL_MS = 5 * 60 * 1000; // 5 minutes
 const PASSKEY_ID_RE = /^[A-Za-z0-9_-]{8,512}$/;
 
@@ -135,8 +135,7 @@ export function resolveWebAuthnRpConfig(req: express.Request): {
     if (
       originHost === hostWithoutPort ||
       originHost === 'localhost' ||
-      originHost === 'sms.twele.co' ||
-      originHost.endsWith('.twele.co')
+      originHost === 'sms.twele.co'
     ) {
       rpID = originHost === '127.0.0.1' ? 'localhost' : originHost;
     }

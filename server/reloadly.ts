@@ -290,7 +290,7 @@ export async function executeReloadlyOrder(
       unitPrice: matched.unitPrice,
       recipientEmail: input.recipientEmail,
       customIdentifier: input.orderId,
-      senderName: 'Twele SMS',
+      senderName: 'Twele',
       preOrder: false,
     }),
     signal: AbortSignal.timeout(25000),

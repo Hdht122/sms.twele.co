@@ -812,7 +812,7 @@ function detectBrandTitleFromWalletTx(tx: WalletTransactionRecord): string {
   if (text.includes('crypto') || text.includes('usdt') || text.includes('nowpayments')) {
     return 'USDT Deposit';
   }
-  return tx.title || 'Twele SMS';
+  return tx.title || 'Twele';
 }
 
 function extractRecipientFromSubtitle(subtitle: string): string | null {
@@ -1502,11 +1502,14 @@ export function TransactionDetailsReceipt({
                   <div className="flex items-center gap-2 min-w-0">
                     <img
                       src="/pwa-512x512.png"
-                      alt="Twele SMS"
+                      alt="Twele"
+                      width={24}
+                      height={24}
+                      referrerPolicy="no-referrer"
                       className="w-6 h-6 rounded-md object-cover ring-1 ring-white/25 shrink-0"
                     />
                     <span className="text-xs font-bold font-display tracking-tight truncate">
-                      Twele <span className="text-[#D49BFF]">SMS</span>
+                      Twele
                     </span>
                   </div>
                   <span className="text-[11px] font-semibold text-purple-100 shrink-0">

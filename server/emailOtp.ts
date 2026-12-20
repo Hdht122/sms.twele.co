@@ -26,8 +26,8 @@ const OTP_RESEND_COOLDOWN_MS = 60 * 1000; // 60 seconds
 const OTP_MAX_ATTEMPTS = 5;
 const OTP_LOCKOUT_MS = 15 * 60 * 1000; // 15 minutes
 const OTP_MAX_SENDS_PER_HOUR = 8;
-const DEFAULT_FROM_ADDRESS = 'support@twele.co';
-const DEFAULT_FROM_HEADER = 'TweleSMS Security Team <support@twele.co>';
+const DEFAULT_FROM_ADDRESS = 'support@sms.twele.co';
+const DEFAULT_FROM_HEADER = 'Twele <support@sms.twele.co>';
 const PLACEHOLDERS = new Set(['', 'YOUR_BREVO_API_KEY', 'CHANGE_ME']);
 
 const otpMemoryStore = new Map<string, StoredOtpRecord>();
@@ -49,11 +49,11 @@ function resolveSecurityFromHeader(): string {
     const customName = angleMatch[1].trim().replace(/^["']|["']$/g, '');
     const address = angleMatch[2].trim();
     if (address && address.includes('@')) {
-      return `${customName || 'TweleSMS Security Team'} <${address}>`;
+      return `${customName || 'Twele'} <${address}>`;
     }
   }
   if (rawFrom.includes('@')) {
-    return `TweleSMS Security Team <${rawFrom}>`;
+    return `Twele <${rawFrom}>`;
   }
   return DEFAULT_FROM_HEADER;
 }
@@ -95,30 +95,30 @@ function buildVerificationEmailContent(code: string, recipientName: string): {
   const safeName = escapeHtml(userName);
   const safeCode = escapeHtml(code);
 
-  const subject = `${code} is your Twele SMS verification code`;
+  const subject = `${code} is your Twele verification code`;
   const text = [
-    `Your Twele SMS verification code is ${code}.`,
+    `Your Twele verification code is ${code}.`,
     '',
     `Dear ${userName},`,
     '',
-    'Welcome to TweleSMS!',
+    'Welcome to Twele!',
     '',
     'Enter this 6-digit verification code to verify your email address (expires in 15 minutes):',
     code,
     '',
-    'If you did not create a TweleSMS account, you can safely ignore this email.',
+    'If you did not create a Twele account, you can safely ignore this email.',
     '',
     'Thank you,',
-    'TweleSMS Security Team',
+    'Twele Security Team',
     '',
-    'Rent or buy virtual numbers for instant OTP verification, buy airtime and mobile data, subscribe to cable TV, recharge prepaid electricity meters, and purchase gift cards with TweleSMS.',
+    'Rent or buy virtual numbers for instant OTP verification, buy airtime and mobile data, subscribe to cable TV, recharge prepaid electricity meters, and purchase gift cards with Twele.',
   ].join('\n');
 
   const html = buildTweleEmailShell({
-    preheader: `${code} is your Twele SMS verification code. Expires in 15 minutes.`,
+    preheader: `${code} is your Twele verification code. Expires in 15 minutes.`,
     bodyHtml: `
       <p style="font-size: 14px; line-height: 1.6; color: #1e293b; margin: 0 0 12px;">Dear ${safeName},</p>
-      <p style="font-size: 15px; line-height: 1.5; color: #0f172a; margin: 0 0 10px; font-weight: 700;">Welcome to TweleSMS!</p>
+      <p style="font-size: 15px; line-height: 1.5; color: #0f172a; margin: 0 0 10px; font-weight: 700;">Welcome to Twele!</p>
       <p style="font-size: 14px; line-height: 1.6; color: #334155; margin: 0 0 18px;">
         Thank you for creating an account with us. To complete your registration and verify your email address, enter the six-digit verification code below:
       </p>
@@ -127,14 +127,14 @@ function buildVerificationEmailContent(code: string, recipientName: string): {
         <div style="font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 32px; font-weight: 800; letter-spacing: 6px; color: #7C3AED;">${safeCode}</div>
       </div>
       <p style="font-size: 13px; color: #475569; line-height: 1.6; margin: 0 0 10px;">This code expires in <strong>15 minutes</strong>.</p>
-      <p style="font-size: 13px; color: #64748b; line-height: 1.6; margin: 0 0 20px;">If you did not create a TweleSMS account, you can safely ignore this email.</p>
+      <p style="font-size: 13px; color: #64748b; line-height: 1.6; margin: 0 0 20px;">If you did not create a Twele account, you can safely ignore this email.</p>
       <p style="font-size: 13px; color: #1e293b; line-height: 1.6; margin: 0 0 18px;">
         Thank you,<br />
-        <strong>TweleSMS Security Team</strong>
+        <strong>Twele Security Team</strong>
       </p>
       <hr style="border: none; border-top: 1px solid #f1f5f9; margin: 18px 0;" />
       <p style="font-size: 12px; color: #64748b; line-height: 1.6; margin: 0;">
-        Rent or buy virtual numbers for instant OTP verification, buy airtime and mobile data, subscribe to cable TV, recharge prepaid electricity meters, and purchase gift cards with TweleSMS.
+        Rent or buy virtual numbers for instant OTP verification, buy airtime and mobile data, subscribe to cable TV, recharge prepaid electricity meters, and purchase gift cards with Twele.
       </p>
     `.trim(),
   });
@@ -150,7 +150,7 @@ async function sendViaBrevo(params: {
 }): Promise<void> {
   const apiKey = (process.env.BREVO_API_KEY || '').trim();
   const match = params.fromEmail.match(/^(.*)<([^>]+)>$/);
-  const senderName = match ? match[1].trim() || 'TweleSMS Security Team' : 'TweleSMS Security Team';
+  const senderName = match ? match[1].trim() || 'Twele' : 'Twele';
   const senderEmail = match ? match[2].trim() : DEFAULT_FROM_ADDRESS;
   const content = buildVerificationEmailContent(params.code, params.name);
 

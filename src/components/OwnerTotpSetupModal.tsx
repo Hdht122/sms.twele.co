@@ -220,7 +220,7 @@ export function OwnerTotpSetupModal({
   const copyAllBackupCodes = async () => {
     if (backupCodes.length === 0) return;
     const content = [
-      'TweleSMS Owner Single-Use Backup Recovery Codes',
+      'Twele Owner Single-Use Backup Recovery Codes',
       `Account: ${user.email || 'mickelectrical22@gmail.com'}`,
       `Generated: ${new Date().toISOString()}`,
       '',
@@ -239,7 +239,7 @@ export function OwnerTotpSetupModal({
   const downloadBackupCodes = () => {
     if (backupCodes.length === 0) return;
     const content = [
-      'TweleSMS Owner Single-Use Backup Recovery Codes',
+      'Twele Owner Single-Use Backup Recovery Codes',
       `Account: ${user.email || 'mickelectrical22@gmail.com'}`,
       `Generated: ${new Date().toISOString()}`,
       'Keep these codes in a safe offline location. Each code can only be used once.',
@@ -315,7 +315,7 @@ export function OwnerTotpSetupModal({
               <div className="bg-white border border-slate-200 rounded-xl p-3 w-fit mx-auto">
                 <img
                   src={qrCodeDataUrl}
-                  alt="TweleSMS Owner Authenticator QR Code"
+                  alt="Twele Owner Authenticator QR Code"
                   className="w-44 h-44 block"
                 />
               </div>
@@ -492,19 +492,20 @@ export function OwnerTotpSetupModal({
   if (step === 'loading') {
     return (
       <div
-        className="relative min-h-screen w-full flex items-center justify-center px-6"
+        className="relative min-h-[100dvh] w-full flex items-center justify-center px-6"
         role="status"
-        aria-label="Loading Twele SMS"
+        aria-label="Loading Twele"
       >
         <AppBackground />
         <div className="relative z-10 flex flex-col items-center gap-5">
-          <div className="w-24 h-24 rounded-[22px] overflow-hidden shadow-xl shadow-purple-500/25">
-            <img
-              src="/email-logo.png"
-              alt="Twele SMS logo"
-              className="w-full h-full object-contain"
-            />
-          </div>
+          <img
+            src="/pwa-512x512.png"
+            alt="Twele logo"
+            width={96}
+            height={96}
+            referrerPolicy="no-referrer"
+            className="w-24 h-24 rounded-[22px] object-contain shadow-xl shadow-purple-500/25"
+          />
           <div
             aria-hidden="true"
             className="w-8 h-8 rounded-full border-[3px] border-purple-200 border-t-[#7C3AED] animate-spin"
@@ -515,7 +516,7 @@ export function OwnerTotpSetupModal({
   }
 
   return (
-    <div className="relative min-h-screen w-full max-w-full overflow-x-hidden flex flex-col justify-center px-4 py-10">
+    <div className="relative min-h-[100dvh] w-full max-w-full overflow-x-hidden flex flex-col justify-center px-4 pt-10 pb-36 sm:pb-40">
       <AppBackground />
       <div className="relative z-10 w-full">{cardBody}</div>
     </div>

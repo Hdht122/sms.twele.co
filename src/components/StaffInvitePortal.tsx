@@ -15,6 +15,7 @@ import { toUserFriendlyError } from '../lib/errorFormat';
 import { acceptStaffInvite, ensureUserProfile } from '../services/firestoreService';
 import { AppBackground } from './AppBackground';
 import { AuthFooter } from './AuthFooter';
+import { TweleBrandLogo } from './TweleBrandLogo';
 
 interface StaffInvitePortalProps {
   inviteToken: string;
@@ -180,25 +181,14 @@ export function StaffInvitePortal({
   };
 
   return (
-    <div className="relative min-h-screen w-full max-w-full overflow-x-hidden text-slate-900 flex flex-col justify-center px-4 py-10">
+    <div className="relative min-h-[100dvh] w-full max-w-full overflow-x-hidden text-slate-900 flex flex-col justify-center px-4 pt-10 pb-36 sm:pb-40">
       <AppBackground />
       <div className="relative z-10 w-full max-w-md mx-auto space-y-6">
-        <div className="text-center space-y-2.5">
-          <div className="w-20 h-20 rounded-[18px] overflow-hidden shadow-lg shadow-purple-500/25 mx-auto">
-            <img
-              src="/email-logo.png"
-              alt="Twele SMS logo"
-              className="w-full h-full object-contain"
-            />
-          </div>
-          <div>
-            <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-purple-100 text-[#7C3AED] text-[11px] font-bold mb-2">
-              <ShieldCheck className="w-3.5 h-3.5" />
-              <span>Staff Admin Invitation</span>
-            </div>
-            <h1 className="text-2xl font-bold tracking-tight font-display text-slate-900">
-              Twele <span className="text-[#7C3AED]">SMS</span>
-            </h1>
+        <div className="flex flex-col items-center text-center space-y-2.5">
+          <TweleBrandLogo variant="auth" />
+          <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-purple-100 text-[#7C3AED] text-[11px] font-bold">
+            <ShieldCheck className="w-3.5 h-3.5" />
+            <span>Staff Admin Invitation</span>
           </div>
         </div>
 
@@ -395,7 +385,7 @@ export function StaffInvitePortal({
                 >
                   {mode === 'create'
                     ? 'Already have a password for this email? Sign in & activate'
-                    : 'New to Twele SMS? Create password instead'}
+                    : 'New to Twele? Create password instead'}
                 </button>
                 <div>
                   <button

@@ -21,7 +21,7 @@ export function toUserFriendlyError(error: unknown, fallback: string): string {
         return 'Your session needs to be refreshed. Please reload or sign in again.';
       }
       if (parsed.error && /offline|unavailable|network/i.test(parsed.error)) {
-        return 'Unable to reach Twele SMS right now. Please check your connection and try again.';
+        return 'Unable to reach Twele right now. Please check your connection and try again.';
       }
     } catch {
       // Fall through to generic safe fallback
@@ -34,7 +34,7 @@ export function toUserFriendlyError(error: unknown, fallback: string): string {
   }
 
   if (/failed to fetch|networkerror|load failed|client is offline|unavailable/i.test(raw)) {
-    return 'Unable to reach Twele SMS right now. Please check your connection and try again.';
+    return 'Unable to reach Twele right now. Please check your connection and try again.';
   }
 
   // Strip raw Firebase prefix and avoid leaking HTML error pages or environment variable hints

@@ -68,6 +68,9 @@ interface DigitalServicesViewProps {
   isOwner?: boolean;
   exchangeRateNgn: number;
   markupNgn: number;
+  airtimeMarkupPercent?: number;
+  dataMarkupNgn?: number;
+  billsFeeNgn?: number;
   onDeductWallet?: (costCents: number) => Promise<void>;
   onOpenFund: () => void;
   onBackHome: () => void;
@@ -311,6 +314,9 @@ export function DigitalServicesView({
   isOwner = false,
   exchangeRateNgn,
   markupNgn,
+  airtimeMarkupPercent = 0,
+  dataMarkupNgn = 50,
+  billsFeeNgn = 100,
   onOpenFund,
   onBackHome,
   onCopyToast,
@@ -440,9 +446,11 @@ export function DigitalServicesView({
   const [revealedCards, setRevealedCards] = useState<Record<string, boolean>>({});
   const [copiedId, setCopiedId] = useState<string | null>(null);
 
+  const dataPlansCacheKey = `${telco}::${dataMarkupNgn}`;
+
   useEffect(() => {
     if (activeService !== 'airtime-bills' || billMode !== 'data') return;
-    const cached = liveDataPlansByTelco[telco];
+    const cached = liveDataPlansByTelco[dataPlansCacheKey];
     if (cached && cached.length > 0) {
       if (!cached.some((p) => p.id === selectedBundleId)) {
         setSelectedBundleId(cached[0].id);
@@ -462,7 +470,7 @@ export function DigitalServicesView({
           } | null
         ) => {
           if (!active || !data || !Array.isArray(data.plans) || data.plans.length === 0) return;
-          setLiveDataPlansByTelco((prev) => ({ ...prev, [telco]: data.plans! }));
+          setLiveDataPlansByTelco((prev) => ({ ...prev, [dataPlansCacheKey]: data.plans! }));
           setSelectedBundleId((prevId) =>
             data.plans!.some((p) => p.id === prevId) ? prevId : data.plans![0].id
           );
@@ -477,7 +485,7 @@ export function DigitalServicesView({
     return () => {
       active = false;
     };
-  }, [activeService, billMode, telco, liveDataPlansByTelco, selectedBundleId]);
+  }, [activeService, billMode, telco, dataPlansCacheKey, liveDataPlansByTelco, selectedBundleId]);
 
   useEffect(() => {
     if (activeService !== 'travel-esim' || !servicesStatus?.esim_gateway?.configured) {
@@ -648,9 +656,9 @@ export function DigitalServicesView({
   })();
 
   const effectiveDataBundles =
-    liveDataPlansByTelco[telco] && liveDataPlansByTelco[telco].length > 0
-      ? liveDataPlansByTelco[telco]
-      : DATA_BUNDLES;
+    liveDataPlansByTelco[dataPlansCacheKey] && liveDataPlansByTelco[dataPlansCacheKey].length > 0
+      ? liveDataPlansByTelco[dataPlansCacheKey]
+      : DATA_BUNDLES.map((b) => ({ ...b, priceNgn: b.priceNgn + dataMarkupNgn }));
   const selectedBundle =
     effectiveDataBundles.find((b) => b.id === selectedBundleId) || effectiveDataBundles[0];
   const selectedBettingProvider = getBettingProvider(bettingProviderId);
@@ -683,15 +691,35 @@ export function DigitalServicesView({
   };
 
   let currentCostKobo = 0;
+  let pricingBreakdownNote: string | null = null;
   if (activeService === 'airtime-bills') {
     if (billMode === 'airtime') {
-      currentCostKobo = Math.max(0, Math.round(airtimeNgn || 0)) * 100;
+      const baseAirtimeNgn = Math.max(0, Math.round(airtimeNgn || 0));
+      const retailAirtimeNgn =
+        baseAirtimeNgn > 0
+          ? Math.max(50, Math.round(baseAirtimeNgn * (1 + airtimeMarkupPercent / 100)))
+          : 0;
+      currentCostKobo = retailAirtimeNgn * 100;
+      if (baseAirtimeNgn > 0 && airtimeMarkupPercent !== 0) {
+        pricingBreakdownNote =
+          airtimeMarkupPercent > 0
+            ? `₦${baseAirtimeNgn.toLocaleString('en-NG')} airtime + ${airtimeMarkupPercent}% fee`
+            : `₦${baseAirtimeNgn.toLocaleString('en-NG')} airtime (${Math.abs(airtimeMarkupPercent)}% discount)`;
+      }
     } else if (billMode === 'data') {
       currentCostKobo = selectedBundle.priceNgn * 100;
     } else if (billMode === 'betting') {
-      currentCostKobo = computeBettingCostKobo(bettingAmountNgn);
+      const baseBettingKobo = computeBettingCostKobo(bettingAmountNgn);
+      currentCostKobo = baseBettingKobo > 0 ? baseBettingKobo + billsFeeNgn * 100 : 0;
+      if (baseBettingKobo > 0 && billsFeeNgn > 0) {
+        pricingBreakdownNote = `Includes ₦${billsFeeNgn.toLocaleString('en-NG')} service fee`;
+      }
     } else {
-      currentCostKobo = Math.max(0, Math.round(billAmountNgn || 0)) * 100;
+      const baseBillNgn = Math.max(0, Math.round(billAmountNgn || 0));
+      currentCostKobo = baseBillNgn > 0 ? (baseBillNgn + billsFeeNgn) * 100 : 0;
+      if (baseBillNgn > 0 && billsFeeNgn > 0) {
+        pricingBreakdownNote = `Includes ₦${billsFeeNgn.toLocaleString('en-NG')} convenience fee`;
+      }
     }
   } else if (activeService === 'virtual-card') {
     const totalUsd = Math.max(1, cardUsdAmount || 0) + selectedCardProduct.feeUsd;
@@ -2372,6 +2400,11 @@ export function DigitalServicesView({
                 <div className="text-xl font-bold font-mono tabular-nums text-slate-900">
                   {formatNaira(currentCostKobo)}
                 </div>
+                {pricingBreakdownNote && (
+                  <div className="text-[11px] font-medium text-slate-500 mt-0.5">
+                    {pricingBreakdownNote}
+                  </div>
+                )}
               </div>
               {!hasEnoughBalance && (
                 <button

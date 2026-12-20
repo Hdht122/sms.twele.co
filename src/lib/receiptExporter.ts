@@ -272,7 +272,7 @@ export async function renderOfficialReceiptCanvas(
   ctx.arc(CARD_X + CARD_W - 40, headerTop + 14, 96, 0, Math.PI * 2);
   ctx.fill();
 
-  // Twele SMS Logo + Wordmark on header left
+  // Twele Logo + Wordmark on header left
   const logoSize = 52;
   const logoX = CONTENT_X;
   const logoY = headerTop + 34;
@@ -453,7 +453,7 @@ export async function renderOfficialReceiptCanvas(
   ctx.textBaseline = 'middle';
   ctx.font = '700 13px "Plus Jakarta Sans", -apple-system, BlinkMacSystemFont, sans-serif';
   ctx.fillStyle = '#5B21B6';
-  ctx.fillText('Official Electronic Receipt · Twele SMS', heroCenterX, footerY + 24);
+  ctx.fillText('Official Electronic Receipt · Twele', heroCenterX, footerY + 24);
 
   const generatedStamp = new Date().toLocaleString('en-US', {
     month: 'short',
@@ -514,7 +514,7 @@ export async function exportAndShareReceipt(
 
   if (format === 'image') {
     blob = await canvasToBlob(canvas);
-    filename = `TweleSMS-Receipt-${shortRef}.png`;
+    filename = `Twele-Receipt-${shortRef}.png`;
     mimeType = 'image/png';
   } else {
     // Proportional single-page non-editable PDF matching the official receipt aspect ratio
@@ -530,7 +530,7 @@ export async function exportAndShareReceipt(
     const pngDataUrl = canvas.toDataURL('image/png', 1.0);
     pdf.addImage(pngDataUrl, 'PNG', 0, 0, pdfWidthPt, pdfHeightPt, undefined, 'FAST');
     blob = pdf.output('blob');
-    filename = `TweleSMS-Receipt-${shortRef}.pdf`;
+    filename = `Twele-Receipt-${shortRef}.pdf`;
     mimeType = 'application/pdf';
   }
 
@@ -545,7 +545,7 @@ export async function exportAndShareReceipt(
       if (navigator.canShare({ files: [file] })) {
         await navigator.share({
           files: [file],
-          title: `Twele SMS Receipt — ${data.brandTitle}`,
+          title: `Twele Receipt — ${data.brandTitle}`,
         });
         return { status: 'shared', filename };
       }

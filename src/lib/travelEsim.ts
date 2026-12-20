@@ -244,7 +244,7 @@ export const ESIM_HOW_IT_WORKS_GUIDE: {
     },
     {
       step: '02',
-      title: 'Pay instantly from your Twele SMS wallet',
+      title: 'Pay instantly from your Twele wallet',
       body: 'Confirm your order in Naira. Your Travel eSIM QR code and manual SM-DP+ activation code are delivered immediately on your receipt.',
     },
     {

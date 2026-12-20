@@ -624,7 +624,7 @@ export function ProfitBreakdownSection({
           bankName: selectedBank.name,
           accountNumber: payoutAccountNumber,
           accountName: resolvedAccountName,
-          note: payoutNote.trim() || 'Twele SMS Owner Withdrawal',
+          note: payoutNote.trim() || 'Twele Owner Withdrawal',
         }),
       });
 
@@ -1279,7 +1279,7 @@ export function ProfitBreakdownSection({
                       maxLength={100}
                       value={payoutNote}
                       onChange={(e) => setPayoutNote(e.target.value)}
-                      placeholder="Twele SMS Owner Withdrawal"
+                      placeholder="Twele Owner Withdrawal"
                       className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 text-sm focus:outline-none focus:ring-2 focus:ring-[#7C3AED]/30 focus:border-[#7C3AED]"
                     />
                   </div>
@@ -1329,7 +1329,7 @@ export function ProfitBreakdownSection({
                     <div className="p-3.5 flex items-center justify-between gap-3">
                       <span className="text-slate-500 font-semibold">Narration</span>
                       <span className="font-semibold text-slate-700 text-right truncate max-w-[220px]">
-                        {payoutNote.trim() || 'Twele SMS Owner Withdrawal'}
+                        {payoutNote.trim() || 'Twele Owner Withdrawal'}
                       </span>
                     </div>
                     <div className="p-3.5 flex items-center justify-between gap-3 bg-white rounded-b-2xl">

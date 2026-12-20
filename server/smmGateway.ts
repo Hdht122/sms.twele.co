@@ -57,7 +57,7 @@ export interface SocialGatewayBalanceResult {
   error?: string;
 }
 
-const DEFAULT_RETAIL_MULTIPLIER = 1.65;
+const DEFAULT_SOCIAL_MARKUP_PERCENT = 65;
 const MIN_RETAIL_NGN_PER_1000 = 500;
 const MIN_ORDER_RETAIL_NGN = 100;
 const CATALOG_CACHE_TTL_MS = 10 * 60 * 1000;
@@ -65,10 +65,15 @@ const CATALOG_CACHE_TTL_MS = 10 * 60 * 1000;
 interface CachedCatalog {
   fetchedAtMs: number;
   exchangeRateNgn: number;
+  socialMarkupPercent: number;
   items: SocialServiceItem[];
 }
 
 let cachedCatalog: CachedCatalog | null = null;
+
+export function clearSocialCatalogCache(): void {
+  cachedCatalog = null;
+}
 
 function getSmmCredentials(): { apiUrl: string; apiKey: string } {
   const apiUrl = (process.env.SMM_API_URL || '').trim();
@@ -198,13 +203,22 @@ function cleanServiceDisplayName(rawName: string, platform: SocialPlatformId, se
   return clean;
 }
 
-function computeRetailNgnPer1000(wholesaleUsdPer1000: number, exchangeRateNgn: number): {
+function computeRetailNgnPer1000(
+  wholesaleUsdPer1000: number,
+  exchangeRateNgn: number,
+  socialMarkupPercent = DEFAULT_SOCIAL_MARKUP_PERCENT
+): {
   wholesaleNgnPer1000: number;
   retailNgnPer1000: number;
 } {
   const safeRate = Number.isFinite(exchangeRateNgn) && exchangeRateNgn >= 100 ? exchangeRateNgn : 1650;
+  const safeMarkupPct =
+    Number.isFinite(socialMarkupPercent) && socialMarkupPercent >= 0 && socialMarkupPercent <= 500
+      ? socialMarkupPercent
+      : DEFAULT_SOCIAL_MARKUP_PERCENT;
+  const multiplier = 1 + safeMarkupPct / 100;
   const wholesaleNgnPer1000 = Math.max(10, Math.round(wholesaleUsdPer1000 * safeRate));
-  const rawRetail = Math.round(wholesaleNgnPer1000 * DEFAULT_RETAIL_MULTIPLIER);
+  const rawRetail = Math.round(wholesaleNgnPer1000 * multiplier);
   // Round neatly to nearest ₦50 for clean Naira pricing
   const roundedRetail = Math.max(
     MIN_RETAIL_NGN_PER_1000,
@@ -212,7 +226,7 @@ function computeRetailNgnPer1000(wholesaleUsdPer1000: number, exchangeRateNgn: n
   );
   return {
     wholesaleNgnPer1000,
-    retailNgnPer1000: Math.max(roundedRetail, wholesaleNgnPer1000 + 100),
+    retailNgnPer1000: Math.max(roundedRetail, wholesaleNgnPer1000),
   };
 }
 
@@ -243,7 +257,10 @@ export function calculateSocialOrderPricingKobo(
   };
 }
 
-function buildFallbackCatalog(exchangeRateNgn: number): SocialServiceItem[] {
+function buildFallbackCatalog(
+  exchangeRateNgn: number,
+  socialMarkupPercent = DEFAULT_SOCIAL_MARKUP_PERCENT
+): SocialServiceItem[] {
   const templates: Array<{
     id: string;
     platform: SocialPlatformId;
@@ -273,7 +290,7 @@ function buildFallbackCatalog(exchangeRateNgn: number): SocialServiceItem[] {
   ];
 
   return templates.map((t) => {
-    const pricing = computeRetailNgnPer1000(t.usdPer1000, exchangeRateNgn);
+    const pricing = computeRetailNgnPer1000(t.usdPer1000, exchangeRateNgn, socialMarkupPercent);
     return {
       id: t.id,
       platform: t.platform,
@@ -340,11 +357,16 @@ async function postSmmApi<T = unknown>(
 
 export async function fetchSocialServicesCatalog(
   exchangeRateNgn: number,
+  socialMarkupPercent = DEFAULT_SOCIAL_MARKUP_PERCENT,
   forceRefresh = false
 ): Promise<{ configured: boolean; items: SocialServiceItem[] }> {
+  const safeMarkupPct =
+    Number.isFinite(socialMarkupPercent) && socialMarkupPercent >= 0 && socialMarkupPercent <= 500
+      ? socialMarkupPercent
+      : DEFAULT_SOCIAL_MARKUP_PERCENT;
   const cfg = getSocialGatewayConfigStatus();
   if (!cfg.configured) {
-    return { configured: false, items: buildFallbackCatalog(exchangeRateNgn) };
+    return { configured: false, items: buildFallbackCatalog(exchangeRateNgn, safeMarkupPct) };
   }
 
   const now = Date.now();
@@ -353,6 +375,7 @@ export async function fetchSocialServicesCatalog(
     cachedCatalog &&
     now - cachedCatalog.fetchedAtMs < CATALOG_CACHE_TTL_MS &&
     cachedCatalog.exchangeRateNgn === exchangeRateNgn &&
+    cachedCatalog.socialMarkupPercent === safeMarkupPct &&
     cachedCatalog.items.length > 0
   ) {
     return { configured: true, items: cachedCatalog.items };
@@ -361,7 +384,10 @@ export async function fetchSocialServicesCatalog(
   try {
     const rawList = await postSmmApi<Array<Record<string, unknown>>>({ action: 'services' }, 18000);
     if (!Array.isArray(rawList) || rawList.length === 0) {
-      return { configured: true, items: cachedCatalog?.items || buildFallbackCatalog(exchangeRateNgn) };
+      return {
+        configured: true,
+        items: cachedCatalog?.items || buildFallbackCatalog(exchangeRateNgn, safeMarkupPct),
+      };
     }
 
     const byPlatform: Record<SocialPlatformId, SocialServiceItem[]> = {
@@ -390,7 +416,7 @@ export async function fetchSocialServicesCatalog(
       if (!platform) continue;
 
       const serviceType = detectServiceType(rawName);
-      const pricing = computeRetailNgnPer1000(rateUsd, exchangeRateNgn);
+      const pricing = computeRetailNgnPer1000(rateUsd, exchangeRateNgn, safeMarkupPct);
 
       byPlatform[platform].push({
         id,
@@ -437,6 +463,7 @@ export async function fetchSocialServicesCatalog(
       cachedCatalog = {
         fetchedAtMs: now,
         exchangeRateNgn,
+        socialMarkupPercent: safeMarkupPct,
         items: curated,
       };
       return { configured: true, items: curated };
@@ -447,7 +474,7 @@ export async function fetchSocialServicesCatalog(
 
   return {
     configured: true,
-    items: cachedCatalog?.items || buildFallbackCatalog(exchangeRateNgn),
+    items: cachedCatalog?.items || buildFallbackCatalog(exchangeRateNgn, safeMarkupPct),
   };
 }
 

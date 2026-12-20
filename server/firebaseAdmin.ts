@@ -415,6 +415,10 @@ export async function savePlatformPricingAdmin(
   settings: {
     exchangeRateNgn: number;
     markupNgn: number;
+    airtimeMarkupPercent: number;
+    dataMarkupNgn: number;
+    billsFeeNgn: number;
+    socialMarkupPercent: number;
     bankName: 'Wema Bank' | 'Moniepoint';
     smsProvider: '5sim' | 'sms-activate' | 'daisysms' | 'smspool';
   }
@@ -429,6 +433,10 @@ export async function savePlatformPricingAdmin(
     {
       exchangeRateNgn: settings.exchangeRateNgn,
       markupNgn: settings.markupNgn,
+      airtimeMarkupPercent: settings.airtimeMarkupPercent,
+      dataMarkupNgn: settings.dataMarkupNgn,
+      billsFeeNgn: settings.billsFeeNgn,
+      socialMarkupPercent: settings.socialMarkupPercent,
       bankName: settings.bankName,
       smsProvider: settings.smsProvider,
       updatedBy: ownerUid,
@@ -787,6 +795,10 @@ export interface AdminOverviewPayload {
   platformSettings: {
     exchangeRateNgn: number;
     markupNgn: number;
+    airtimeMarkupPercent: number;
+    dataMarkupNgn: number;
+    billsFeeNgn: number;
+    socialMarkupPercent: number;
     bankName: 'Wema Bank' | 'Moniepoint';
     smsProvider: '5sim' | 'sms-activate' | 'daisysms' | 'smspool';
     updatedBy?: string;
@@ -1232,6 +1244,30 @@ export async function getAdminOverviewData(
           : 1650,
       markupNgn:
         typeof pData.markupNgn === 'number' && pData.markupNgn >= 0 ? pData.markupNgn : 350,
+      airtimeMarkupPercent:
+        typeof pData.airtimeMarkupPercent === 'number' &&
+        pData.airtimeMarkupPercent >= -5 &&
+        pData.airtimeMarkupPercent <= 20
+          ? pData.airtimeMarkupPercent
+          : 0,
+      dataMarkupNgn:
+        typeof pData.dataMarkupNgn === 'number' &&
+        pData.dataMarkupNgn >= 0 &&
+        pData.dataMarkupNgn <= 5000
+          ? pData.dataMarkupNgn
+          : 50,
+      billsFeeNgn:
+        typeof pData.billsFeeNgn === 'number' &&
+        pData.billsFeeNgn >= 0 &&
+        pData.billsFeeNgn <= 5000
+          ? pData.billsFeeNgn
+          : 100,
+      socialMarkupPercent:
+        typeof pData.socialMarkupPercent === 'number' &&
+        pData.socialMarkupPercent >= 0 &&
+        pData.socialMarkupPercent <= 500
+          ? pData.socialMarkupPercent
+          : 65,
       bankName: pData.bankName === 'Moniepoint' ? 'Moniepoint' : 'Wema Bank',
       smsProvider:
         pData.smsProvider === 'sms-activate' ||
@@ -1545,16 +1581,16 @@ export function formatSupportAgentSignature(
 
   const fromDisplayName = rawDisplayName ? extractFirstName(rawDisplayName) : '';
   if (fromDisplayName) {
-    return `${fromDisplayName} (Twele SMS)`;
+    return `${fromDisplayName} (Twele)`;
   }
 
   const emailLocal = (fallbackEmail || '').split('@')[0] || '';
   const fromEmail = emailLocal ? extractFirstName(emailLocal.replace(/\d+$/, '')) : '';
   if (fromEmail) {
-    return `${fromEmail} (Twele SMS)`;
+    return `${fromEmail} (Twele)`;
   }
 
-  return 'Twele SMS Support';
+  return 'Twele Support';
 }
 
 export async function resolveAdminReplySignature(
@@ -1603,7 +1639,7 @@ export async function updateSupportTicketAdmin(input: {
   const ref = db.collection('users').doc(input.ownerId).collection('tickets').doc(input.ticketId);
   const trimmedReply = input.adminReply.trim().slice(0, 2000);
   const replySignature = trimmedReply
-    ? String(input.adminReplyByName || 'Twele SMS Support').trim().slice(0, 80)
+    ? String(input.adminReplyByName || 'Twele Support').trim().slice(0, 80)
     : null;
   await ref.update({
     status: input.status,
@@ -2369,9 +2405,21 @@ export async function settleCryptoTransactionAtomically(
 export async function getPlatformPricingAdmin(): Promise<{
   exchangeRateNgn: number;
   markupNgn: number;
+  airtimeMarkupPercent: number;
+  dataMarkupNgn: number;
+  billsFeeNgn: number;
+  socialMarkupPercent: number;
 }> {
+  const defaults = {
+    exchangeRateNgn: 1650,
+    markupNgn: 350,
+    airtimeMarkupPercent: 0,
+    dataMarkupNgn: 50,
+    billsFeeNgn: 100,
+    socialMarkupPercent: 65,
+  };
   if (!isAdminFirestoreConfigured()) {
-    return { exchangeRateNgn: 1650, markupNgn: 350 };
+    return defaults;
   }
   try {
     const db = getAdminDb();
@@ -2380,12 +2428,45 @@ export async function getPlatformPricingAdmin(): Promise<{
     const exchangeRateNgn =
       typeof data?.exchangeRateNgn === 'number' && data.exchangeRateNgn >= 100
         ? data.exchangeRateNgn
-        : 1650;
+        : defaults.exchangeRateNgn;
     const markupNgn =
-      typeof data?.markupNgn === 'number' && data.markupNgn >= 0 ? data.markupNgn : 350;
-    return { exchangeRateNgn, markupNgn };
+      typeof data?.markupNgn === 'number' && data.markupNgn >= 0
+        ? data.markupNgn
+        : defaults.markupNgn;
+    const airtimeMarkupPercent =
+      typeof data?.airtimeMarkupPercent === 'number' &&
+      data.airtimeMarkupPercent >= -5 &&
+      data.airtimeMarkupPercent <= 20
+        ? data.airtimeMarkupPercent
+        : defaults.airtimeMarkupPercent;
+    const dataMarkupNgn =
+      typeof data?.dataMarkupNgn === 'number' &&
+      data.dataMarkupNgn >= 0 &&
+      data.dataMarkupNgn <= 5000
+        ? data.dataMarkupNgn
+        : defaults.dataMarkupNgn;
+    const billsFeeNgn =
+      typeof data?.billsFeeNgn === 'number' &&
+      data.billsFeeNgn >= 0 &&
+      data.billsFeeNgn <= 5000
+        ? data.billsFeeNgn
+        : defaults.billsFeeNgn;
+    const socialMarkupPercent =
+      typeof data?.socialMarkupPercent === 'number' &&
+      data.socialMarkupPercent >= 0 &&
+      data.socialMarkupPercent <= 500
+        ? data.socialMarkupPercent
+        : defaults.socialMarkupPercent;
+    return {
+      exchangeRateNgn,
+      markupNgn,
+      airtimeMarkupPercent,
+      dataMarkupNgn,
+      billsFeeNgn,
+      socialMarkupPercent,
+    };
   } catch {
-    return { exchangeRateNgn: 1650, markupNgn: 350 };
+    return defaults;
   }
 }
 
@@ -3030,6 +3111,10 @@ export async function getUserWorkspaceAdmin(uid: string): Promise<{
   platformSettings: {
     exchangeRateNgn: number;
     markupNgn: number;
+    airtimeMarkupPercent: number;
+    dataMarkupNgn: number;
+    billsFeeNgn: number;
+    socialMarkupPercent: number;
     bankName: 'Wema Bank' | 'Moniepoint';
     smsProvider: '5sim' | 'sms-activate' | 'daisysms' | 'smspool';
     updatedBy?: string;
@@ -3189,6 +3274,30 @@ export async function getUserWorkspaceAdmin(uid: string): Promise<{
         : 1650,
     markupNgn:
       typeof sData.markupNgn === 'number' && sData.markupNgn >= 0 ? sData.markupNgn : 350,
+    airtimeMarkupPercent:
+      typeof sData.airtimeMarkupPercent === 'number' &&
+      sData.airtimeMarkupPercent >= -5 &&
+      sData.airtimeMarkupPercent <= 20
+        ? sData.airtimeMarkupPercent
+        : 0,
+    dataMarkupNgn:
+      typeof sData.dataMarkupNgn === 'number' &&
+      sData.dataMarkupNgn >= 0 &&
+      sData.dataMarkupNgn <= 5000
+        ? sData.dataMarkupNgn
+        : 50,
+    billsFeeNgn:
+      typeof sData.billsFeeNgn === 'number' &&
+      sData.billsFeeNgn >= 0 &&
+      sData.billsFeeNgn <= 5000
+        ? sData.billsFeeNgn
+        : 100,
+    socialMarkupPercent:
+      typeof sData.socialMarkupPercent === 'number' &&
+      sData.socialMarkupPercent >= 0 &&
+      sData.socialMarkupPercent <= 500
+        ? sData.socialMarkupPercent
+        : 65,
     bankName: (sData.bankName === 'Moniepoint' ? 'Moniepoint' : 'Wema Bank') as
       | 'Wema Bank'
       | 'Moniepoint',
@@ -4624,7 +4733,7 @@ export async function recordOwnerPaystackPayoutAdmin(input: {
   const accountName = input.accountName.trim().slice(0, 100);
   const transferCode = input.transferCode.trim().slice(0, 80);
   const recipientCode = input.recipientCode.trim().slice(0, 80);
-  const note = (input.note || 'Twele SMS Owner Withdrawal').trim().slice(0, 200);
+  const note = (input.note || 'Twele Owner Withdrawal').trim().slice(0, 200);
   const status: 'pending' | 'successful' = input.status === 'successful' ? 'successful' : 'pending';
 
   const db = getAdminDb();

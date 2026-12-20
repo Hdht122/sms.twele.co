@@ -244,7 +244,7 @@ export function ProfileView({
       <div>
         <h1 className="text-xl font-bold text-slate-900 font-display">User Profile</h1>
         <p className="text-xs text-slate-500 mt-0.5">
-          View and manage your TweleSMS account details and security.
+          View and manage your Twele account details and security.
         </p>
       </div>
 
@@ -564,7 +564,7 @@ export function ProfileView({
               onCancel={() => setIsResetModalOpen(false)}
               onSuccess={() => {
                 setIsResetModalOpen(false);
-                onCopyToast('Your TweleSMS password has been updated');
+                onCopyToast('Your Twele password has been updated');
               }}
             />
           </div>

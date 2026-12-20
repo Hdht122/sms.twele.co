@@ -209,7 +209,7 @@ export function PasswordResetFlow({
             Reset your password
           </h2>
           <p className="text-xs text-slate-600 leading-relaxed">
-            Enter your email address or username and we will send a 6-digit TweleSMS reset code to your inbox.
+            Enter your email address or username and we will send a 6-digit Twele reset code to your inbox.
           </p>
         </div>
 

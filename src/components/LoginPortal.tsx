@@ -457,7 +457,7 @@ export function LoginPortal({
   const showFaceIdCard = Boolean(enrolledProfile && !usePasswordMode && !isLockedOut && !isResettingPassword);
 
   return (
-    <div className="relative min-h-[100dvh] w-full flex flex-col items-center justify-center p-4 sm:p-6 text-slate-900">
+    <div className="relative min-h-[100dvh] w-full flex flex-col items-center justify-center px-4 pt-10 pb-36 sm:px-6 sm:pt-12 sm:pb-40 text-slate-900">
       <AppBackground />
       <div className="relative z-10 w-full max-w-sm sm:max-w-md flex flex-col items-center space-y-6">
         {/* Clean Centered Twele Purple & Gold Brand Header */}

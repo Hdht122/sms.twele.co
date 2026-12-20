@@ -129,7 +129,7 @@ function formatAdminHeaderName(name: string | undefined, email: string): string 
     return cleanName;
   }
   const localPart = (email || '').split('@')[0]?.trim() || '';
-  if (!localPart) return 'TweleSMS Admin';
+  if (!localPart) return 'Twele Admin';
   return localPart
     .split(/[._-]+/)
     .filter(Boolean)
@@ -343,6 +343,14 @@ export function AdminDashboardView({
   // Pricing & Provider form state (Owner only)
   const [exchangeRateNgn, setExchangeRateNgn] = useState(String(platformSettings.exchangeRateNgn));
   const [markupNgn, setMarkupNgn] = useState(String(platformSettings.markupNgn));
+  const [airtimeMarkupPercent, setAirtimeMarkupPercent] = useState(
+    String(platformSettings.airtimeMarkupPercent ?? 0)
+  );
+  const [dataMarkupNgn, setDataMarkupNgn] = useState(String(platformSettings.dataMarkupNgn ?? 50));
+  const [billsFeeNgn, setBillsFeeNgn] = useState(String(platformSettings.billsFeeNgn ?? 100));
+  const [socialMarkupPercent, setSocialMarkupPercent] = useState(
+    String(platformSettings.socialMarkupPercent ?? 65)
+  );
   const [bankName, setBankName] = useState<PlatformSettings['bankName']>(platformSettings.bankName);
   const [smsProvider, setSmsProvider] = useState<PlatformSettings['smsProvider']>(
     platformSettings.smsProvider
@@ -373,11 +381,19 @@ export function AdminDashboardView({
   useEffect(() => {
     setExchangeRateNgn(String(platformSettings.exchangeRateNgn));
     setMarkupNgn(String(platformSettings.markupNgn));
+    setAirtimeMarkupPercent(String(platformSettings.airtimeMarkupPercent ?? 0));
+    setDataMarkupNgn(String(platformSettings.dataMarkupNgn ?? 50));
+    setBillsFeeNgn(String(platformSettings.billsFeeNgn ?? 100));
+    setSocialMarkupPercent(String(platformSettings.socialMarkupPercent ?? 65));
     setBankName(platformSettings.bankName);
     setSmsProvider(platformSettings.smsProvider);
   }, [
     platformSettings.exchangeRateNgn,
     platformSettings.markupNgn,
+    platformSettings.airtimeMarkupPercent,
+    platformSettings.dataMarkupNgn,
+    platformSettings.billsFeeNgn,
+    platformSettings.socialMarkupPercent,
     platformSettings.bankName,
     platformSettings.smsProvider,
   ]);
@@ -1723,21 +1739,52 @@ export function AdminDashboardView({
     if (!isOwner) return;
     const rawRate = Number(exchangeRateNgn);
     const rawMarkup = Number(markupNgn);
+    const rawAirtime = Number(airtimeMarkupPercent);
+    const rawData = Number(dataMarkupNgn);
+    const rawBills = Number(billsFeeNgn);
+    const rawSocial = Number(socialMarkupPercent);
+
     if (!Number.isFinite(rawRate) || rawRate < 100 || rawRate > 10000) {
       onCopyToast('USD to NGN rate must be between ₦100 and ₦10,000');
       return;
     }
     if (!Number.isFinite(rawMarkup) || rawMarkup < 0 || rawMarkup > 50000) {
-      onCopyToast('Markup must be between ₦0 and ₦50,000');
+      onCopyToast('Virtual number markup must be between ₦0 and ₦50,000');
       return;
     }
+    if (!Number.isFinite(rawAirtime) || rawAirtime < -5 || rawAirtime > 20) {
+      onCopyToast('Airtime adjustment must be between -5% and 20%');
+      return;
+    }
+    if (!Number.isFinite(rawData) || rawData < 0 || rawData > 5000) {
+      onCopyToast('Data bundle markup must be between ₦0 and ₦5,000');
+      return;
+    }
+    if (!Number.isFinite(rawBills) || rawBills < 0 || rawBills > 5000) {
+      onCopyToast('Utility bill fee must be between ₦0 and ₦5,000');
+      return;
+    }
+    if (!Number.isFinite(rawSocial) || rawSocial < 0 || rawSocial > 500) {
+      onCopyToast('Social boost margin must be between 0% and 500%');
+      return;
+    }
+
     setIsSavingPricing(true);
     try {
       const rate = Math.round(rawRate);
       const markup = Math.round(rawMarkup);
+      const airtimePct = Math.round(rawAirtime * 10) / 10;
+      const dataMarkup = Math.round(rawData);
+      const billsFee = Math.round(rawBills);
+      const socialPct = Math.round(rawSocial);
+
       await onSavePlatformSettings({
         exchangeRateNgn: rate,
         markupNgn: markup,
+        airtimeMarkupPercent: airtimePct,
+        dataMarkupNgn: dataMarkup,
+        billsFeeNgn: billsFee,
+        socialMarkupPercent: socialPct,
         bankName,
         smsProvider,
       });
@@ -1745,7 +1792,7 @@ export function AdminDashboardView({
       appendLocalActionLog(
         'Updated Pricing & Markup',
         `${formatProviderLabel(smsProvider)}`,
-        `Saved ₦${rate}/$ rate, +₦${markup} markup, ${bankName} rail`
+        `Saved ₦${rate}/$, SMS +₦${markup}, Airtime ${airtimePct >= 0 ? '+' : ''}${airtimePct}%, Data +₦${dataMarkup}, Bills +₦${billsFee}, Social +${socialPct}%`
       );
     } catch (err) {
       onCopyToast(sanitizeAdminError(err, 'Could not save pricing settings.'));
@@ -1761,6 +1808,10 @@ export function AdminDashboardView({
       await onSavePlatformSettings({
         exchangeRateNgn: platformSettings.exchangeRateNgn,
         markupNgn: platformSettings.markupNgn,
+        airtimeMarkupPercent: platformSettings.airtimeMarkupPercent ?? 0,
+        dataMarkupNgn: platformSettings.dataMarkupNgn ?? 50,
+        billsFeeNgn: platformSettings.billsFeeNgn ?? 100,
+        socialMarkupPercent: platformSettings.socialMarkupPercent ?? 65,
         bankName: platformSettings.bankName,
         smsProvider,
       });
@@ -1927,19 +1978,22 @@ export function AdminDashboardView({
 
   const sidebarContent = (isMobileDrawer: boolean) => (
     <div className="h-full flex flex-col bg-white">
-      {/* Brand Header with exact approved Twele SMS logo */}
+      {/* Brand Header with exact approved Twele logo */}
       <div className="px-5 py-4 border-b border-purple-100/70 flex items-center justify-between gap-3">
         <div className="flex items-center gap-3 min-w-0">
           <div className="w-11 h-11 rounded-[11px] overflow-hidden shadow-sm shrink-0">
             <img
-              src="/email-logo.png"
-              alt="Twele SMS logo"
-              className="w-full h-full object-contain"
+              src="/pwa-512x512.png"
+              alt="Twele logo"
+              width={44}
+              height={44}
+              referrerPolicy="no-referrer"
+              className="w-full h-full object-cover"
             />
           </div>
           <div className="min-w-0">
             <div className="text-[18px] font-extrabold text-[#6D28D9] leading-tight tracking-tight">
-              Twele SMS
+              Twele
             </div>
             <div className="text-[10px] font-bold tracking-[0.12em] text-slate-500 uppercase mt-0.5">
               ADMIN PORTAL
@@ -2232,7 +2286,7 @@ export function AdminDashboardView({
           isDashboardLocked ? 'h-[100dvh] overflow-hidden' : 'min-h-[100dvh]'
         }`}
       >
-        {/* Permanently Fixed Top Admin Header with Twele SMS logo and translucent glass bar */}
+        {/* Permanently Fixed Top Admin Header with Twele logo and translucent glass bar */}
         <header className="fixed top-0 left-0 lg:left-[264px] right-0 z-30 pt-[env(safe-area-inset-top)] bg-white/92 backdrop-blur-md border-b border-purple-100/80 shadow-[0_1px_10px_rgba(124,58,237,0.05)]">
           <div className="max-w-5xl mx-auto px-4 sm:px-6 h-14 sm:h-16 flex items-center justify-between gap-3">
             <div className="flex items-center gap-2.5 sm:gap-3 min-w-0">
@@ -2251,9 +2305,12 @@ export function AdminDashboardView({
               >
                 <span className="w-9 h-9 rounded-[9px] overflow-hidden shadow-xs shrink-0">
                   <img
-                    src="/email-logo.png"
-                    alt="Twele SMS logo"
-                    className="w-full h-full object-contain"
+                    src="/pwa-512x512.png"
+                    alt="Twele logo"
+                    width={36}
+                    height={36}
+                    referrerPolicy="no-referrer"
+                    className="w-full h-full object-cover"
                   />
                 </span>
                 <span className="text-[17px] sm:text-[20px] font-extrabold text-[#6D28D9] tracking-tight truncate">
@@ -3292,6 +3349,14 @@ export function AdminDashboardView({
               setExchangeRateNgn={setExchangeRateNgn}
               markupNgn={markupNgn}
               setMarkupNgn={setMarkupNgn}
+              airtimeMarkupPercent={airtimeMarkupPercent}
+              setAirtimeMarkupPercent={setAirtimeMarkupPercent}
+              dataMarkupNgn={dataMarkupNgn}
+              setDataMarkupNgn={setDataMarkupNgn}
+              billsFeeNgn={billsFeeNgn}
+              setBillsFeeNgn={setBillsFeeNgn}
+              socialMarkupPercent={socialMarkupPercent}
+              setSocialMarkupPercent={setSocialMarkupPercent}
               bankName={bankName}
               setBankName={setBankName}
               smsProvider={smsProvider}

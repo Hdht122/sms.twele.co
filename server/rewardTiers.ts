@@ -1,5 +1,5 @@
 /**
- * Server-only Customer Reward Tier engine for Twele SMS.
+ * Server-only Customer Reward Tier engine for Twele.
  *
  * PRIVACY RULE:
  * Raw Naira/Kobo spend targets and customer cumulative spend totals live ONLY

@@ -1175,6 +1175,26 @@ export function mapPlatformSettingsDoc(data: Record<string, unknown>): PlatformS
         : 1650,
     markupNgn:
       typeof data.markupNgn === 'number' && data.markupNgn >= 0 ? data.markupNgn : 350,
+    airtimeMarkupPercent:
+      typeof data.airtimeMarkupPercent === 'number' &&
+      data.airtimeMarkupPercent >= -5 &&
+      data.airtimeMarkupPercent <= 20
+        ? data.airtimeMarkupPercent
+        : 0,
+    dataMarkupNgn:
+      typeof data.dataMarkupNgn === 'number' && data.dataMarkupNgn >= 0 && data.dataMarkupNgn <= 5000
+        ? data.dataMarkupNgn
+        : 50,
+    billsFeeNgn:
+      typeof data.billsFeeNgn === 'number' && data.billsFeeNgn >= 0 && data.billsFeeNgn <= 5000
+        ? data.billsFeeNgn
+        : 100,
+    socialMarkupPercent:
+      typeof data.socialMarkupPercent === 'number' &&
+      data.socialMarkupPercent >= 0 &&
+      data.socialMarkupPercent <= 500
+        ? data.socialMarkupPercent
+        : 65,
     bankName: data.bankName === 'Moniepoint' ? 'Moniepoint' : 'Wema Bank',
     smsProvider:
       data.smsProvider === 'sms-activate' ||
@@ -1195,6 +1215,16 @@ export async function saveGlobalPlatformSettings(
   const payload = {
     exchangeRateNgn: Math.max(100, Math.min(10000, Math.round(settings.exchangeRateNgn))),
     markupNgn: Math.max(0, Math.min(50000, Math.round(settings.markupNgn))),
+    airtimeMarkupPercent: Math.max(
+      -5,
+      Math.min(20, Math.round((Number(settings.airtimeMarkupPercent ?? 0) || 0) * 10) / 10)
+    ),
+    dataMarkupNgn: Math.max(0, Math.min(5000, Math.round(Number(settings.dataMarkupNgn ?? 50)))),
+    billsFeeNgn: Math.max(0, Math.min(5000, Math.round(Number(settings.billsFeeNgn ?? 100)))),
+    socialMarkupPercent: Math.max(
+      0,
+      Math.min(500, Math.round(Number(settings.socialMarkupPercent ?? 65)))
+    ),
     bankName: settings.bankName === 'Moniepoint' ? 'Moniepoint' : 'Wema Bank',
     smsProvider:
       settings.smsProvider === 'sms-activate' ||

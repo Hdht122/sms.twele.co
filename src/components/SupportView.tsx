@@ -682,7 +682,7 @@ export function SupportView({
                     {ticket.adminReply && ticket.adminReply.trim() && (
                       <div className="px-3 py-2 bg-blue-50/70 border border-blue-200/70 rounded-xl text-xs text-blue-950 line-clamp-1">
                         <span className="font-bold text-slate-900">
-                          {ticket.adminReplyByName || 'Twele SMS Support'}:{' '}
+                          {ticket.adminReplyByName || 'Twele Support'}:{' '}
                         </span>
                         {ticket.adminReply}
                       </div>
@@ -807,7 +807,7 @@ export function SupportView({
                 <div className="bg-blue-50/80 border border-blue-200 rounded-2xl p-4 space-y-1.5">
                   <div className="flex items-center justify-between gap-2">
                     <span className="text-sm font-bold text-slate-900 tracking-tight">
-                      {selectedTicket.adminReplyByName || 'Twele SMS Support'}
+                      {selectedTicket.adminReplyByName || 'Twele Support'}
                     </span>
                   </div>
                   <p className="text-xs sm:text-sm text-slate-800 leading-relaxed whitespace-pre-wrap break-words">
