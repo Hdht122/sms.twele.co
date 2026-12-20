@@ -12,6 +12,7 @@ import {
   PlaySquare,
   Receipt,
   Smartphone,
+  TrendingUp,
   User,
   X,
 } from 'lucide-react';
@@ -33,6 +34,7 @@ interface SideDrawerMenuProps {
   onGoSupport: () => void;
   onGoProfile: () => void;
   onOpenDigitalService: (service: DigitalServiceKind) => void;
+  onOpenSocialBoost: () => void;
   onGetApp?: () => void;
 }
 
@@ -52,6 +54,7 @@ export function SideDrawerMenu({
   onGoSupport,
   onGoProfile,
   onOpenDigitalService,
+  onOpenSocialBoost,
   onGetApp,
 }: SideDrawerMenuProps) {
   if (!isOpen) return null;
@@ -144,6 +147,7 @@ export function SideDrawerMenu({
             {navItem('Rent 30-Day Number', CalendarClock, onOpenRent30Day)}
             {navItem('Active Inbox', Smartphone, onOpenActiveInbox, activeNumbersCount)}
             {navItem('Airtime, Data & Bills', Receipt, () => onOpenDigitalService('airtime-bills'))}
+            {navItem('Social Boost', TrendingUp, onOpenSocialBoost)}
             {serviceAvailability?.['virtual-card'] &&
               navItem('Virtual Cards', CreditCard, () => onOpenDigitalService('virtual-card'))}
             {serviceAvailability?.['game-topup'] &&

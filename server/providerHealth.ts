@@ -8,7 +8,7 @@ import {
 } from './opsSecurity.ts';
 import { getLiveSmsProviderBalance, getSmsProviderConfig } from './smsProvider.ts';
 
-export type MonitoredProviderId = 'smspool' | 'clubkonnect' | 'esim_access';
+export type MonitoredProviderId = 'smspool' | 'clubkonnect' | 'esim_access' | 'smm_gateway';
 export type ProviderHealthStatus = 'operational' | 'degraded' | 'down';
 
 export interface ProviderLowFundsAlert {
@@ -87,6 +87,18 @@ const providerStates: Record<MonitoredProviderId, ProviderHealthEntry> = {
     lastCheckedAt: null,
     lastError: null,
   },
+  smm_gateway: {
+    provider: 'smm_gateway',
+    label: 'Social Gateway',
+    configured: false,
+    status: 'operational',
+    latencyMs: null,
+    balanceFormatted: null,
+    consecutiveFailures: 0,
+    lastChecked: null,
+    lastCheckedAt: null,
+    lastError: null,
+  },
 };
 
 interface ProviderAlertState {
@@ -101,6 +113,7 @@ const providerAlertState: Record<MonitoredProviderId, ProviderAlertState> = {
   smspool: { alertActive: false, lastAlertSentAtMs: 0, lastAlertedStatus: null },
   clubkonnect: { alertActive: false, lastAlertSentAtMs: 0, lastAlertedStatus: null },
   esim_access: { alertActive: false, lastAlertSentAtMs: 0, lastAlertedStatus: null },
+  smm_gateway: { alertActive: false, lastAlertSentAtMs: 0, lastAlertedStatus: null },
 };
 
 const LOW_FUNDS_EMAIL_COOLDOWN_MS = 3 * 60 * 60 * 1000; // 3 hours (180 minutes) cooldown per provider alert
@@ -109,6 +122,7 @@ const lowFundsEmailLastSentMs: Record<MonitoredProviderId, number> = {
   smspool: 0,
   clubkonnect: 0,
   esim_access: 0,
+  smm_gateway: 0,
 };
 
 let alertStateHydrated = false;
@@ -125,7 +139,7 @@ async function hydrateAlertStateFromFirestore(): Promise<void> {
         const snap = await db.collection('system_status').doc('providers').get();
         if (snap.exists) {
           const data = (snap.data() || {}) as Record<string, unknown>;
-          for (const key of ['smspool', 'clubkonnect', 'esim_access'] as MonitoredProviderId[]) {
+          for (const key of ['smspool', 'clubkonnect', 'esim_access', 'smm_gateway'] as MonitoredProviderId[]) {
             const p = (data[key] || {}) as Record<string, unknown>;
             const savedSentMs = Number(p.lastAlertSentAtMs || 0);
             const savedActive = Boolean(p.alertActive);
@@ -149,7 +163,7 @@ async function hydrateAlertStateFromFirestore(): Promise<void> {
         const lowSnap = await db.collection('system_status').doc('provider_low_funds_alerts').get();
         if (lowSnap.exists) {
           const lowData = (lowSnap.data() || {}) as Record<string, unknown>;
-          for (const key of ['smspool', 'clubkonnect', 'esim_access'] as MonitoredProviderId[]) {
+          for (const key of ['smspool', 'clubkonnect', 'esim_access', 'smm_gateway'] as MonitoredProviderId[]) {
             const raw = lowData[key] as Partial<ProviderLowFundsAlert> | null | undefined;
             if (raw && typeof raw.errorMessage === 'string' && raw.errorMessage.trim()) {
               lowFundsAlerts[key] = {
@@ -464,6 +478,7 @@ const STAFF_SERVICE_LABELS: Record<MonitoredProviderId, string> = {
   smspool: 'SMS Service',
   clubkonnect: 'Bills & Data',
   esim_access: 'Travel eSIM',
+  smm_gateway: 'Growth Network',
 };
 
 export function redactProviderNamesForStaff(raw: string | null | undefined): string {
@@ -476,6 +491,7 @@ export function redactProviderNamesForStaff(raw: string | null | undefined): str
     .replace(/\btext\s*verified\b/gi, 'SMS Service')
     .replace(/\bclub\s*konnect\b/gi, 'Bills & Data')
     .replace(/\besim\s*access\b/gi, 'Travel eSIM')
+    .replace(/\broot\s*smm\b/gi, 'Social Gateway')
     .replace(/\breloadly\b/gi, 'Digital Vouchers')
     .replace(/\bpaystack\b/gi, 'Payment Gateway')
     .replace(/\bmonnify\b/gi, 'Bank Transfer Gateway')
@@ -509,9 +525,11 @@ function persistLowFundsAlerts(): void {
           smspool: lowFundsAlerts.smspool ?? null,
           clubkonnect: lowFundsAlerts.clubkonnect ?? null,
           esim_access: lowFundsAlerts.esim_access ?? null,
+          smm_gateway: lowFundsAlerts.smm_gateway ?? null,
           smspoolLastEmailSentAtMs: lowFundsEmailLastSentMs.smspool,
           clubkonnectLastEmailSentAtMs: lowFundsEmailLastSentMs.clubkonnect,
           esim_accessLastEmailSentAtMs: lowFundsEmailLastSentMs.esim_access,
+          smm_gatewayLastEmailSentAtMs: lowFundsEmailLastSentMs.smm_gateway,
           updatedAt: FieldValue.serverTimestamp(),
         },
         { merge: true }
@@ -581,7 +599,7 @@ export function recordProviderLowFundsIncident(input: {
 }
 
 export function getProviderLowFundsAlerts(): ProviderLowFundsAlert[] {
-  return (['smspool', 'clubkonnect', 'esim_access'] as MonitoredProviderId[])
+  return (['smspool', 'clubkonnect', 'esim_access', 'smm_gateway'] as MonitoredProviderId[])
     .map((key) => lowFundsAlerts[key])
     .filter((entry): entry is ProviderLowFundsAlert => Boolean(entry))
     .sort((a, b) => Date.parse(b.lastDetectedAt) - Date.parse(a.lastDetectedAt));

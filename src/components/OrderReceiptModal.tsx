@@ -759,6 +759,9 @@ function detectWalletTransactionType(tx: WalletTransactionRecord): string {
   if (tx.serviceCategory === 'gift-card' || text.includes('gift card') || text.includes('steam') || text.includes('playstation')) {
     return 'Gift Card';
   }
+  if (tx.serviceKind === 'social-boost' || tx.serviceCategory === 'social-boost') {
+    return 'Social Boost';
+  }
   if (tx.serviceCategory === 'virtual-card' || text.includes('card')) return 'Virtual Card';
   if (tx.serviceCategory === 'travel-esim' || text.includes('esim')) return 'Travel eSIM';
   return 'Digital Service';
@@ -771,6 +774,16 @@ function detectBrandTitleFromWalletTx(tx: WalletTransactionRecord): string {
     if (tx.provider === 'paystack_ghana_momo') return 'Ghana Mobile Money';
     if (tx.provider === 'monnify') return 'Moniepoint Transfer';
     if (tx.provider === 'paystack') return 'Paystack Deposit';
+  }
+  if (tx.serviceKind === 'social-boost' || tx.serviceCategory === 'social-boost') {
+    const plat = (tx.socialPlatform || '').toLowerCase();
+    if (plat === 'instagram') return 'Instagram Boost';
+    if (plat === 'tiktok') return 'TikTok Boost';
+    if (plat === 'youtube') return 'YouTube Boost';
+    if (plat === 'telegram') return 'Telegram Boost';
+    if (plat === 'facebook') return 'Facebook Boost';
+    if (plat === 'x') return 'X (Twitter) Boost';
+    return 'Social Boost';
   }
   const text = `${tx.title} ${tx.subtitle}`.toLowerCase();
   if (text.includes('mtn')) return 'MTN';
@@ -833,18 +846,22 @@ export function buildWalletTransactionReceiptData(
 
   const statusLabel =
     status === 'successful'
-      ? isCredit
-        ? 'Successful'
-        : 'Successful'
+      ? tx.serviceKind === 'social-boost' || tx.serviceCategory === 'social-boost'
+        ? 'Completed'
+        : isCredit
+          ? 'Successful'
+          : 'Successful'
       : status === 'refunded'
         ? 'Refunded'
         : status === 'failed'
           ? normStatus === 'expired'
             ? 'Expired'
             : 'Failed'
-          : normStatus === 'confirming' || normStatus === 'sending'
-            ? 'Confirming'
-            : 'Pending';
+          : normStatus === 'processing'
+            ? 'Processing'
+            : normStatus === 'confirming' || normStatus === 'sending'
+              ? 'Confirming'
+              : 'Pending';
 
   const txType = isCryptoDeposit ? 'Crypto Deposit' : detectWalletTransactionType(tx);
   const brandTitle = detectBrandTitleFromWalletTx(tx);
@@ -956,6 +973,35 @@ export function buildWalletTransactionReceiptData(
           value: tx.planName,
         });
       }
+    } else if (txType === 'Social Boost') {
+      extraRows.push({
+        label: 'Service',
+        value: tx.title || 'Social Boost',
+      });
+      if (typeof tx.quantity === 'number' && tx.quantity > 0) {
+        extraRows.push({
+          label: 'Quantity',
+          value: tx.quantity.toLocaleString('en-US'),
+          highlight: true,
+        });
+      }
+      const linkVal = tx.targetLink || tx.subtitle;
+      if (linkVal) {
+        const compactLink =
+          linkVal.length > 34
+            ? `${linkVal.replace(/^https?:\/\//i, '').slice(0, 22)}...${linkVal.slice(-8)}`
+            : linkVal.replace(/^https?:\/\//i, '');
+        extraRows.push({
+          label: 'Target Link',
+          value: compactLink,
+          copyValue: linkVal,
+          copyToast: 'Target link copied',
+        });
+      }
+      extraRows.push({
+        label: 'Network',
+        value: 'Social Gateway',
+      });
     } else {
       if (recipient) {
         extraRows.push({
@@ -977,7 +1023,7 @@ export function buildWalletTransactionReceiptData(
       }
     }
 
-    if (tx.fulfillmentCode && !isElectricity) {
+    if (tx.fulfillmentCode && !isElectricity && txType !== 'Social Boost') {
       extraRows.push({
         label: tx.fulfillmentLabel || 'Token / PIN',
         value: tx.fulfillmentCode,

@@ -94,6 +94,10 @@ export interface WalletTransactionRecord {
   payAddress?: string | null;
   paymentChannel?: string | null;
   serviceCategory?: string | null;
+  serviceKind?: string | null;
+  socialPlatform?: string | null;
+  targetLink?: string | null;
+  quantity?: number | null;
   meterToken?: string | null;
   units?: string | null;
   meterNo?: string | null;
@@ -103,6 +107,24 @@ export interface WalletTransactionRecord {
   telco?: string | null;
   planName?: string | null;
   createdAt: string;
+}
+
+export type SocialPlatformId =
+  | 'instagram'
+  | 'tiktok'
+  | 'youtube'
+  | 'telegram'
+  | 'facebook'
+  | 'x';
+
+export interface PublicSocialServiceItem {
+  id: string;
+  platform: SocialPlatformId;
+  name: string;
+  serviceType: string;
+  min: number;
+  max: number;
+  retailNgnPer1000: number;
 }
 
 export type SupportTicketType = 'complaint' | 'wholesale';

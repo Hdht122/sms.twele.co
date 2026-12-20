@@ -6,6 +6,7 @@ import crypto from 'crypto';
 import dotenv from 'dotenv';
 import {
   attachCryptoDepositDetails,
+  attachSocialExternalOrderAdmin,
   claimUserRewardTierAtomicallyAdmin,
   clearChannelMessagesAdmin,
   completeOrderAdmin,
@@ -34,6 +35,7 @@ import {
   getCryptoTransactionByOrderId,
   getOwnerProfitDashboardAdmin,
   getPlatformPricingAdmin,
+  getServiceOrderByIdAdmin,
   getStoredMoniepointAccount,
   getUserRewardTierSummaryAdmin,
   getUserRoleAdmin,
@@ -217,6 +219,16 @@ import {
   executeReloadlyOrder,
   getReloadlyConfigStatus,
 } from './server/reloadly.ts';
+import {
+  calculateSocialOrderPricingKobo,
+  checkSocialOrderStatus,
+  fetchSocialServicesCatalog,
+  getSocialGatewayConfigStatus,
+  placeSocialBoostOrder,
+  sanitizeSocialTargetLink,
+  toPublicSocialServices,
+  type SocialPlatformId,
+} from './server/smmGateway.ts';
 
 dotenv.config();
 
@@ -2993,11 +3005,18 @@ async function startServer() {
       return;
     }
     const provider = String(req.body?.provider || '').trim();
-    if (provider !== 'smspool' && provider !== 'clubkonnect' && provider !== 'esim_access') {
+    if (
+      provider !== 'smspool' &&
+      provider !== 'clubkonnect' &&
+      provider !== 'esim_access' &&
+      provider !== 'smm_gateway'
+    ) {
       res.status(400).json({ error: 'Invalid provider identifier.' });
       return;
     }
-    dismissProviderLowFundsAlert(provider as 'smspool' | 'clubkonnect' | 'esim_access');
+    dismissProviderLowFundsAlert(
+      provider as 'smspool' | 'clubkonnect' | 'esim_access' | 'smm_gateway'
+    );
     res.json({
       ok: true,
       lowFundsAlerts: getProviderLowFundsAlerts(),
@@ -5639,6 +5658,7 @@ async function startServer() {
     const travelEsimConfigured = Boolean(
       esimStatus.configured || (process.env.AIRALO_API_KEY || '').trim()
     );
+    const socialGatewayConfigured = getSocialGatewayConfigStatus().configured;
 
     res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
     res.json({
@@ -5671,12 +5691,17 @@ async function startServer() {
         configured: travelEsimConfigured,
         provider: travelEsimConfigured ? 'Travel eSIM Network' : null,
       },
+      social_gateway: {
+        configured: socialGatewayConfigured,
+        provider: 'Social Gateway',
+      },
       serviceAvailability: {
         'airtime-bills': utilityConfigured,
         'game-topup': Boolean(giftCardStatus.configured),
         'gift-card': Boolean(giftCardStatus.configured),
         'virtual-card': virtualCardConfigured,
         'travel-esim': travelEsimConfigured,
+        'social-boost': true,
       },
       adminReady: isAdminFirestoreConfigured(),
       services,
@@ -6309,6 +6334,304 @@ async function startServer() {
           'This travel package is temporarily unavailable. Your wallet has been refunded. Please try again shortly.',
         refunded,
         newBalanceKobo,
+      });
+    }
+  });
+
+  // =========================================================================
+  // Social Media Boost (Growth Network / Social Gateway)
+  // =========================================================================
+  const SOCIAL_PLATFORM_LABELS: Record<SocialPlatformId, string> = {
+    instagram: 'Instagram',
+    tiktok: 'TikTok',
+    youtube: 'YouTube',
+    telegram: 'Telegram',
+    facebook: 'Facebook',
+    x: 'X (Twitter)',
+  };
+
+  app.get('/api/social/services', async (_req, res) => {
+    try {
+      const pricing = await getPlatformPricingAdmin().catch(() => ({
+        exchangeRateNgn: 1650,
+        markupNgn: 500,
+      }));
+      const { configured, items } = await fetchSocialServicesCatalog(pricing.exchangeRateNgn);
+      res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
+      res.json({
+        ok: true,
+        configured,
+        gateway: 'Social Gateway',
+        services: toPublicSocialServices(items),
+      });
+    } catch (err) {
+      console.error('[SocialGateway] Services catalog error:', err);
+      res.status(503).json({
+        error: 'Social Boost services are temporarily unavailable. Please try again shortly.',
+      });
+    }
+  });
+
+  app.post('/api/social/order', async (req, res) => {
+    const authUser = await verifyFirebaseBearerToken(req);
+    if (!authUser) {
+      res.status(401).json({ error: 'Please sign in to place a Social Boost order.' });
+      return;
+    }
+
+    if (!isAdminFirestoreConfigured()) {
+      res.status(503).json({ error: 'Wallet billing service is temporarily unavailable.' });
+      return;
+    }
+
+    const body = (req.body || {}) as Record<string, unknown>;
+    const serviceId =
+      typeof body.serviceId === 'string' || typeof body.serviceId === 'number'
+        ? String(body.serviceId).trim().slice(0, 64)
+        : '';
+    const quantity = Math.round(Number(body.quantity ?? 0));
+
+    if (!serviceId || !/^[A-Za-z0-9_-]+$/.test(serviceId)) {
+      res.status(400).json({ error: 'Please select a valid Social Boost service.' });
+      return;
+    }
+
+    const sanitizedLink = sanitizeSocialTargetLink(body.link);
+    if (!sanitizedLink.ok) {
+      res.status(400).json({ error: sanitizedLink.error });
+      return;
+    }
+
+    if (!Number.isFinite(quantity) || quantity <= 0) {
+      res.status(400).json({ error: 'Please enter a valid order quantity.' });
+      return;
+    }
+
+    const pricing = await getPlatformPricingAdmin().catch(() => ({
+      exchangeRateNgn: 1650,
+      markupNgn: 500,
+    }));
+    const { configured, items } = await fetchSocialServicesCatalog(pricing.exchangeRateNgn);
+    const selectedService = items.find((s) => s.id === serviceId);
+
+    if (!selectedService) {
+      res.status(404).json({ error: 'Selected Social Boost service is no longer available.' });
+      return;
+    }
+
+    if (quantity < selectedService.min || quantity > selectedService.max) {
+      res.status(400).json({
+        error: `Quantity must be between ${selectedService.min.toLocaleString('en-US')} and ${selectedService.max.toLocaleString('en-US')} for this service.`,
+      });
+      return;
+    }
+
+    if (!configured || !selectedService.live) {
+      res.status(503).json({
+        error: 'Order could not be processed at this time. Your wallet has not been charged.',
+      });
+      return;
+    }
+
+    const { retailPriceNgn, retailCostKobo, wholesaleCostNgn, wholesaleCostKobo } =
+      calculateSocialOrderPricingKobo(selectedService, quantity);
+
+    const platformLabel = SOCIAL_PLATFORM_LABELS[selectedService.platform] || 'Social';
+    const orderTitle = `${platformLabel} ${selectedService.serviceType} - ${quantity.toLocaleString('en-US')}`;
+    const orderId = `smm_${Date.now().toString(36)}_${crypto.randomBytes(4).toString('hex')}`;
+
+    let holdResult: { previousBalanceKobo: number; newBalanceKobo: number };
+    try {
+      holdResult = await holdWalletForServiceOrder({
+        orderId,
+        userId: authUser.uid,
+        provider: 'social_gateway',
+        serviceKind: 'social-boost',
+        title: orderTitle,
+        targetLabel: sanitizedLink.link,
+        costKobo: retailCostKobo,
+        wholesaleKobo: wholesaleCostKobo,
+        retailPriceNgn,
+        wholesaleCostNgn,
+        socialPlatform: selectedService.platform,
+        socialServiceId: selectedService.id,
+        socialServiceName: selectedService.name,
+        targetLink: sanitizedLink.link,
+        quantity,
+      });
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Unable to debit wallet.';
+      res.status(400).json({ error: msg });
+      return;
+    }
+
+    const startedAt = Date.now();
+    try {
+      const upstream = await placeSocialBoostOrder({
+        serviceId: selectedService.id,
+        link: sanitizedLink.link,
+        quantity,
+      });
+
+      await attachSocialExternalOrderAdmin({
+        orderId,
+        externalOrderId: upstream.externalOrderId,
+      });
+
+      recordProviderSuccess('smm_gateway', Date.now() - startedAt);
+      dismissProviderLowFundsAlert('smm_gateway');
+
+      res.status(201).json({
+        ok: true,
+        orderId,
+        reference: orderId,
+        title: orderTitle,
+        platform: selectedService.platform,
+        serviceName: selectedService.name,
+        serviceType: selectedService.serviceType,
+        targetLink: sanitizedLink.link,
+        quantity,
+        retailPriceNgn,
+        costKobo: retailCostKobo,
+        status: 'processing',
+        gateway: 'Social Gateway',
+        newBalanceKobo: holdResult.newBalanceKobo,
+        createdAt: new Date().toISOString(),
+      });
+    } catch (err) {
+      const reason = err instanceof Error ? err.message : 'Social Gateway order rejected';
+      recordProviderFailure('smm_gateway', reason, Date.now() - startedAt);
+
+      if (isLowFundsProviderError(reason)) {
+        recordProviderLowFundsIncident({
+          provider: 'smm_gateway',
+          serviceName: orderTitle,
+          errorMessage: 'Social Gateway balance is low. Please top up your reseller wallet.',
+        });
+      }
+
+      console.error(`[SocialGateway] Order ${orderId} failed for user ${authUser.uid}:`, reason);
+      let refunded = false;
+      let newBalanceKobo: number | undefined;
+      try {
+        const refRes = await refundFailedServiceOrder({
+          orderId,
+          userId: authUser.uid,
+          reason: 'Social Gateway order failed',
+        });
+        refunded = refRes.refunded;
+        newBalanceKobo = refRes.newBalanceKobo;
+      } catch (refundErr) {
+        console.error(`[SocialGateway] CRITICAL: Auto-refund failed for ${orderId}:`, refundErr);
+      }
+
+      res.status(502).json({
+        error: 'Order could not be processed at this time. Your wallet has not been charged.',
+        refunded,
+        newBalanceKobo,
+      });
+    }
+  });
+
+  app.post('/api/social/order-status', async (req, res) => {
+    const authUser = await verifyFirebaseBearerToken(req);
+    if (!authUser) {
+      res.status(401).json({ error: 'Please sign in to check order status.' });
+      return;
+    }
+
+    if (!isAdminFirestoreConfigured()) {
+      res.status(503).json({ error: 'Order tracking is temporarily unavailable.' });
+      return;
+    }
+
+    const orderId =
+      typeof req.body?.orderId === 'string' ? req.body.orderId.trim().slice(0, 80) : '';
+    if (!orderId || !/^[A-Za-z0-9_-]+$/.test(orderId)) {
+      res.status(400).json({ error: 'Please provide a valid order reference.' });
+      return;
+    }
+
+    const order = await getServiceOrderByIdAdmin(orderId);
+    if (!order || order.serviceKind !== 'social-boost') {
+      res.status(404).json({ error: 'Social Boost order not found.' });
+      return;
+    }
+
+    if (order.userId !== authUser.uid) {
+      res.status(403).json({ error: 'You do not have permission to view this order.' });
+      return;
+    }
+
+    if (order.status === 'completed' || order.status === 'refunded') {
+      res.json({
+        ok: true,
+        orderId: order.orderId,
+        status: order.status,
+        changed: false,
+      });
+      return;
+    }
+
+    if (!order.externalOrderId || !getSocialGatewayConfigStatus().configured) {
+      res.json({
+        ok: true,
+        orderId: order.orderId,
+        status: 'processing',
+        changed: false,
+      });
+      return;
+    }
+
+    try {
+      const statusRes = await checkSocialOrderStatus(order.externalOrderId);
+
+      if (statusRes.normalizedStatus === 'completed') {
+        await completeServiceOrder({
+          orderId: order.orderId,
+          providerRef: order.externalOrderId,
+          fulfillmentLabel: 'Order Ref',
+          fulfillmentCode: order.orderId,
+        });
+        res.json({
+          ok: true,
+          orderId: order.orderId,
+          status: 'completed',
+          changed: true,
+          remains: 0,
+        });
+        return;
+      }
+
+      if (statusRes.normalizedStatus === 'refunded') {
+        const refRes = await refundFailedServiceOrder({
+          orderId: order.orderId,
+          userId: authUser.uid,
+          reason: 'Order canceled or refunded by Social Gateway',
+        });
+        res.json({
+          ok: true,
+          orderId: order.orderId,
+          status: 'refunded',
+          changed: true,
+          refunded: refRes.refunded,
+          newBalanceKobo: refRes.newBalanceKobo,
+        });
+        return;
+      }
+
+      res.json({
+        ok: true,
+        orderId: order.orderId,
+        status: 'processing',
+        changed: false,
+        remains: statusRes.remains,
+      });
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Status check failed';
+      console.error(`[SocialGateway] Status check failed for ${order.orderId}:`, msg);
+      res.status(502).json({
+        error: 'Unable to check order status right now. Please try again shortly.',
       });
     }
   });

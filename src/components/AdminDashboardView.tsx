@@ -518,7 +518,7 @@ export function AdminDashboardView({
   }, [isOwner]);
 
   const handleDismissLowFundsAlert = useCallback(
-    async (provider: 'smspool' | 'clubkonnect' | 'esim_access') => {
+    async (provider: 'smspool' | 'clubkonnect' | 'esim_access' | 'smm_gateway') => {
     try {
       const data = await adminApiFetch<{
         ok?: boolean;

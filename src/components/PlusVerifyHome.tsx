@@ -16,6 +16,7 @@ import {
   Plus,
   ReceiptText,
   Smartphone,
+  TrendingUp,
 } from 'lucide-react';
 import { formatNaira } from '../lib/catalog';
 import type { Channel, UserProfile } from '../types';
@@ -34,6 +35,7 @@ interface PlusVerifyHomeProps {
   onGoHistory: () => void;
   onOpenActiveInbox: (channelId?: string) => void;
   onOpenDigitalService: (service: DigitalServiceKind) => void;
+  onOpenSocialBoost: () => void;
   onGetApp: () => void;
 }
 
@@ -50,6 +52,7 @@ export function PlusVerifyHome({
   onGoHistory,
   onOpenActiveInbox,
   onOpenDigitalService,
+  onOpenSocialBoost,
   onGetApp,
 }: PlusVerifyHomeProps) {
   const [hideBalance, setHideBalance] = useState(false);
@@ -182,6 +185,19 @@ export function PlusVerifyHome({
             </div>
             <span className="text-[11px] font-semibold text-slate-800 leading-tight">
               Airtime, Data &amp; Bills
+            </span>
+          </button>
+
+          <button
+            type="button"
+            onClick={onOpenSocialBoost}
+            className="flex flex-col items-center text-center gap-2 p-2.5 rounded-2xl hover:bg-slate-50 active:bg-slate-100 transition-colors cursor-pointer"
+          >
+            <div className="w-12 h-12 rounded-2xl bg-[#FDF2F8] text-[#DB2777] flex items-center justify-center">
+              <TrendingUp className="w-5 h-5" />
+            </div>
+            <span className="text-[11px] font-semibold text-slate-800 leading-tight">
+              Social Boost
             </span>
           </button>
 

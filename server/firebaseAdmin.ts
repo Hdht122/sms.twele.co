@@ -866,7 +866,7 @@ function mapServiceOrdersFromSnap(
       id: docSnap.id,
       orderId: String(d.orderId || docSnap.id),
       userId: String(d.userId || ''),
-      provider: String(d.provider || 'clubkonnect'),
+      provider: d.provider === 'social_gateway' ? 'Social Gateway' : String(d.provider || 'clubkonnect'),
       serviceKind,
       category: classifyServiceOrderCategory(title, serviceKind),
       title,
@@ -2392,11 +2392,19 @@ export async function getPlatformPricingAdmin(): Promise<{
 export interface ServiceOrderHoldInput {
   orderId: string;
   userId: string;
-  provider: 'clubkonnect' | 'reloadly' | 'esimaccess';
-  serviceKind: 'airtime-bills' | 'game-topup' | 'gift-card' | 'travel-esim';
+  provider: 'clubkonnect' | 'reloadly' | 'esimaccess' | 'social_gateway';
+  serviceKind: 'airtime-bills' | 'game-topup' | 'gift-card' | 'travel-esim' | 'social-boost';
   title: string;
   targetLabel: string;
   costKobo: number;
+  wholesaleKobo?: number;
+  retailPriceNgn?: number;
+  wholesaleCostNgn?: number;
+  socialPlatform?: string;
+  socialServiceId?: string;
+  socialServiceName?: string;
+  targetLink?: string;
+  quantity?: number;
 }
 
 export async function holdWalletForServiceOrder(
@@ -2442,21 +2450,114 @@ export async function holdWalletForServiceOrder(
       updatedAt: FieldValue.serverTimestamp(),
     });
 
-    tx.set(orderRef, {
+    const orderDoc: Record<string, unknown> = {
       orderId: input.orderId,
       userId: input.userId,
       provider: input.provider,
       serviceKind: input.serviceKind,
       title: input.title.slice(0, 140),
-      targetLabel: input.targetLabel.slice(0, 160),
+      targetLabel: input.targetLabel.slice(0, 240),
       costKobo,
       status: 'processing',
       createdAt: FieldValue.serverTimestamp(),
       updatedAt: FieldValue.serverTimestamp(),
-    });
+    };
+
+    if (typeof input.wholesaleKobo === 'number' && Number.isFinite(input.wholesaleKobo) && input.wholesaleKobo >= 0) {
+      orderDoc.wholesaleKobo = Math.round(input.wholesaleKobo);
+    }
+    if (typeof input.retailPriceNgn === 'number' && Number.isFinite(input.retailPriceNgn) && input.retailPriceNgn >= 0) {
+      orderDoc.retailPriceNgn = Math.round(input.retailPriceNgn);
+    }
+    if (typeof input.wholesaleCostNgn === 'number' && Number.isFinite(input.wholesaleCostNgn) && input.wholesaleCostNgn >= 0) {
+      orderDoc.wholesaleCostNgn = Math.round(input.wholesaleCostNgn);
+    }
+    if (input.socialPlatform) {
+      orderDoc.socialPlatform = input.socialPlatform.slice(0, 40);
+    }
+    if (input.socialServiceId) {
+      orderDoc.socialServiceId = input.socialServiceId.slice(0, 64);
+    }
+    if (input.socialServiceName) {
+      orderDoc.socialServiceName = input.socialServiceName.slice(0, 140);
+    }
+    if (input.targetLink) {
+      orderDoc.targetLink = input.targetLink.slice(0, 500);
+    }
+    if (typeof input.quantity === 'number' && Number.isFinite(input.quantity) && input.quantity > 0) {
+      orderDoc.quantity = Math.round(input.quantity);
+    }
+
+    tx.set(orderRef, orderDoc);
 
     return { previousBalanceKobo, newBalanceKobo };
   });
+}
+
+export async function attachSocialExternalOrderAdmin(input: {
+  orderId: string;
+  externalOrderId: string;
+}): Promise<void> {
+  if (!isAdminFirestoreConfigured()) return;
+  const db = getAdminDb();
+  const orderRef = db.collection('serviceOrders').doc(input.orderId);
+  await orderRef.update({
+    externalOrderId: input.externalOrderId.slice(0, 128),
+    providerRef: input.externalOrderId.slice(0, 128),
+    updatedAt: FieldValue.serverTimestamp(),
+  });
+}
+
+export interface StoredServiceOrderRecord {
+  orderId: string;
+  userId: string;
+  provider: string;
+  serviceKind: string;
+  title: string;
+  targetLabel: string;
+  targetLink: string | null;
+  socialPlatform: string | null;
+  socialServiceName: string | null;
+  quantity: number | null;
+  costKobo: number;
+  wholesaleKobo: number | null;
+  externalOrderId: string | null;
+  status: string;
+}
+
+export async function getServiceOrderByIdAdmin(
+  orderId: string
+): Promise<StoredServiceOrderRecord | null> {
+  if (!isAdminFirestoreConfigured()) return null;
+  const cleanId = orderId.trim();
+  if (!cleanId) return null;
+  const db = getAdminDb();
+  const snap = await db.collection('serviceOrders').doc(cleanId).get();
+  if (!snap.exists) return null;
+  const d = snap.data() || {};
+  return {
+    orderId: String(d.orderId || snap.id),
+    userId: String(d.userId || ''),
+    provider: String(d.provider || 'clubkonnect'),
+    serviceKind: String(d.serviceKind || 'airtime-bills'),
+    title: String(d.title || 'Digital Service'),
+    targetLabel: String(d.targetLabel || ''),
+    targetLink: d.targetLink ? String(d.targetLink) : null,
+    socialPlatform: d.socialPlatform ? String(d.socialPlatform) : null,
+    socialServiceName: d.socialServiceName ? String(d.socialServiceName) : null,
+    quantity: typeof d.quantity === 'number' && Number.isFinite(d.quantity) ? d.quantity : null,
+    costKobo: Math.max(0, Math.round(Number(d.costKobo ?? 0))),
+    wholesaleKobo:
+      typeof d.wholesaleKobo === 'number' && Number.isFinite(d.wholesaleKobo)
+        ? Math.max(0, Math.round(d.wholesaleKobo))
+        : null,
+    externalOrderId: d.externalOrderId
+      ? String(d.externalOrderId)
+      : d.providerRef
+        ? String(d.providerRef)
+        : null,
+    status: String(d.status || 'processing'),
+  };
 }
 
 export async function completeServiceOrder(input: {
@@ -2478,6 +2579,10 @@ export async function completeServiceOrder(input: {
   const orderRef = db.collection('serviceOrders').doc(input.orderId);
   const existingSnap = await orderRef.get().catch(() => null);
   const orderData = existingSnap?.exists ? existingSnap.data() || {} : {};
+  const existingStatus = String(orderData.status || '');
+  if (existingStatus === 'completed' || existingStatus === 'refunded') {
+    return;
+  }
 
   const updateFields: Record<string, unknown> = {
     status: 'completed',
@@ -2511,6 +2616,7 @@ export async function completeServiceOrder(input: {
         wholesaleKobo:
           typeof orderData.wholesaleKobo === 'number' ? orderData.wholesaleKobo : undefined,
       });
+      const rawProvider = String(orderData.provider || 'clubkonnect');
       await recordOwnerProfitEntryAdmin({
         orderReferenceId: input.orderId,
         serviceName: title,
@@ -2521,7 +2627,7 @@ export async function completeServiceOrder(input: {
         providerCostKobo,
         netProfitKobo,
         userId: String(orderData.userId || ''),
-        provider: String(orderData.provider || 'clubkonnect'),
+        provider: rawProvider === 'social_gateway' ? 'Social Gateway' : rawProvider,
       });
     }
   } catch (profitErr) {
@@ -3114,6 +3220,10 @@ export async function getUserWorkspaceAdmin(uid: string): Promise<{
     payAddress?: string | null;
     paymentChannel?: string | null;
     serviceCategory?: string | null;
+    serviceKind?: string | null;
+    socialPlatform?: string | null;
+    targetLink?: string | null;
+    quantity?: number | null;
     meterToken?: string | null;
     units?: string | null;
     meterNo?: string | null;
@@ -3275,19 +3385,25 @@ export async function getUserWorkspaceAdmin(uid: string): Promise<{
   if (serviceOrdersSnap) {
     for (const docSnap of serviceOrdersSnap.docs) {
       const d = docSnap.data() || {};
+      const serviceKind = String(d.serviceKind || 'airtime-bills');
+      const isSocial = serviceKind === 'social-boost';
       walletTransactions.push({
         id: `svc-${docSnap.id}`,
         reference: String(d.orderId || docSnap.id),
         kind: 'bill',
         direction: 'debit',
-        title: String(d.title || 'Utility Bill'),
-        subtitle: String(d.targetLabel || 'Bills & Top-Ups'),
-        provider: String(d.provider || 'clubkonnect'),
+        title: String(d.title || (isSocial ? 'Social Boost' : 'Utility Bill')),
+        subtitle: String(d.targetLabel || (isSocial ? 'Social Growth' : 'Bills & Top-Ups')),
+        provider: isSocial || d.provider === 'social_gateway' ? 'Social Gateway' : String(d.provider || 'clubkonnect'),
         amountKobo: Math.max(0, Math.round(Number(d.costKobo ?? 0))),
         status: String(d.status || 'processing'),
         fulfillmentLabel: d.fulfillmentLabel ? String(d.fulfillmentLabel) : null,
         fulfillmentCode: d.fulfillmentCode ? String(d.fulfillmentCode) : null,
-        serviceCategory: d.kind ? String(d.kind) : null,
+        serviceCategory: isSocial ? 'social-boost' : d.kind ? String(d.kind) : null,
+        serviceKind,
+        socialPlatform: d.socialPlatform ? String(d.socialPlatform) : null,
+        targetLink: d.targetLink ? String(d.targetLink) : null,
+        quantity: typeof d.quantity === 'number' && Number.isFinite(d.quantity) ? d.quantity : null,
         meterToken: d.meterToken ? String(d.meterToken) : null,
         units: d.units ? String(d.units) : null,
         meterNo: d.meterNo ? String(d.meterNo) : null,
@@ -4248,7 +4364,7 @@ export async function getOwnerProfitDashboardAdmin(): Promise<{
         providerCostKobo,
         netProfitKobo,
         recordedAt: tsToIsoAdmin(d.completedAt || d.createdAt),
-        provider: String(d.provider || 'clubkonnect'),
+        provider: d.provider === 'social_gateway' ? 'Social Gateway' : String(d.provider || 'clubkonnect'),
       });
     }
   }

@@ -5,9 +5,13 @@ import {
   ArrowUpRight,
   Check,
   Copy,
+  ExternalLink,
   History,
+  Loader2,
   Receipt,
+  RefreshCw,
 } from 'lucide-react';
+import { auth } from '../firebase';
 import { COUNTRY_OPTIONS, formatNaira } from '../lib/catalog';
 import { formatRelativeTime } from '../lib/codeExtractor';
 import {
@@ -17,7 +21,7 @@ import {
 } from './OrderReceiptModal';
 import type { OrderRecord, VerificationMessage, WalletTransactionRecord } from '../types';
 
-type HistoryFilter = 'all' | 'sms' | 'deposits' | 'bills';
+type HistoryFilter = 'all' | 'sms' | 'social' | 'deposits' | 'bills';
 
 interface OrderHistoryViewProps {
   orders: OrderRecord[];
@@ -28,11 +32,38 @@ interface OrderHistoryViewProps {
   onGoBuyNumber: () => void;
   onBackHome?: () => void;
   onReportIssue?: () => void;
+  onRefreshWorkspace?: () => void;
+  onBalanceUpdated?: (newBalanceKobo: number) => void;
 }
 
 type UnifiedHistoryItem =
   | { kind: 'sms'; createdAt: string; order: OrderRecord }
   | { kind: 'wallet'; createdAt: string; tx: WalletTransactionRecord };
+
+function isSocialBoostTx(tx: WalletTransactionRecord): boolean {
+  return tx.serviceKind === 'social-boost' || tx.serviceCategory === 'social-boost';
+}
+
+function formatSafeTargetLinkDisplay(rawLink: string): { display: string; safeHref: string | null } {
+  const clean = rawLink.trim();
+  let safeHref: string | null = null;
+  try {
+    const parsed = new URL(/^https?:\/\//i.test(clean) ? clean : `https://${clean}`);
+    if (parsed.protocol === 'https:' || parsed.protocol === 'http:') {
+      safeHref = parsed.toString();
+    }
+  } catch {
+    safeHref = null;
+  }
+  const stripped = clean.replace(/^https?:\/\//i, '');
+  if (stripped.length <= 34) {
+    return { display: stripped, safeHref };
+  }
+  return {
+    display: `${stripped.slice(0, 20)}•••${stripped.slice(-10)}`,
+    safeHref,
+  };
+}
 
 export function OrderHistoryView({
   orders,
@@ -43,11 +74,15 @@ export function OrderHistoryView({
   onGoBuyNumber,
   onBackHome,
   onReportIssue,
+  onRefreshWorkspace,
+  onBalanceUpdated,
 }: OrderHistoryViewProps) {
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [receiptOrder, setReceiptOrder] = useState<OrderRecord | null>(null);
   const [receiptWalletTx, setReceiptWalletTx] = useState<WalletTransactionRecord | null>(null);
   const [filter, setFilter] = useState<HistoryFilter>('all');
+  const [checkingSocialRef, setCheckingSocialRef] = useState<string | null>(null);
+  const [socialStatusOverrides, setSocialStatusOverrides] = useState<Record<string, string>>({});
 
   const handleCopy = (e: React.MouseEvent, id: string, text: string, label: string) => {
     e.stopPropagation();
@@ -55,6 +90,67 @@ export function OrderHistoryView({
     setCopiedId(id);
     onCopyToast(label);
     setTimeout(() => setCopiedId(null), 1500);
+  };
+
+  const handleCheckSocialStatus = async (e: React.MouseEvent, orderRef: string) => {
+    e.stopPropagation();
+    if (checkingSocialRef) return;
+    const currentUser = auth.currentUser;
+    if (!currentUser) {
+      onCopyToast('Please sign in again to check order status.');
+      return;
+    }
+
+    setCheckingSocialRef(orderRef);
+    try {
+      const idToken = await currentUser.getIdToken();
+      const res = await fetch('/api/social/order-status', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${idToken}`,
+        },
+        body: JSON.stringify({ orderId: orderRef }),
+      });
+      const data = (await res.json().catch(() => ({}))) as {
+        ok?: boolean;
+        status?: string;
+        changed?: boolean;
+        refunded?: boolean;
+        newBalanceKobo?: number;
+        remains?: number | null;
+        error?: string;
+      };
+
+      if (!res.ok || !data.ok) {
+        onCopyToast(data.error || 'Unable to check status right now.');
+        return;
+      }
+
+      if (typeof data.newBalanceKobo === 'number') {
+        onBalanceUpdated?.(data.newBalanceKobo);
+      }
+
+      if (data.status) {
+        setSocialStatusOverrides((prev) => ({ ...prev, [orderRef]: data.status! }));
+      }
+
+      if (data.status === 'completed') {
+        onCopyToast('Order completed! Delivery finished.');
+        onRefreshWorkspace?.();
+      } else if (data.status === 'refunded') {
+        onCopyToast('Order canceled — wallet automatically refunded.');
+        onRefreshWorkspace?.();
+      } else if (typeof data.remains === 'number' && data.remains > 0) {
+        onCopyToast(`Still processing (${data.remains.toLocaleString('en-US')} remaining).`);
+      } else {
+        onCopyToast('Order is currently processing.');
+      }
+    } catch {
+      onCopyToast('Unable to check order status right now.');
+    } finally {
+      setCheckingSocialRef(null);
+    }
   };
 
   const activeReceiptMessage = receiptOrder
@@ -67,8 +163,12 @@ export function OrderHistoryView({
     () => walletTransactions.filter((t) => t.kind === 'deposit').length,
     [walletTransactions]
   );
+  const socialCount = useMemo(
+    () => walletTransactions.filter((t) => t.kind === 'bill' && isSocialBoostTx(t)).length,
+    [walletTransactions]
+  );
   const billsCount = useMemo(
-    () => walletTransactions.filter((t) => t.kind === 'bill').length,
+    () => walletTransactions.filter((t) => t.kind === 'bill' && !isSocialBoostTx(t)).length,
     [walletTransactions]
   );
 
@@ -86,9 +186,16 @@ export function OrderHistoryView({
         }
       }
     }
+    if (filter === 'all' || filter === 'social') {
+      for (const tx of walletTransactions) {
+        if (tx.kind === 'bill' && isSocialBoostTx(tx)) {
+          items.push({ kind: 'wallet', createdAt: tx.createdAt, tx });
+        }
+      }
+    }
     if (filter === 'all' || filter === 'bills') {
       for (const tx of walletTransactions) {
-        if (tx.kind === 'bill') {
+        if (tx.kind === 'bill' && !isSocialBoostTx(tx)) {
           items.push({ kind: 'wallet', createdAt: tx.createdAt, tx });
         }
       }
@@ -100,6 +207,7 @@ export function OrderHistoryView({
   const filterTabs: Array<{ id: HistoryFilter; label: string; count: number }> = [
     { id: 'all', label: 'All Activity', count: orders.length + walletTransactions.length },
     { id: 'sms', label: 'SMS Numbers', count: orders.length },
+    { id: 'social', label: 'Social Boost', count: socialCount },
     { id: 'deposits', label: 'Deposits', count: depositsCount },
     { id: 'bills', label: 'Bills & Airtime', count: billsCount },
   ];
@@ -170,16 +278,20 @@ export function OrderHistoryView({
           <div className="text-sm font-semibold text-slate-900">
             {filter === 'deposits'
               ? 'No wallet deposits yet'
-              : filter === 'bills'
-                ? 'No airtime or bill transactions yet'
-                : 'No transactions yet'}
+              : filter === 'social'
+                ? 'No Social Boost orders yet'
+                : filter === 'bills'
+                  ? 'No airtime or bill transactions yet'
+                  : 'No transactions yet'}
           </div>
           <p className="text-xs text-slate-500">
             {filter === 'deposits'
               ? 'Tap Add Money on Home to fund your wallet via Paystack, Moniepoint, or Crypto.'
-              : filter === 'bills'
-                ? 'Airtime, mobile data, cable TV, and electricity purchases will appear here.'
-                : 'Fund your wallet or buy a virtual number from Home to see transaction receipts here.'}
+              : filter === 'social'
+                ? 'Boost your Instagram, TikTok, YouTube, Telegram, Facebook, or X pages from Home.'
+                : filter === 'bills'
+                  ? 'Airtime, mobile data, cable TV, and electricity purchases will appear here.'
+                  : 'Fund your wallet or buy a virtual number from Home to see transaction receipts here.'}
           </p>
         </div>
       ) : (
@@ -187,47 +299,64 @@ export function OrderHistoryView({
           {visibleItems.map((item) => {
             if (item.kind === 'wallet') {
               const { tx } = item;
+              const isSocial = isSocialBoostTx(tx);
+              const effectiveStatus = (socialStatusOverrides[tx.reference] || tx.status || '').toLowerCase();
+              const effectiveTx =
+                socialStatusOverrides[tx.reference] && socialStatusOverrides[tx.reference] !== tx.status
+                  ? { ...tx, status: socialStatusOverrides[tx.reference] }
+                  : tx;
               const isCredit = tx.direction === 'credit';
-              const normStatus = tx.status.toLowerCase();
               const isSuccess =
-                normStatus === 'success' ||
-                normStatus === 'completed' ||
-                normStatus === 'credited' ||
-                normStatus === 'finished' ||
-                normStatus === 'confirmed';
-              const isFailed = normStatus === 'failed' || normStatus === 'expired';
-              const isRefunded = normStatus === 'refunded';
+                effectiveStatus === 'success' ||
+                effectiveStatus === 'completed' ||
+                effectiveStatus === 'credited' ||
+                effectiveStatus === 'finished' ||
+                effectiveStatus === 'confirmed';
+              const isFailed = effectiveStatus === 'failed' || effectiveStatus === 'expired';
+              const isRefunded = effectiveStatus === 'refunded';
+              const isProcessing = !isSuccess && !isRefunded && !isFailed;
               const statusLabel = isSuccess
-                ? isCredit
-                  ? 'Credited'
-                  : 'Successful'
+                ? isSocial
+                  ? 'Completed'
+                  : isCredit
+                    ? 'Credited'
+                    : 'Successful'
                 : isRefunded
                   ? 'Refunded'
                   : isFailed
-                    ? normStatus === 'expired'
+                    ? effectiveStatus === 'expired'
                       ? 'Expired'
                       : 'Failed'
-                    : normStatus === 'confirming' || normStatus === 'sending'
-                      ? 'Confirming'
-                      : 'Pending';
+                    : isSocial || effectiveStatus === 'processing'
+                      ? 'Processing'
+                      : effectiveStatus === 'confirming' || effectiveStatus === 'sending'
+                        ? 'Confirming'
+                        : 'Pending';
               const statusClass = isSuccess
                 ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
                 : isRefunded
-                  ? 'bg-[#F5F3FF] text-[#6D28D9] border-[#DDD6FE]'
+                  ? isSocial
+                    ? 'bg-rose-50 text-rose-700 border-rose-200'
+                    : 'bg-[#F5F3FF] text-[#6D28D9] border-[#DDD6FE]'
                   : isFailed
                     ? 'bg-rose-50 text-rose-700 border-rose-200'
                     : 'bg-amber-50 text-amber-800 border-amber-200';
 
+              const targetLinkInfo =
+                isSocial && (tx.targetLink || tx.subtitle)
+                  ? formatSafeTargetLinkDisplay(tx.targetLink || tx.subtitle)
+                  : null;
+
               return (
                 <div
                   key={tx.id}
-                  onClick={() => setReceiptWalletTx(tx)}
+                  onClick={() => setReceiptWalletTx(effectiveTx)}
                   role="button"
                   tabIndex={0}
                   onKeyDown={(e) => {
                     if (e.key === 'Enter' || e.key === ' ') {
                       e.preventDefault();
-                      setReceiptWalletTx(tx);
+                      setReceiptWalletTx(effectiveTx);
                     }
                   }}
                   className="bg-white/95 backdrop-blur-xs hover:border-[#7C3AED] border border-purple-100/80 shadow-xs rounded-2xl p-4 space-y-3 transition-colors cursor-pointer"
@@ -235,30 +364,48 @@ export function OrderHistoryView({
                   <div className="flex items-start justify-between gap-3">
                     <div className="flex items-start gap-3 min-w-0">
                       <ServiceBrandLogo
-                        serviceName={`${tx.coinSymbol || ''} ${tx.paymentChannel || ''} ${tx.title} ${tx.subtitle} ${tx.serviceCategory || ''}`.trim()}
+                        serviceName={`${tx.socialPlatform || ''} ${tx.coinSymbol || ''} ${tx.paymentChannel || ''} ${tx.title} ${tx.subtitle} ${tx.serviceCategory || ''}`.trim()}
                         size={40}
                         shape="circle"
                       />
                       <div className="min-w-0">
                         <div className="text-sm font-bold text-slate-900 truncate">{tx.title}</div>
-                        <div className="text-xs text-slate-500 truncate">{tx.subtitle}</div>
+                        {isSocial && targetLinkInfo ? (
+                          targetLinkInfo.safeHref ? (
+                            <a
+                              href={targetLinkInfo.safeHref}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              onClick={(e) => e.stopPropagation()}
+                              className="inline-flex items-center gap-1 text-xs font-medium text-[#6D28D9] hover:underline max-w-[210px] sm:max-w-[280px]"
+                            >
+                              <span className="truncate">{targetLinkInfo.display}</span>
+                              <ExternalLink className="w-3 h-3 shrink-0" />
+                            </a>
+                          ) : (
+                            <div className="text-xs text-slate-500 truncate">{targetLinkInfo.display}</div>
+                          )
+                        ) : (
+                          <div className="text-xs text-slate-500 truncate">{tx.subtitle}</div>
+                        )}
                         <div className="mt-1 flex items-center gap-1.5 text-[11px] font-mono text-slate-400">
-                          <span className="truncate max-w-[180px] sm:max-w-[260px]">
+                          <span className="truncate max-w-[160px] sm:max-w-[240px]">
                             Ref: {tx.reference}
                           </span>
                           <button
                             type="button"
                             onClick={(e) =>
-                              handleCopy(e, `ref-${tx.id}`, tx.reference, 'Reference copied')
+                              handleCopy(e, `ref-${tx.id}`, tx.reference, 'Order reference copied')
                             }
-                            aria-label="Copy transaction reference"
-                            className="p-0.5 text-slate-400 hover:text-[#7C3AED] cursor-pointer"
+                            aria-label="Copy Order Ref"
+                            className="inline-flex items-center gap-1 px-1.5 py-0.5 text-[10px] font-sans font-semibold text-[#6D28D9] bg-purple-50 hover:bg-purple-100 rounded-md cursor-pointer"
                           >
                             {copiedId === `ref-${tx.id}` ? (
                               <Check className="w-3 h-3 text-emerald-600" />
                             ) : (
                               <Copy className="w-3 h-3" />
                             )}
+                            <span>{copiedId === `ref-${tx.id}` ? 'Copied' : 'Copy Order Ref'}</span>
                           </button>
                         </div>
                       </div>
@@ -281,7 +428,7 @@ export function OrderHistoryView({
                     </div>
                   </div>
 
-                  {tx.fulfillmentCode && (
+                  {tx.fulfillmentCode && !isSocial && (
                     <div className="bg-[#F5F3FF] border border-[#DDD6FE] rounded-xl px-3 py-2 flex items-center justify-between gap-2 text-xs">
                       <div className="min-w-0">
                         <span className="text-[11px] font-semibold text-[#6D28D9]">
@@ -313,16 +460,35 @@ export function OrderHistoryView({
                     </div>
                   )}
 
-                  <div className="pt-2 border-t border-slate-100 flex items-center justify-between text-xs text-slate-500">
+                  <div className="pt-2 border-t border-slate-100 flex items-center justify-between gap-2 text-xs text-slate-500">
                     <span className="font-mono">{formatRelativeTime(tx.createdAt)}</span>
-                    <span className="inline-flex items-center gap-1 text-[11px] font-medium text-slate-500">
-                      {isCredit ? (
-                        <ArrowDownLeft className="w-3 h-3 text-emerald-600" />
-                      ) : (
-                        <ArrowUpRight className="w-3 h-3 text-[#7C3AED]" />
+                    <div className="flex items-center gap-2">
+                      {isSocial && isProcessing && (
+                        <button
+                          type="button"
+                          disabled={checkingSocialRef === tx.reference}
+                          onClick={(e) => void handleCheckSocialStatus(e, tx.reference)}
+                          className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-bold text-[#6D28D9] bg-[#F5F3FF] border border-[#DDD6FE] hover:bg-purple-100 disabled:opacity-60 rounded-lg cursor-pointer transition-colors"
+                        >
+                          {checkingSocialRef === tx.reference ? (
+                            <Loader2 className="w-3 h-3 animate-spin" />
+                          ) : (
+                            <RefreshCw className="w-3 h-3" />
+                          )}
+                          <span>
+                            {checkingSocialRef === tx.reference ? 'Checking...' : 'Check Status'}
+                          </span>
+                        </button>
                       )}
-                      <span>{isCredit ? 'Wallet Credit' : 'Wallet Debit'}</span>
-                    </span>
+                      <span className="inline-flex items-center gap-1 text-[11px] font-medium text-slate-500">
+                        {isCredit ? (
+                          <ArrowDownLeft className="w-3 h-3 text-emerald-600" />
+                        ) : (
+                          <ArrowUpRight className="w-3 h-3 text-[#7C3AED]" />
+                        )}
+                        <span>{isSocial ? 'Social Boost' : isCredit ? 'Wallet Credit' : 'Wallet Debit'}</span>
+                      </span>
+                    </div>
                   </div>
                 </div>
               );

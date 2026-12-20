@@ -64,6 +64,9 @@ const ProfileView = lazy(() =>
 const SideDrawerMenu = lazy(() =>
   import('./components/SideDrawerMenu').then((m) => ({ default: m.SideDrawerMenu }))
 );
+const SocialBoostView = lazy(() =>
+  import('./components/SocialBoostView').then((m) => ({ default: m.SocialBoostView }))
+);
 const StaffInvitePortal = lazy(() =>
   import('./components/StaffInvitePortal').then((m) => ({ default: m.StaffInvitePortal }))
 );
@@ -207,7 +210,7 @@ import type {
 } from './types';
 
 type BottomTab = 'home' | 'buy-numbers' | 'history' | 'support' | 'tutorial' | 'profile' | 'admin';
-type HomeSection = 'dashboard' | 'inbox' | 'services';
+type HomeSection = 'dashboard' | 'inbox' | 'services' | 'social-boost';
 
 const DEFAULT_PLATFORM_SETTINGS: PlatformSettings = {
   exchangeRateNgn: 1650,
@@ -2225,6 +2228,7 @@ export default function App() {
               navigateHomeSection('inbox');
             }}
             onOpenDigitalService={openDigitalService}
+            onOpenSocialBoost={() => navigateHomeSection('social-boost')}
             onGetApp={() => void handleOpenGetApp()}
           />
         )}
@@ -2244,6 +2248,23 @@ export default function App() {
             onOrderCompleted={() => void refreshCustomerWorkspace()}
             onBalanceUpdated={(newBal) => {
               setUserProfile((p) => (p ? { ...p, balanceCents: newBal } : null));
+            }}
+          />
+        )}
+
+        {activeTab === 'home' && homeSection === 'social-boost' && (
+          <SocialBoostView
+            userProfile={userProfile}
+            onOpenFund={() => setIsFundModalOpen(true)}
+            onBackHome={() => navigateHomeSection('dashboard')}
+            onCopyToast={showToast}
+            onOrderCompleted={() => void refreshCustomerWorkspace()}
+            onBalanceUpdated={(newBal) => {
+              setUserProfile((p) => (p ? { ...p, balanceCents: newBal } : null));
+            }}
+            onGoHistory={() => {
+              void refreshCustomerWorkspace();
+              setActiveTab('history');
             }}
           />
         )}
@@ -2306,6 +2327,10 @@ export default function App() {
             onGoBuyNumber={() => setActiveTab('buy-numbers')}
             onBackHome={() => navigateHomeSection('dashboard')}
             onReportIssue={() => setActiveTab('support')}
+            onRefreshWorkspace={() => void refreshCustomerWorkspace()}
+            onBalanceUpdated={(newBal) => {
+              setUserProfile((p) => (p ? { ...p, balanceCents: newBal } : null));
+            }}
           />
         )}
 
@@ -2472,6 +2497,7 @@ export default function App() {
             onGoSupport={() => setActiveTab('support')}
             onGoProfile={() => setActiveTab('profile')}
             onOpenDigitalService={openDigitalService}
+            onOpenSocialBoost={() => navigateHomeSection('social-boost')}
             onGetApp={() => void handleOpenGetApp()}
           />
         </Suspense>

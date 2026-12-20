@@ -26,7 +26,7 @@ interface OwnerReceiveTopUpModalProps {
   isRefreshingProviders: boolean;
   recentPayouts?: OwnerPayoutRequestRecord[];
   onRefreshProviders: () => Promise<void> | void;
-  onDismissLowFundsAlert: (provider: 'smspool' | 'clubkonnect' | 'esim_access') => Promise<void> | void;
+  onDismissLowFundsAlert: (provider: 'smspool' | 'clubkonnect' | 'esim_access' | 'smm_gateway') => Promise<void> | void;
   onOpenPaystackCryptoTopUp: () => void;
   onCopyText: (value: string, label: string) => void;
   onClose: () => void;
