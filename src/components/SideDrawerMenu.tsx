@@ -17,6 +17,7 @@ import {
   X,
 } from 'lucide-react';
 import type { DigitalServiceKind } from './DigitalServicesView';
+import { TweleBrandLogo } from './TweleBrandLogo';
 
 interface SideDrawerMenuProps {
   isOpen: boolean;
@@ -112,22 +113,11 @@ export function SideDrawerMenu({
                 onGoHome();
                 onClose();
               }}
-              className="flex items-center gap-2.5 min-w-0 text-left cursor-pointer"
+              className="flex flex-col items-start min-w-0 text-left cursor-pointer"
             >
-              <div className="w-10 h-10 rounded-[10px] overflow-hidden shadow-sm shrink-0">
-                <img
-                  src="/email-logo.png"
-                  alt="Twele SMS logo"
-                  className="w-full h-full object-contain"
-                />
-              </div>
-              <div className="min-w-0">
-                <div className="text-[17px] font-extrabold text-[#6D28D9] leading-tight tracking-tight truncate">
-                  Twele SMS
-                </div>
-                <div className="text-[10px] font-semibold text-slate-500 truncate mt-0.5">
-                  Send • Receive • Stay Connected
-                </div>
+              <TweleBrandLogo variant="header" />
+              <div className="text-[10px] font-semibold text-slate-500 truncate mt-1">
+                Numbers • Data • Bills • Social Boost
               </div>
             </button>
             <button

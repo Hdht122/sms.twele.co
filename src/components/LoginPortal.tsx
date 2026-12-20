@@ -40,6 +40,7 @@ import {
 } from '../lib/usernameAuth';
 import { PasswordResetFlow } from './PasswordResetFlow';
 import { AppBackground } from './AppBackground';
+import { TweleBrandLogo } from './TweleBrandLogo';
 
 type PortalMode = 'signin' | 'signup';
 
@@ -459,23 +460,12 @@ export function LoginPortal({
     <div className="relative min-h-[100dvh] w-full flex flex-col items-center justify-center p-4 sm:p-6 text-slate-900">
       <AppBackground />
       <div className="relative z-10 w-full max-w-sm sm:max-w-md flex flex-col items-center space-y-6">
-        {/* Brand Header above white card (matching IMG_6712) */}
-        <div className="flex flex-col items-center text-center space-y-3">
-          <div className="w-20 h-20 rounded-2xl overflow-hidden shadow-md">
-            <img
-              src="/email-logo.png"
-              alt="Twele SMS logo"
-              className="w-full h-full object-contain"
-            />
-          </div>
-          <div className="space-y-1">
-            <h1 className="text-2xl sm:text-3xl font-extrabold tracking-tight text-slate-900 font-display">
-              Twele <span className="text-[#7C3AED]">SMS</span>
-            </h1>
-            <p className="text-xs text-slate-500 font-medium">
-              Send &bull; Receive &bull; Stay Connected
-            </p>
-          </div>
+        {/* Clean Centered Twele Purple & Gold Brand Header */}
+        <div className="flex flex-col items-center text-center space-y-2">
+          <TweleBrandLogo variant="auth" />
+          <p className="text-xs text-slate-500 font-medium max-w-xs">
+            Virtual Numbers, Cheap Data, Bills &amp; Social Boost
+          </p>
         </div>
 
         <div className="w-full bg-white border border-purple-100/80 rounded-3xl p-6 sm:p-7 shadow-xl shadow-purple-900/10 space-y-5">
@@ -551,13 +541,13 @@ export function LoginPortal({
                 </span>
                 <div className="space-y-0.5">
                   <div className="text-base font-extrabold text-slate-900 font-display">
-                    {isBiometricLoading ? 'Scanning Face ID...' : 'Tap to Unlock with Face ID'}
+                    {isBiometricLoading ? 'Verifying Biometrics...' : 'Tap to Unlock with Biometrics'}
                   </div>
                   <p className="text-xs text-slate-500">
                     {isBiometricLoading
-                      ? 'Verifying your identity'
+                      ? 'Confirming Face ID / Fingerprint'
                       : biometricLockMode
-                        ? 'Unlock straight into your dashboard'
+                        ? 'Face ID, Touch ID, or Fingerprint'
                         : 'Instant biometric sign-in'}
                   </p>
                 </div>

@@ -16,7 +16,7 @@
     overflow-x: clip;
     overscroll-behavior-x: none;
     overscroll-behavior-y: contain;
-    background-color: #743DE3;
+    background-color: #5b11ed;
     -webkit-text-size-adjust: 100%;
     -webkit-user-select: none;
     user-select: none;
@@ -86,6 +86,15 @@
 
 .tabular-nums {
   font-variant-numeric: tabular-nums;
+}
+
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
 }
 
 @media (prefers-reduced-motion: reduce) {

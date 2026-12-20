@@ -20,12 +20,13 @@ import {
   X,
 } from 'lucide-react';
 import { AppBackground } from './components/AppBackground';
-import type { DigitalServiceKind } from './components/DigitalServicesView';
+import type { DigitalBillMode, DigitalServiceKind } from './components/DigitalServicesView';
 import { LoginPortal } from './components/LoginPortal';
 import { OfflineIndicator } from './components/OfflineIndicator';
 import type { OwnerTotpStatusSnapshot } from './components/OwnerTotpVerifyGate';
 import { PlusVerifyHome } from './components/PlusVerifyHome';
 import { PullToRefresh } from './components/PullToRefresh';
+import { TweleBrandLogo } from './components/TweleBrandLogo';
 import { UserAvatar } from './components/UserAvatar';
 
 const ActiveNumberInbox = lazy(() =>
@@ -261,6 +262,7 @@ export default function App() {
   const [activeTab, setActiveTab] = useState<BottomTab>('home');
   const [homeSection, setHomeSection] = useState<HomeSection>('dashboard');
   const [digitalService, setDigitalService] = useState<DigitalServiceKind>('airtime-bills');
+  const [digitalBillMode, setDigitalBillMode] = useState<DigitalBillMode>('airtime');
   const [serviceAvailability, setServiceAvailability] = useState<
     Partial<Record<DigitalServiceKind, boolean>>
   >({ 'airtime-bills': true });
@@ -1921,17 +1923,6 @@ export default function App() {
 
   const activeChannelsList = channels.filter((c) => c.status === 'active');
   const activeNumbersCount = activeChannelsList.length;
-  const rawDisplayName = (userProfile.displayName || '').trim();
-  const emailLocalPart = (userProfile.email || '').split('@')[0]?.trim().toLowerCase() || '';
-  const cleanUsername = (userProfile.username || '').trim();
-  const isDisplayNameJustEmail =
-    !rawDisplayName ||
-    rawDisplayName.includes('@') ||
-    (emailLocalPart !== '' && rawDisplayName.toLowerCase() === emailLocalPart);
-  const firstName =
-    !isDisplayNameJustEmail
-      ? rawDisplayName.split(/\s+/)[0]
-      : cleanUsername || rawDisplayName.split('@')[0] || 'User';
 
   const notifications = [
     ...messages.slice(0, 10).map((msg) => ({
@@ -2002,9 +1993,10 @@ export default function App() {
   const navigateHomeSection = (section: HomeSection) => {
     setActiveTab('home');
     setHomeSection(section);
+    window.scrollTo({ top: 0, behavior: 'instant' as ScrollBehavior });
   };
 
-  const openDigitalService = (service: DigitalServiceKind) => {
+  const openDigitalService = (service: DigitalServiceKind, billMode?: DigitalBillMode) => {
     const isUnlocked =
       service === 'airtime-bills' ||
       Boolean(serviceAvailability[service]) ||
@@ -2014,6 +2006,9 @@ export default function App() {
       return;
     }
     setDigitalService(service);
+    if (billMode) {
+      setDigitalBillMode(billMode);
+    }
     navigateHomeSection('services');
   };
 
@@ -2021,12 +2016,25 @@ export default function App() {
     if (isPwaInstallable) {
       const accepted = await promptPwaInstall();
       if (accepted) {
-        showToast('TweleSMS added to your Home Screen!');
+        showToast('Twele added to your Home Screen!');
         return;
       }
     }
     setIsGetAppModalOpen(true);
   };
+
+  const isBuyNumbersPillActive = activeTab === 'buy-numbers';
+  const isDataAirtimePillActive =
+    activeTab === 'home' &&
+    homeSection === 'services' &&
+    digitalService === 'airtime-bills' &&
+    (digitalBillMode === 'data' || digitalBillMode === 'airtime');
+  const isBillsPillActive =
+    activeTab === 'home' &&
+    homeSection === 'services' &&
+    digitalService === 'airtime-bills' &&
+    digitalBillMode === 'bills';
+  const isSocialBoostPillActive = activeTab === 'home' && homeSection === 'social-boost';
 
   return (
     <div className="relative min-h-screen w-full max-w-full overflow-x-clip flex flex-col bg-[#F7F6FB] text-slate-900">
@@ -2034,19 +2042,20 @@ export default function App() {
       {/* Permanent Locked Top Header (fixed so it never scrolls away on iOS Safari / PWA) */}
       <header
         style={{ paddingTop: 'env(safe-area-inset-top, 12px)' }}
-        className="fixed top-0 left-0 right-0 z-30 bg-white border-b border-purple-100/80 shadow-[0_1px_10px_rgba(124,58,237,0.05)]"
+        className="fixed top-0 left-0 right-0 z-30 bg-white border-b border-purple-100/90 shadow-[0_2px_12px_rgba(91,17,237,0.06)]"
       >
-        <div className="max-w-xl mx-auto px-4 pt-1.5 pb-2 relative">
-          <div className="flex items-center justify-between gap-2">
+        <div className="max-w-xl mx-auto px-4 pt-1.5 pb-2.5 relative">
+          {/* Top Row: Menu | Mathematically Centered Twele Purple & Gold Logo | Bell + Avatar */}
+          <div className="grid grid-cols-[1fr_auto_1fr] items-center gap-2">
             <button
               type="button"
               onClick={() => setIsDrawerOpen(true)}
               aria-label="Open menu"
-              className="w-10 h-10 rounded-xl bg-white hover:bg-purple-50 border border-purple-100 shadow-xs text-slate-700 flex items-center justify-center shrink-0 cursor-pointer relative"
+              className="justify-self-start w-10 h-10 rounded-xl bg-white hover:bg-[#f5f2ff] border border-purple-100 shadow-xs text-slate-700 flex items-center justify-center shrink-0 cursor-pointer relative"
             >
               <Menu className="w-5 h-5" />
               {activeNumbersCount > 0 && (
-                <span className="absolute -top-1 -right-1 min-w-[16px] h-[16px] px-1 bg-[#7C3AED] text-white text-[10px] font-mono font-bold rounded-full flex items-center justify-center">
+                <span className="absolute -top-1 -right-1 min-w-[16px] h-[16px] px-1 bg-[#5b11ed] text-white text-[10px] font-mono font-bold rounded-full flex items-center justify-center">
                   {activeNumbersCount}
                 </span>
               )}
@@ -2055,17 +2064,13 @@ export default function App() {
             <button
               type="button"
               onClick={() => navigateHomeSection('dashboard')}
-              className="min-w-0 text-center leading-tight cursor-pointer"
+              aria-label="Go to Twele Home"
+              className="justify-self-center min-w-0 flex items-center justify-center cursor-pointer"
             >
-              <div className="text-sm font-bold text-slate-900 font-display truncate">
-                Welcome Back, {firstName}!
-              </div>
-              <div className="text-[11px] font-semibold text-[#7C3AED] truncate">
-                Send • Receive • Stay Connected
-              </div>
+              <TweleBrandLogo variant="header" />
             </button>
 
-            <div className="flex items-center gap-1 bg-white border border-purple-100 rounded-full p-1 shadow-xs shrink-0">
+            <div className="justify-self-end flex items-center gap-1 bg-white border border-purple-100 rounded-full p-1 shadow-xs shrink-0">
               <button
                 type="button"
                 onClick={() => {
@@ -2078,11 +2083,11 @@ export default function App() {
                   });
                 }}
                 aria-label="Open notifications"
-                className="w-8 h-8 rounded-full bg-[#F5F3FF] hover:bg-purple-100 text-[#7C3AED] flex items-center justify-center relative cursor-pointer transition-colors"
+                className="w-8 h-8 rounded-full bg-[#f5f2ff] hover:bg-purple-100 text-[#5b11ed] flex items-center justify-center relative cursor-pointer transition-colors"
               >
                 <Bell className="w-4 h-4" />
                 {unreadNotificationsCount > 0 && (
-                  <span className="absolute -top-1 -right-1 min-w-[16px] h-[16px] px-1 bg-[#7C3AED] text-white text-[10px] font-mono font-bold rounded-full flex items-center justify-center">
+                  <span className="absolute -top-1 -right-1 min-w-[16px] h-[16px] px-1 bg-[#5b11ed] text-white text-[10px] font-mono font-bold rounded-full flex items-center justify-center">
                     {unreadNotificationsCount > 9 ? '9+' : unreadNotificationsCount}
                   </span>
                 )}
@@ -2106,6 +2111,71 @@ export default function App() {
               </button>
             </div>
           </div>
+
+          {/* "Buy" Quick-Pills Horizontal Action Bar */}
+          <nav
+            aria-label="Quick Buy Services"
+            className="mt-2 pt-2 border-t border-purple-100/70 flex items-center gap-2 overflow-x-auto no-scrollbar"
+          >
+            <span className="text-xs font-extrabold text-slate-900 tracking-tight shrink-0 pr-0.5">
+              Buy
+            </span>
+
+            <button
+              type="button"
+              onClick={() => {
+                setActiveTab('buy-numbers');
+                window.scrollTo({ top: 0, behavior: 'instant' as ScrollBehavior });
+              }}
+              className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full border text-xs font-bold whitespace-nowrap shrink-0 cursor-pointer active:scale-95 transition-all duration-150 ${
+                isBuyNumbersPillActive
+                  ? 'bg-[#5b11ed] border-[#5b11ed] text-white shadow-sm shadow-[#5b11ed]/25'
+                  : 'bg-[#f5f2ff] border-[#5b11ed]/35 text-[#5b11ed] hover:bg-[#ece6ff]'
+              }`}
+            >
+              <span aria-hidden="true">📱</span>
+              <span>Numbers</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => openDigitalService('airtime-bills', 'data')}
+              className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full border text-xs font-bold whitespace-nowrap shrink-0 cursor-pointer active:scale-95 transition-all duration-150 ${
+                isDataAirtimePillActive
+                  ? 'bg-[#5b11ed] border-[#5b11ed] text-white shadow-sm shadow-[#5b11ed]/25'
+                  : 'bg-[#f5f2ff] border-[#5b11ed]/35 text-[#5b11ed] hover:bg-[#ece6ff]'
+              }`}
+            >
+              <span aria-hidden="true">📶</span>
+              <span>Data/Airtime</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => openDigitalService('airtime-bills', 'bills')}
+              className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full border text-xs font-bold whitespace-nowrap shrink-0 cursor-pointer active:scale-95 transition-all duration-150 ${
+                isBillsPillActive
+                  ? 'bg-[#5b11ed] border-[#5b11ed] text-white shadow-sm shadow-[#5b11ed]/25'
+                  : 'bg-[#f5f2ff] border-[#5b11ed]/35 text-[#5b11ed] hover:bg-[#ece6ff]'
+              }`}
+            >
+              <span aria-hidden="true">⚡</span>
+              <span>Bills</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => navigateHomeSection('social-boost')}
+              className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full border text-xs font-bold whitespace-nowrap shrink-0 cursor-pointer active:scale-95 transition-all duration-150 ${
+                isSocialBoostPillActive
+                  ? 'bg-[#5b11ed] border-[#5b11ed] text-white shadow-sm shadow-[#5b11ed]/25'
+                  : 'bg-[#f5f2ff] border-[#5b11ed]/35 text-[#5b11ed] hover:bg-[#ece6ff]'
+              }`}
+            >
+              <span aria-hidden="true">🚀</span>
+              <span>Social Boost</span>
+            </button>
+          </nav>
         </div>
       </header>
 
@@ -2117,7 +2187,7 @@ export default function App() {
             onClick={() => setIsNotificationsOpen(false)}
             aria-hidden="true"
           />
-          <div className="relative max-w-xl mx-auto px-4 pt-16 flex justify-end pointer-events-none">
+          <div className="relative max-w-xl mx-auto px-4 pt-28 flex justify-end pointer-events-none">
             <div
               onClick={(e) => e.stopPropagation()}
               className="pointer-events-auto w-80 max-w-full bg-white border border-slate-200 rounded-2xl shadow-2xl overflow-hidden"
@@ -2185,9 +2255,9 @@ export default function App() {
         </div>
       )}
 
-      {/* Safe-area + fixed header spacer so scrollable content starts cleanly underneath */}
+      {/* Safe-area + fixed header spacer (logo row + Buy quick-pills row) so content starts cleanly underneath */}
       <div aria-hidden="true" style={{ paddingTop: 'env(safe-area-inset-top, 12px)' }} className="shrink-0">
-        <div className="h-[54px]" />
+        <div className="h-[104px]" />
       </div>
 
       {/* Mobile Pull-to-Refresh (syncs pending deposits, balance, and orders) */}
@@ -2236,6 +2306,7 @@ export default function App() {
         {activeTab === 'home' && homeSection === 'services' && (
           <DigitalServicesView
             initialService={digitalService}
+            initialBillMode={digitalBillMode}
             userProfile={userProfile}
             isOwner={isOwnerEmailMatch}
             exchangeRateNgn={platformSettings.exchangeRateNgn}

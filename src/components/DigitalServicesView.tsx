@@ -59,8 +59,11 @@ export type DigitalServiceKind =
   | 'gift-card'
   | 'travel-esim';
 
+export type DigitalBillMode = 'airtime' | 'data' | 'bills' | 'betting';
+
 interface DigitalServicesViewProps {
   initialService: DigitalServiceKind;
+  initialBillMode?: DigitalBillMode;
   userProfile: UserProfile;
   isOwner?: boolean;
   exchangeRateNgn: number;
@@ -303,6 +306,7 @@ const AIRTIME_PRESETS = [200, 500, 1000, 2000, 5000];
 
 export function DigitalServicesView({
   initialService,
+  initialBillMode = 'airtime',
   userProfile,
   isOwner = false,
   exchangeRateNgn,
@@ -363,7 +367,13 @@ export function DigitalServicesView({
   }, [receipts, storageKey]);
 
   // Airtime, Data, Bills & Betting state
-  const [billMode, setBillMode] = useState<'airtime' | 'data' | 'bills' | 'betting'>('airtime');
+  const [billMode, setBillMode] = useState<DigitalBillMode>(initialBillMode);
+
+  useEffect(() => {
+    if (initialService === 'airtime-bills') {
+      setBillMode(initialBillMode);
+    }
+  }, [initialService, initialBillMode]);
   const [telco, setTelco] = useState('MTN');
   const [phoneInput, setPhoneInput] = useState('');
   const [airtimeNgn, setAirtimeNgn] = useState<number>(1000);
