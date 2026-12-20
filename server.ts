@@ -1189,14 +1189,23 @@ async function startServer() {
   app.use(express.urlencoded({ extended: true, limit: '1mb' }));
   app.use(express.text({ type: 'text/plain', limit: '1mb' }));
 
-  // Healthcheck
-  app.get('/api/health', (_req, res) => {
-    res.json({
+  // Lightweight Keep-Alive Healthcheck (GET + HEAD on /api/health and /healthz)
+  const handleKeepAliveHealth = (req: express.Request, res: express.Response) => {
+    res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
+    if (req.method === 'HEAD') {
+      res.status(200).end();
+      return;
+    }
+    res.status(200).json({
       ok: true,
-      channels: store.channels.length,
-      messages: store.messages.length,
+      status: 'awake',
+      uptimeSeconds: Math.floor(process.uptime()),
     });
-  });
+  };
+  app.get('/api/health', handleKeepAliveHealth);
+  app.head('/api/health', handleKeepAliveHealth);
+  app.get('/healthz', handleKeepAliveHealth);
+  app.head('/healthz', handleKeepAliveHealth);
 
   // Username directory & sign-in identifier resolution
   const USERNAME_PATTERN = /^[a-z0-9._-]{3,30}$/;
@@ -6902,9 +6911,37 @@ async function startServer() {
     });
   }
 
+  const startProductionKeepAlive = () => {
+    if (process.env.NODE_ENV !== 'production') return;
+    const rawUrl = (process.env.RENDER_EXTERNAL_URL || process.env.APP_URL || '').trim();
+    if (!rawUrl) return;
+    let pingTarget = '';
+    try {
+      const parsed = new URL(rawUrl);
+      if (parsed.protocol !== 'https:') return;
+      pingTarget = `${parsed.origin}/api/health`;
+    } catch {
+      return;
+    }
+    const KEEP_ALIVE_INTERVAL_MS = 10 * 60 * 1000; // Every 10 minutes (< Render's 15m idle timeout)
+    const timer = setInterval(() => {
+      void fetch(pingTarget, {
+        method: 'HEAD',
+        cache: 'no-store',
+        signal: AbortSignal.timeout(10_000),
+      }).catch(() => {
+        // Non-fatal transient network error; next interval will retry
+      });
+    }, KEEP_ALIVE_INTERVAL_MS);
+    if (typeof timer.unref === 'function') {
+      timer.unref();
+    }
+  };
+
   httpServer.listen(PORT, '0.0.0.0', () => {
-    console.log(`Twele SMS server running on http://0.0.0.0:${PORT}`);
+    console.log(`Twele server running on http://0.0.0.0:${PORT}`);
     startProviderHealthMonitor();
+    startProductionKeepAlive();
   });
 }
 

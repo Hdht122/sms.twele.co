@@ -293,15 +293,12 @@ export async function renderOfficialReceiptCanvas(
   drawRoundedRect(ctx, logoX, logoY, logoSize, logoSize, 14);
   ctx.stroke();
 
-  // Brand name: "Twele" white + "SMS" logo-matched purple #D49BFF
+  // Brand name: clean "Twele"
   const titleX = logoX + logoSize + 14;
   ctx.textBaseline = 'middle';
   ctx.font = '700 24px "Plus Jakarta Sans", -apple-system, BlinkMacSystemFont, sans-serif';
   ctx.fillStyle = '#FFFFFF';
-  ctx.fillText('Twele ', titleX, logoY + 18);
-  const tweleWidth = ctx.measureText('Twele ').width;
-  ctx.fillStyle = '#D49BFF';
-  ctx.fillText('SMS', titleX + tweleWidth, logoY + 18);
+  ctx.fillText('Twele', titleX, logoY + 18);
 
   ctx.font = '500 12.5px "Public Sans", -apple-system, BlinkMacSystemFont, sans-serif';
   ctx.fillStyle = 'rgba(255, 255, 255, 0.86)';

@@ -52,22 +52,16 @@ export function LaunchSplashScreen() {
       {/* Top spacer for exact visual centering */}
       <div className="h-8 shrink-0" aria-hidden="true" />
 
-      {/* Center Twele Purple & Gold Emblem */}
+      {/* Center Authentic Twele Logo */}
       <div className="flex flex-col items-center justify-center gap-5">
         <TweleBrandLogo variant="splash" />
       </div>
 
       {/* Bottom Clean Brand Name & Subtitle */}
       <div className="pb-6 flex flex-col items-center text-center gap-1.5 max-w-xs">
-        <div className="inline-flex items-baseline gap-1">
-          <span className="text-3xl font-extrabold tracking-tight font-display text-white">
-            Twele
-          </span>
-          <span
-            aria-hidden="true"
-            className="inline-block w-2 h-2 rounded-full bg-gradient-to-tr from-[#F59E0B] to-[#FDE68A]"
-          />
-        </div>
+        <span className="text-3xl font-extrabold tracking-tight font-display text-white">
+          Twele
+        </span>
         <p className="text-xs sm:text-sm font-medium text-purple-100/95 leading-snug">
           Virtual Numbers, Cheap Data, Bills &amp; Social Boost
         </p>
