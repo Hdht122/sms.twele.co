@@ -96,16 +96,17 @@ export function SideDrawerMenu({
   return (
     <div className="fixed inset-0 z-50 flex">
       <div
-        className="fixed inset-0 bg-transparent"
+        className="fixed inset-0 bg-transparent md:bg-slate-900/20"
         onClick={onClose}
         aria-hidden="true"
       />
 
-      <aside
-        aria-label="Navigation menu"
-        className="relative z-10 w-72 max-w-[85vw] bg-white h-full shadow-2xl border-r border-slate-200 flex flex-col overflow-y-auto"
-      >
-        <div className="p-4 space-y-3">
+      <div className="relative z-10 w-full md:max-w-xl md:mx-auto h-full flex pointer-events-none">
+        <aside
+          aria-label="Navigation menu"
+          className="pointer-events-auto relative w-72 max-w-[85vw] bg-white h-full shadow-2xl border-r border-slate-200 flex flex-col overflow-y-auto"
+        >
+          <div className="p-4 space-y-3">
           <div className="flex items-center justify-between gap-3 pb-3 border-b border-purple-100/80">
             <button
               type="button"
@@ -152,8 +153,9 @@ export function SideDrawerMenu({
             {navItem('Profile', User, onGoProfile)}
             {showGetApp && onGetApp && navItem('Get App', Download, onGetApp)}
           </div>
-        </div>
-      </aside>
+          </div>
+        </aside>
+      </div>
     </div>
   );
 }

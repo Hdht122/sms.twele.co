@@ -62,9 +62,9 @@ export function PlusVerifyHome({
   }, []);
 
   return (
-    <div className="max-w-xl mx-auto px-4 pt-5 pb-24 space-y-6">
+    <div className="max-w-xl mx-auto px-4 pt-5 pb-24 space-y-6 short:px-3 short:pt-2.5 short:pb-16 short:space-y-3.5">
       {/* Purple Gradient Wallet Balance Card */}
-      <section className="relative overflow-hidden min-h-[168px] rounded-3xl bg-gradient-to-br from-[#7C3AED] via-[#6D28D9] to-[#4C1D95] p-5 text-white shadow-xl shadow-purple-700/20">
+      <section className="relative overflow-hidden min-h-[168px] short:min-h-0 rounded-3xl short:rounded-2xl bg-gradient-to-br from-[#7C3AED] via-[#6D28D9] to-[#4C1D95] p-5 short:p-3.5 text-white shadow-xl shadow-purple-700/20">
         <img
           src="/wallet-card-bg.jpeg"
           alt=""
@@ -76,28 +76,28 @@ export function PlusVerifyHome({
           className="pointer-events-none absolute inset-0 bg-gradient-to-br from-[#7C3AED]/45 via-[#6D28D9]/35 to-[#3B0764]/55"
         />
 
-        <div className="relative space-y-5">
-          <div className="space-y-1.5">
+        <div className="relative space-y-5 short:space-y-2.5">
+          <div className="space-y-1.5 short:space-y-0.5">
             <div className="flex items-center gap-2">
-              <span className="text-[11px] font-semibold uppercase tracking-wider text-white/95">
+              <span className="text-[11px] short:text-[10px] font-semibold uppercase tracking-wider text-white/95">
                 Total Balance
               </span>
               <button
                 type="button"
                 onClick={() => setHideBalance((prev) => !prev)}
                 aria-label={hideBalance ? 'Show balance' : 'Hide balance'}
-                className="w-7 h-7 rounded-full bg-purple-950/45 hover:bg-purple-950/65 text-white flex items-center justify-center cursor-pointer transition-colors"
+                className="w-7 h-7 short:w-6 short:h-6 rounded-full bg-purple-950/45 hover:bg-purple-950/65 text-white flex items-center justify-center cursor-pointer transition-colors"
               >
                 {hideBalance ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
               </button>
             </div>
-            <div className="min-h-[36px] sm:min-h-[40px] flex items-center text-3xl sm:text-4xl font-bold font-mono tabular-nums tracking-tight text-white drop-shadow-xs">
+            <div className="min-h-[36px] sm:min-h-[40px] short:min-h-[28px] flex items-center text-3xl sm:text-4xl short:text-2xl font-bold font-mono tabular-nums tracking-tight text-white drop-shadow-xs">
               {hideBalance ? (
                 '₦••••••••'
               ) : isLoadingBalance ? (
                 <span
                   aria-label="Syncing wallet balance"
-                  className="inline-block h-8 sm:h-9 w-44 rounded-xl bg-white/25 animate-pulse"
+                  className="inline-block h-8 sm:h-9 short:h-6 w-44 rounded-xl bg-white/25 animate-pulse"
                 />
               ) : (
                 formatNaira(userProfile.balanceCents)
@@ -105,21 +105,21 @@ export function PlusVerifyHome({
             </div>
           </div>
 
-          <div className="grid grid-cols-2 gap-3">
+          <div className="grid grid-cols-2 gap-3 short:gap-2">
             <button
               type="button"
               onClick={onOpenFund}
-              className="inline-flex items-center justify-center gap-1.5 py-2.5 px-4 text-xs font-bold text-[#5B21B6] bg-white hover:bg-purple-50 rounded-2xl shadow-sm cursor-pointer transition-colors"
+              className="inline-flex items-center justify-center gap-1.5 py-2.5 px-4 short:py-2 short:px-3 text-xs short:text-[11px] font-bold text-[#5B21B6] bg-white hover:bg-purple-50 rounded-2xl short:rounded-xl shadow-sm cursor-pointer transition-colors"
             >
-              <Plus className="w-4 h-4" />
+              <Plus className="w-4 h-4 short:w-3.5 short:h-3.5" />
               <span>Add Money</span>
             </button>
             <button
               type="button"
               onClick={onGoHistory}
-              className="inline-flex items-center justify-center gap-1.5 py-2.5 px-4 text-xs font-bold text-white bg-purple-950/55 hover:bg-purple-950/75 border border-white/20 rounded-2xl cursor-pointer transition-colors"
+              className="inline-flex items-center justify-center gap-1.5 py-2.5 px-4 short:py-2 short:px-3 text-xs short:text-[11px] font-bold text-white bg-purple-950/55 hover:bg-purple-950/75 border border-white/20 rounded-2xl short:rounded-xl cursor-pointer transition-colors"
             >
-              <ReceiptText className="w-4 h-4" />
+              <ReceiptText className="w-4 h-4 short:w-3.5 short:h-3.5" />
               <span>Transactions</span>
             </button>
           </div>

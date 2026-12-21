@@ -2088,23 +2088,24 @@ export default function App() {
   const isSocialBoostPillActive = activeTab === 'home' && homeSection === 'social-boost';
 
   return (
-    <div className="relative min-h-screen w-full max-w-full overflow-x-clip flex flex-col bg-[#F7F6FB] text-slate-900">
+    <div className="relative min-h-[100dvh] w-full max-w-full overflow-x-clip bg-[#F7F6FB] md:bg-[#EEEBF7] text-slate-900">
       <AppBackground />
+      <div className="relative z-10 min-h-[100dvh] w-full md:max-w-xl md:mx-auto flex flex-col bg-[#F7F6FB] md:border-x md:border-purple-200/70 md:shadow-[0_0_48px_rgba(91,17,237,0.08)]">
       {/* Permanent Locked Top Header (fixed so it never scrolls away on iOS Safari / PWA) */}
       <header
         style={{ paddingTop: 'env(safe-area-inset-top, 12px)' }}
-        className="fixed top-0 left-0 right-0 z-30 bg-white border-b border-purple-100/90 shadow-[0_2px_12px_rgba(91,17,237,0.06)]"
+        className="fixed top-0 left-0 right-0 md:left-1/2 md:right-auto md:-translate-x-1/2 md:w-full md:max-w-xl z-30 bg-white border-b border-purple-100/90 md:border-x md:border-purple-200/70 shadow-[0_2px_12px_rgba(91,17,237,0.06)]"
       >
-        <div className="max-w-xl mx-auto px-4 pt-1.5 pb-2.5 relative">
+        <div className="w-full px-4 pt-1.5 pb-2.5 short:px-3 short:pt-1 short:pb-1.5 relative">
           {/* Top Row: Menu | Mathematically Centered Twele Purple & Gold Logo | Bell + Avatar */}
           <div className="grid grid-cols-[1fr_auto_1fr] items-center gap-2">
             <button
               type="button"
               onClick={() => setIsDrawerOpen(true)}
               aria-label="Open menu"
-              className="justify-self-start w-10 h-10 rounded-xl bg-white hover:bg-[#f5f2ff] border border-purple-100 shadow-xs text-slate-700 flex items-center justify-center shrink-0 cursor-pointer relative"
+              className="justify-self-start w-10 h-10 short:w-8 short:h-8 rounded-xl short:rounded-lg bg-white hover:bg-[#f5f2ff] border border-purple-100 shadow-xs text-slate-700 flex items-center justify-center shrink-0 cursor-pointer relative"
             >
-              <Menu className="w-5 h-5" />
+              <Menu className="w-5 h-5 short:w-4 short:h-4" />
               {activeNumbersCount > 0 && (
                 <span className="absolute -top-1 -right-1 min-w-[16px] h-[16px] px-1 bg-[#5b11ed] text-white text-[10px] font-mono font-bold rounded-full flex items-center justify-center">
                   {activeNumbersCount}
@@ -2116,12 +2117,12 @@ export default function App() {
               type="button"
               onClick={() => navigateHomeSection('dashboard')}
               aria-label="Go to Twele Home"
-              className="justify-self-center min-w-0 flex items-center justify-center cursor-pointer"
+              className="justify-self-center min-w-0 flex items-center justify-center cursor-pointer short:scale-90 origin-center"
             >
               <TweleBrandLogo variant="header" />
             </button>
 
-            <div className="justify-self-end flex items-center gap-1 bg-white border border-purple-100 rounded-full p-1 shadow-xs shrink-0">
+            <div className="justify-self-end flex items-center gap-1 bg-white border border-purple-100 rounded-full p-1 short:p-0.5 shadow-xs shrink-0">
               <button
                 type="button"
                 onClick={() => {
@@ -2134,9 +2135,9 @@ export default function App() {
                   });
                 }}
                 aria-label="Open notifications"
-                className="w-8 h-8 rounded-full bg-[#f5f2ff] hover:bg-purple-100 text-[#5b11ed] flex items-center justify-center relative cursor-pointer transition-colors"
+                className="w-8 h-8 short:w-7 short:h-7 rounded-full bg-[#f5f2ff] hover:bg-purple-100 text-[#5b11ed] flex items-center justify-center relative cursor-pointer transition-colors"
               >
-                <Bell className="w-4 h-4" />
+                <Bell className="w-4 h-4 short:w-3.5 short:h-3.5" />
                 {unreadNotificationsCount > 0 && (
                   <span className="absolute -top-1 -right-1 min-w-[16px] h-[16px] px-1 bg-[#5b11ed] text-white text-[10px] font-mono font-bold rounded-full flex items-center justify-center">
                     {unreadNotificationsCount > 9 ? '9+' : unreadNotificationsCount}
@@ -2151,13 +2152,13 @@ export default function App() {
                   setActiveTab('profile');
                 }}
                 aria-label="Open profile and photo settings"
-                className="w-8 h-8 rounded-full overflow-hidden shadow-xs cursor-pointer hover:opacity-95 transition-opacity ring-1 ring-purple-200/80"
+                className="w-8 h-8 short:w-7 short:h-7 rounded-full overflow-hidden shadow-xs cursor-pointer hover:opacity-95 transition-opacity ring-1 ring-purple-200/80"
               >
                 <UserAvatar
                   photoURL={userProfile.photoURL}
                   seed={userProfile.uid || userProfile.email}
                   displayName={userProfile.displayName}
-                  className="w-8 h-8 rounded-full"
+                  className="w-8 h-8 short:w-7 short:h-7 rounded-full"
                 />
               </button>
             </div>
@@ -2166,9 +2167,9 @@ export default function App() {
           {/* "Buy" Quick-Pills Horizontal Action Bar */}
           <nav
             aria-label="Quick Buy Services"
-            className="mt-2 pt-2 border-t border-purple-100/70 flex items-center gap-2 overflow-x-auto no-scrollbar"
+            className="mt-2 pt-2 short:mt-1 short:pt-1 border-t border-purple-100/70 flex items-center gap-2 short:gap-1.5 overflow-x-auto no-scrollbar"
           >
-            <span className="text-xs font-extrabold text-slate-900 tracking-tight shrink-0 pr-0.5">
+            <span className="text-xs short:text-[11px] font-extrabold text-slate-900 tracking-tight shrink-0 pr-0.5">
               Buy
             </span>
 
@@ -2178,7 +2179,7 @@ export default function App() {
                 setActiveTab('buy-numbers');
                 window.scrollTo({ top: 0, behavior: 'instant' as ScrollBehavior });
               }}
-              className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full border text-xs font-bold whitespace-nowrap shrink-0 cursor-pointer active:scale-95 transition-all duration-150 ${
+              className={`inline-flex items-center gap-1.5 short:gap-1 px-3 py-1.5 short:px-2.5 short:py-0.5 rounded-full border text-xs short:text-[11px] font-bold whitespace-nowrap shrink-0 cursor-pointer active:scale-95 transition-all duration-150 ${
                 isBuyNumbersPillActive
                   ? 'bg-[#5b11ed] border-[#5b11ed] text-white shadow-sm shadow-[#5b11ed]/25'
                   : 'bg-[#f5f2ff] border-[#5b11ed]/35 text-[#5b11ed] hover:bg-[#ece6ff]'
@@ -2191,7 +2192,7 @@ export default function App() {
             <button
               type="button"
               onClick={() => openDigitalService('airtime-bills', 'data')}
-              className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full border text-xs font-bold whitespace-nowrap shrink-0 cursor-pointer active:scale-95 transition-all duration-150 ${
+              className={`inline-flex items-center gap-1.5 short:gap-1 px-3 py-1.5 short:px-2.5 short:py-0.5 rounded-full border text-xs short:text-[11px] font-bold whitespace-nowrap shrink-0 cursor-pointer active:scale-95 transition-all duration-150 ${
                 isDataAirtimePillActive
                   ? 'bg-[#5b11ed] border-[#5b11ed] text-white shadow-sm shadow-[#5b11ed]/25'
                   : 'bg-[#f5f2ff] border-[#5b11ed]/35 text-[#5b11ed] hover:bg-[#ece6ff]'
@@ -2204,7 +2205,7 @@ export default function App() {
             <button
               type="button"
               onClick={() => openDigitalService('airtime-bills', 'bills')}
-              className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full border text-xs font-bold whitespace-nowrap shrink-0 cursor-pointer active:scale-95 transition-all duration-150 ${
+              className={`inline-flex items-center gap-1.5 short:gap-1 px-3 py-1.5 short:px-2.5 short:py-0.5 rounded-full border text-xs short:text-[11px] font-bold whitespace-nowrap shrink-0 cursor-pointer active:scale-95 transition-all duration-150 ${
                 isBillsPillActive
                   ? 'bg-[#5b11ed] border-[#5b11ed] text-white shadow-sm shadow-[#5b11ed]/25'
                   : 'bg-[#f5f2ff] border-[#5b11ed]/35 text-[#5b11ed] hover:bg-[#ece6ff]'
@@ -2217,7 +2218,7 @@ export default function App() {
             <button
               type="button"
               onClick={() => navigateHomeSection('social-boost')}
-              className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full border text-xs font-bold whitespace-nowrap shrink-0 cursor-pointer active:scale-95 transition-all duration-150 ${
+              className={`inline-flex items-center gap-1.5 short:gap-1 px-3 py-1.5 short:px-2.5 short:py-0.5 rounded-full border text-xs short:text-[11px] font-bold whitespace-nowrap shrink-0 cursor-pointer active:scale-95 transition-all duration-150 ${
                 isSocialBoostPillActive
                   ? 'bg-[#5b11ed] border-[#5b11ed] text-white shadow-sm shadow-[#5b11ed]/25'
                   : 'bg-[#f5f2ff] border-[#5b11ed]/35 text-[#5b11ed] hover:bg-[#ece6ff]'
@@ -2238,7 +2239,7 @@ export default function App() {
             onClick={() => setIsNotificationsOpen(false)}
             aria-hidden="true"
           />
-          <div className="relative max-w-xl mx-auto px-4 pt-28 flex justify-end pointer-events-none">
+          <div className="relative max-w-xl mx-auto px-4 pt-28 short:pt-20 flex justify-end pointer-events-none">
             <div
               onClick={(e) => e.stopPropagation()}
               className="pointer-events-auto w-80 max-w-full bg-white border border-slate-200 rounded-2xl shadow-2xl overflow-hidden"
@@ -2308,7 +2309,7 @@ export default function App() {
 
       {/* Safe-area + fixed header spacer (logo row + Buy quick-pills row) so content starts cleanly underneath */}
       <div aria-hidden="true" style={{ paddingTop: 'env(safe-area-inset-top, 12px)' }} className="shrink-0">
-        <div className="h-[104px]" />
+        <div className="h-[104px] short:h-[76px]" />
       </div>
 
       {/* Mobile Pull-to-Refresh (syncs pending deposits, balance, and orders) */}
@@ -2521,9 +2522,9 @@ export default function App() {
       {/* Bottom Navigation Bar (Home, Buy Numbers, History, Active Inbox) */}
       <nav
         aria-label="Bottom navigation"
-        className="fixed bottom-0 inset-x-0 z-30 bg-white/95 backdrop-blur-md border-t border-purple-100/80 shadow-lg pb-[env(safe-area-inset-bottom)]"
+        className="fixed bottom-0 left-0 right-0 md:left-1/2 md:right-auto md:-translate-x-1/2 md:w-full md:max-w-xl z-30 bg-white/95 backdrop-blur-md border-t border-purple-100/80 md:border-x md:border-purple-200/70 shadow-lg pb-[env(safe-area-inset-bottom)]"
       >
-        <div className="max-w-xl mx-auto grid grid-cols-4 h-16">
+        <div className="w-full grid grid-cols-4 h-16 short:h-11">
           {(
             [
               { id: 'home', label: 'Home', icon: LayoutGrid },
@@ -2569,19 +2570,19 @@ export default function App() {
                     setActiveTab(tab.id);
                   }
                 }}
-                className={`relative flex flex-col items-center justify-center gap-1 text-[11px] font-semibold transition-colors cursor-pointer ${
+                className={`relative flex flex-col short:flex-row items-center justify-center gap-1 short:gap-1.5 px-1 text-[11px] short:text-[10.5px] font-semibold transition-colors cursor-pointer ${
                   active ? 'text-[#7C3AED]' : 'text-slate-500 hover:text-slate-900'
                 }`}
               >
-                <span className="relative">
-                  <Icon className="w-5 h-5" />
+                <span className="relative shrink-0">
+                  <Icon className="w-5 h-5 short:w-4 short:h-4" />
                   {tab.badge !== undefined && tab.badge > 0 && (
                     <span className="absolute -top-1.5 -right-2.5 min-w-[16px] h-[16px] px-1 bg-[#7C3AED] text-white text-[9px] font-mono font-bold rounded-full flex items-center justify-center">
                       {tab.badge > 9 ? '9+' : tab.badge}
                     </span>
                   )}
                 </span>
-                <span>{tab.label}</span>
+                <span className="truncate">{tab.label}</span>
                 {active && (
                   <span
                     aria-hidden="true"
@@ -2632,7 +2633,7 @@ export default function App() {
 
       {/* Toast Notification */}
       {toastMessage && (
-        <div className="fixed bottom-20 left-1/2 -translate-x-1/2 z-50 max-w-[calc(100vw-2rem)] px-4 py-2.5 bg-slate-900 text-white text-xs font-bold rounded-xl shadow-lg flex items-center gap-2">
+        <div className="fixed bottom-20 short:bottom-14 left-1/2 -translate-x-1/2 z-50 max-w-[calc(100vw-2rem)] px-4 py-2.5 bg-slate-900 text-white text-xs font-bold rounded-xl shadow-lg flex items-center gap-2">
           <CheckCircle2 className="w-4 h-4 shrink-0 text-[#A78BFA]" />
           <span className="truncate">{toastMessage}</span>
         </div>
@@ -2686,6 +2687,7 @@ export default function App() {
           />
         </Suspense>
       )}
+      </div>
     </div>
   );
 }
