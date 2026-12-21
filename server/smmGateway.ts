@@ -95,6 +95,24 @@ export function getSocialGatewayConfigStatus(): SocialGatewayConfigStatus {
 }
 
 /**
+ * Derives strictly the safe protocol + host origin (e.g., https://panel.example.com)
+ * from SMM_API_URL for Owner-only top-up deep links. Never exposes API paths or keys.
+ */
+export function getSocialGatewayPortalUrl(): string | null {
+  const { apiUrl } = getSmmCredentials();
+  if (!apiUrl) return null;
+  try {
+    const parsed = new URL(apiUrl);
+    if ((parsed.protocol !== 'https:' && parsed.protocol !== 'http:') || !parsed.host) {
+      return null;
+    }
+    return `${parsed.protocol}//${parsed.host}`;
+  } catch {
+    return null;
+  }
+}
+
+/**
  * Strictly validates customer-supplied public profile / post links.
  * Allows only http(s) URLs to public internet hostnames and blocks private/loopback targets.
  */

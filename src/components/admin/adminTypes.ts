@@ -40,7 +40,7 @@ export const PRIMARY_REFUND_REASONS = [
 export type ProviderHealthStatus = 'operational' | 'degraded' | 'down';
 
 export interface ProviderHealthEntry {
-  provider: 'smspool' | 'clubkonnect';
+  provider: 'smspool' | 'clubkonnect' | 'esim_access' | 'smm_gateway';
   label: string;
   configured: boolean;
   status: ProviderHealthStatus;
@@ -50,6 +50,7 @@ export interface ProviderHealthEntry {
   lastChecked: string | null;
   lastCheckedAt: string | null;
   lastError: string | null;
+  portalUrl?: string | null;
 }
 
 export interface ProviderLowFundsAlert {

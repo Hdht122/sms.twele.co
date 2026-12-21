@@ -1,11 +1,16 @@
 import { FieldValue } from 'firebase-admin/firestore';
 import { getClubkonnectConfigStatus, getClubkonnectWalletBalance } from './clubkonnect.ts';
-import { getEsimAccessBalance } from './esimAccess.ts';
+import { getEsimAccessBalance, getEsimAccessConfigStatus } from './esimAccess.ts';
 import { getAdminDb, isAdminFirestoreConfigured } from './firebaseAdmin.ts';
 import {
   sendOwnerProviderLowFundsAlertEmail,
   sendOwnerProviderStatusAlertEmail,
 } from './opsSecurity.ts';
+import {
+  getSocialGatewayBalance,
+  getSocialGatewayConfigStatus,
+  getSocialGatewayPortalUrl,
+} from './smmGateway.ts';
 import { getLiveSmsProviderBalance, getSmsProviderConfig } from './smsProvider.ts';
 
 export type MonitoredProviderId = 'smspool' | 'clubkonnect' | 'esim_access' | 'smm_gateway';
@@ -35,6 +40,7 @@ export interface ProviderHealthEntry {
   lastChecked: string | null;
   lastCheckedAt: string | null;
   lastError: string | null;
+  portalUrl?: string | null;
 }
 
 export interface ServiceOperationalState {
@@ -209,45 +215,39 @@ async function hydrateAlertStateFromFirestore(): Promise<void> {
   await alertHydrationInFlight;
 }
 
+function serializeProviderStateForFirestore(key: MonitoredProviderId) {
+  const entry = providerStates[key];
+  const alert = providerAlertState[key];
+  return {
+    provider: entry.provider,
+    label: entry.label,
+    configured: entry.configured,
+    status: entry.status,
+    latencyMs: entry.latencyMs,
+    consecutiveFailures: entry.consecutiveFailures,
+    lastChecked: FieldValue.serverTimestamp(),
+    lastError: entry.lastError,
+    alertActive: alert.alertActive,
+    lastAlertSentAtMs: alert.lastAlertSentAtMs,
+    lastAlertedStatus: alert.lastAlertedStatus,
+  };
+}
+
 function persistProviderHealthSnapshot(): void {
   if (!isAdminFirestoreConfigured()) return;
   try {
     const db = getAdminDb();
-    const sms = providerStates.smspool;
-    const ck = providerStates.clubkonnect;
 
-    // Persist consolidated snapshot in Firestore `system_status/providers`
+    // Persist consolidated 4-provider snapshot in Firestore `system_status/providers`
     void db
       .collection('system_status')
       .doc('providers')
       .set(
         {
-          smspool: {
-            provider: sms.provider,
-            label: sms.label,
-            configured: sms.configured,
-            status: sms.status,
-            latencyMs: sms.latencyMs,
-            consecutiveFailures: sms.consecutiveFailures,
-            lastChecked: FieldValue.serverTimestamp(),
-            lastError: sms.lastError,
-            alertActive: providerAlertState.smspool.alertActive,
-            lastAlertSentAtMs: providerAlertState.smspool.lastAlertSentAtMs,
-            lastAlertedStatus: providerAlertState.smspool.lastAlertedStatus,
-          },
-          clubkonnect: {
-            provider: ck.provider,
-            label: ck.label,
-            configured: ck.configured,
-            status: ck.status,
-            latencyMs: ck.latencyMs,
-            consecutiveFailures: ck.consecutiveFailures,
-            lastChecked: FieldValue.serverTimestamp(),
-            lastError: ck.lastError,
-            alertActive: providerAlertState.clubkonnect.alertActive,
-            lastAlertSentAtMs: providerAlertState.clubkonnect.lastAlertSentAtMs,
-            lastAlertedStatus: providerAlertState.clubkonnect.lastAlertedStatus,
-          },
+          smspool: serializeProviderStateForFirestore('smspool'),
+          clubkonnect: serializeProviderStateForFirestore('clubkonnect'),
+          esim_access: serializeProviderStateForFirestore('esim_access'),
+          smm_gateway: serializeProviderStateForFirestore('smm_gateway'),
           updatedAt: FieldValue.serverTimestamp(),
         },
         { merge: true }
@@ -447,12 +447,90 @@ async function checkClubkonnectHealth(): Promise<void> {
   }
 }
 
+async function checkEsimAccessHealth(): Promise<void> {
+  const cfg = getEsimAccessConfigStatus();
+  const nowIso = new Date().toISOString();
+  if (!cfg.configured) {
+    providerStates.esim_access = {
+      ...providerStates.esim_access,
+      label: 'eSIM Access',
+      configured: false,
+      status: 'operational',
+      latencyMs: null,
+      balanceFormatted: null,
+      consecutiveFailures: 0,
+      lastChecked: nowIso,
+      lastCheckedAt: nowIso,
+      lastError: null,
+    };
+    persistProviderHealthSnapshot();
+    return;
+  }
+
+  const startedAt = Date.now();
+  try {
+    const balance = await getEsimAccessBalance();
+    const latencyMs = Date.now() - startedAt;
+    if (balance.available) {
+      recordProviderSuccess('esim_access', latencyMs, balance.formatted);
+    } else {
+      recordProviderFailure('esim_access', 'eSIM Access balance endpoint unavailable', latencyMs);
+    }
+  } catch (err) {
+    const latencyMs = Date.now() - startedAt;
+    const msg = err instanceof Error ? err.message : 'eSIM Access health check failed';
+    recordProviderFailure('esim_access', msg, latencyMs);
+  }
+}
+
+async function checkSocialGatewayHealth(): Promise<void> {
+  const cfg = getSocialGatewayConfigStatus();
+  const nowIso = new Date().toISOString();
+  if (!cfg.configured) {
+    providerStates.smm_gateway = {
+      ...providerStates.smm_gateway,
+      label: 'Social Gateway',
+      configured: false,
+      status: 'operational',
+      latencyMs: null,
+      balanceFormatted: null,
+      consecutiveFailures: 0,
+      lastChecked: nowIso,
+      lastCheckedAt: nowIso,
+      lastError: null,
+    };
+    persistProviderHealthSnapshot();
+    return;
+  }
+
+  const startedAt = Date.now();
+  try {
+    const balance = await getSocialGatewayBalance();
+    const latencyMs = Date.now() - startedAt;
+    if (balance.available) {
+      recordProviderSuccess('smm_gateway', latencyMs, balance.formatted);
+    } else {
+      recordProviderFailure(
+        'smm_gateway',
+        balance.error || 'Social Gateway balance endpoint unavailable',
+        latencyMs
+      );
+    }
+  } catch (err) {
+    const latencyMs = Date.now() - startedAt;
+    const msg = err instanceof Error ? err.message : 'Social Gateway health check failed';
+    recordProviderFailure('smm_gateway', msg, latencyMs);
+  }
+}
+
 export async function runProviderHealthChecks(): Promise<ProviderHealthEntry[]> {
   await hydrateAlertStateFromFirestore();
   if (!checkInFlight) {
     checkInFlight = Promise.all([
       checkSmsProviderHealth(),
       checkClubkonnectHealth(),
+      checkEsimAccessHealth(),
+      checkSocialGatewayHealth(),
     ])
       .then(() => undefined)
       .finally(() => {
@@ -498,19 +576,38 @@ export function redactProviderNamesForStaff(raw: string | null | undefined): str
     .replace(/\bnowpayments\b/gi, 'Crypto Gateway');
 }
 
+function resolveOwnerProviderPortalUrl(provider: MonitoredProviderId): string | null {
+  switch (provider) {
+    case 'smspool':
+      return 'https://www.smspool.net/deposit';
+    case 'clubkonnect':
+      return 'https://www.nellobytesystems.com';
+    case 'esim_access':
+      return 'https://console.esimaccess.com';
+    case 'smm_gateway':
+      return getSocialGatewayPortalUrl();
+  }
+}
+
 export function getProviderHealthSnapshot(isOwner: boolean): ProviderHealthEntry[] {
-  return (['smspool', 'clubkonnect'] as MonitoredProviderId[]).map((key) => {
-    const entry = providerStates[key];
-    if (isOwner) {
-      return { ...entry };
+  return (['smspool', 'clubkonnect', 'esim_access', 'smm_gateway'] as MonitoredProviderId[]).map(
+    (key) => {
+      const entry = providerStates[key];
+      if (isOwner) {
+        return {
+          ...entry,
+          portalUrl: resolveOwnerProviderPortalUrl(key),
+        };
+      }
+      return {
+        ...entry,
+        label: STAFF_SERVICE_LABELS[key],
+        balanceFormatted: null,
+        portalUrl: null,
+        lastError: entry.lastError ? redactProviderNamesForStaff(entry.lastError) : null,
+      };
     }
-    return {
-      ...entry,
-      label: STAFF_SERVICE_LABELS[key],
-      balanceFormatted: null,
-      lastError: entry.lastError ? redactProviderNamesForStaff(entry.lastError) : null,
-    };
-  });
+  );
 }
 
 function persistLowFundsAlerts(): void {
@@ -671,6 +768,14 @@ export interface GatewayResellerBalancesSnapshot {
     formatted: string;
     status: 'green' | 'amber' | 'red';
   };
+  social: {
+    provider: string;
+    currency: string;
+    configured: boolean;
+    balance: number | null;
+    formatted: string;
+    status: 'green' | 'amber' | 'red';
+  };
 }
 
 export async function getLiveGatewayBalancesForOwner(): Promise<GatewayResellerBalancesSnapshot> {
@@ -679,7 +784,7 @@ export async function getLiveGatewayBalancesForOwner(): Promise<GatewayResellerB
   const smsConfigured = Boolean(smsCfg.configured && smsCfg.provider !== 'simulation');
   const ckConfigured = Boolean(ckCfg.configured);
 
-  const [smsBal, ckBal, esimBal] = await Promise.all([
+  const [smsBal, ckBal, esimBal, socialBal] = await Promise.all([
     smsConfigured
       ? getLiveSmsProviderBalance().catch(() => ({ available: false, balance: null, formatted: '$0.00' }))
       : Promise.resolve({ available: false, balance: null, formatted: '$0.00' }),
@@ -687,9 +792,17 @@ export async function getLiveGatewayBalancesForOwner(): Promise<GatewayResellerB
       ? getClubkonnectWalletBalance().catch(() => ({ available: false, balanceNgn: null, formatted: '₦0' }))
       : Promise.resolve({ available: false, balanceNgn: null, formatted: '₦0' }),
     getEsimAccessBalance().catch(() => ({ configured: false, available: false, balanceUsd: null, formatted: '$0.00' })),
+    getSocialGatewayBalance().catch(() => ({
+      configured: false,
+      available: false,
+      balanceUsd: null,
+      currency: 'USD',
+      formatted: '$0.00',
+    })),
   ]);
 
   const esimConfigured = Boolean(esimBal.configured);
+  const socialConfigured = Boolean(socialBal.configured);
 
   const smsBalanceNum = typeof smsBal.balance === 'number' ? smsBal.balance : null;
   const smsStatus: 'green' | 'amber' | 'red' =
@@ -715,6 +828,16 @@ export async function getLiveGatewayBalancesForOwner(): Promise<GatewayResellerB
         ? 'amber'
         : 'green';
 
+  const socialBalanceNum = typeof socialBal.balanceUsd === 'number' ? socialBal.balanceUsd : null;
+  const socialCurrency = (socialBal.currency || 'USD').toUpperCase();
+  const socialLowThreshold = socialCurrency === 'NGN' ? 2000 : 5.0;
+  const socialStatus: 'green' | 'amber' | 'red' =
+    !socialConfigured || !socialBal.available || socialBalanceNum === null || socialBalanceNum <= 0
+      ? 'red'
+      : socialBalanceNum < socialLowThreshold
+        ? 'amber'
+        : 'green';
+
   // Trigger automated owner alerts ONLY for configured gateways whose live balance is low or empty
   if (ckConfigured && (utilityStatus === 'amber' || utilityStatus === 'red')) {
     recordProviderLowFundsIncident({
@@ -735,6 +858,13 @@ export async function getLiveGatewayBalancesForOwner(): Promise<GatewayResellerB
       provider: 'esim_access',
       serviceName: 'eSIM Engine',
       errorMessage: `eSIM wholesale balance is low (${esimBal.formatted}). Top up required.`,
+    });
+  }
+  if (socialConfigured && (socialStatus === 'amber' || socialStatus === 'red')) {
+    recordProviderLowFundsIncident({
+      provider: 'smm_gateway',
+      serviceName: 'Social Gateway',
+      errorMessage: `Social Gateway wholesale balance is low (${socialBal.formatted}). Top up required.`,
     });
   }
 
@@ -762,6 +892,14 @@ export async function getLiveGatewayBalancesForOwner(): Promise<GatewayResellerB
       balance: esimBalanceNum,
       formatted: esimConfigured ? (esimBal.formatted || '$0.00') : 'Not linked',
       status: esimStatus,
+    },
+    social: {
+      provider: 'Social Gateway',
+      currency: socialCurrency,
+      configured: socialConfigured,
+      balance: socialBalanceNum,
+      formatted: socialConfigured ? (socialBal.formatted || '$0.00') : 'Not linked',
+      status: socialStatus,
     },
   };
 }

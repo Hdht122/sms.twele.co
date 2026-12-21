@@ -210,4 +210,12 @@ export interface GatewayResellerBalances {
     formatted: string;
     status: 'green' | 'amber' | 'red';
   };
+  social?: {
+    provider: string;
+    currency: string;
+    configured?: boolean;
+    balance: number | null;
+    formatted: string;
+    status: 'green' | 'amber' | 'red';
+  };
 }

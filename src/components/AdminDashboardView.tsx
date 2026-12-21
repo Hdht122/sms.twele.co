@@ -2612,29 +2612,49 @@ export function AdminDashboardView({
                       <span>{isOwner ? 'Providers' : 'Services'}</span>
                     </span>
                     {providerHealth.map((p) => {
-                      const dotClass =
-                        p.status === 'down'
+                      const dotClass = !p.configured
+                        ? 'bg-slate-300'
+                        : p.status === 'down'
                           ? 'bg-rose-500'
                           : p.status === 'degraded'
                             ? 'bg-amber-500'
                             : 'bg-emerald-500';
-                      const textClass =
-                        p.status === 'down'
+                      const textClass = !p.configured
+                        ? 'text-slate-400'
+                        : p.status === 'down'
                           ? 'text-rose-700'
                           : p.status === 'degraded'
                             ? 'text-amber-700'
                             : 'text-emerald-700';
                       const latencyLabel = formatProviderLatency(p.latencyMs);
-                      const displayLabel = isOwner
-                        ? p.label
-                        : p.provider === 'smspool'
+                      const staffFallbackLabel =
+                        p.provider === 'smspool'
                           ? 'SMS Service'
-                          : 'Bills & Data';
+                          : p.provider === 'clubkonnect'
+                            ? 'Bills & Data'
+                            : p.provider === 'esim_access'
+                              ? 'Travel eSIM'
+                              : 'Growth Network';
+                      const displayLabel = isOwner ? p.label : p.label || staffFallbackLabel;
                       const ownerInlineBalance = isOwner
                         ? p.balanceFormatted ||
-                          (p.provider === 'smspool' && smsBalance?.available
-                            ? smsBalance.formatted
-                            : null)
+                          (p.provider === 'smspool'
+                            ? gatewayBalances?.sms?.configured !== false && gatewayBalances?.sms?.formatted && gatewayBalances.sms.formatted !== 'Not linked'
+                              ? gatewayBalances.sms.formatted
+                              : smsBalance?.available
+                                ? smsBalance.formatted
+                                : null
+                            : p.provider === 'clubkonnect'
+                              ? gatewayBalances?.utility?.configured !== false && gatewayBalances?.utility?.formatted && gatewayBalances.utility.formatted !== 'Not linked'
+                                ? gatewayBalances.utility.formatted
+                                : null
+                              : p.provider === 'esim_access'
+                                ? gatewayBalances?.esim?.configured !== false && gatewayBalances?.esim?.formatted && gatewayBalances.esim.formatted !== 'Not linked'
+                                  ? gatewayBalances.esim.formatted
+                                  : null
+                                : gatewayBalances?.social?.configured !== false && gatewayBalances?.social?.formatted && gatewayBalances.social.formatted !== 'Not linked'
+                                  ? gatewayBalances.social.formatted
+                                  : null)
                         : null;
                       return (
                         <div
@@ -2646,6 +2666,10 @@ export function AdminDashboardView({
                           {ownerInlineBalance ? (
                             <span className="font-mono font-extrabold text-[#6D28D9] tabular-nums">
                               {ownerInlineBalance}
+                            </span>
+                          ) : !p.configured ? (
+                            <span className="font-semibold text-slate-400">
+                              {isOwner ? 'Unlinked' : 'Standby'}
                             </span>
                           ) : (
                             <span className={`font-bold capitalize ${textClass}`}>
@@ -2784,10 +2808,12 @@ export function AdminDashboardView({
                   </div>
                 </button>
 
-                {/* Card 5: Both Provider Balances (Owner: SMSPool + Clubkonnect) / Wholesale Queue (Staff) */}
+                {/* Card 5: All 4 Active Provider Balances (Owner) / Wholesale Queue (Staff) */}
                 {(() => {
                   const smsEntry = providerHealth.find((p) => p.provider === 'smspool');
                   const ckEntry = providerHealth.find((p) => p.provider === 'clubkonnect');
+                  const esimHealthEntry = providerHealth.find((p) => p.provider === 'esim_access');
+                  const socialHealthEntry = providerHealth.find((p) => p.provider === 'smm_gateway');
                   const smsBal =
                     gatewayBalances?.sms?.formatted ||
                     smsEntry?.balanceFormatted ||
@@ -2803,7 +2829,18 @@ export function AdminDashboardView({
                   const esimEntry = ownerProfitData?.providerBalances?.esimaccess;
                   const esimBal =
                     gatewayBalances?.esim?.formatted ||
-                    (esimEntry?.available ? esimEntry.formatted : esimDiag?.balanceFormatted || '—');
+                    esimHealthEntry?.balanceFormatted ||
+                    (esimEntry?.available
+                      ? esimEntry.formatted
+                      : esimDiag?.balanceFormatted
+                        ? esimDiag.balanceFormatted
+                        : esimHealthEntry?.configured || esimEntry?.configured
+                          ? '—'
+                          : 'Unlinked');
+                  const socialBal =
+                    gatewayBalances?.social?.formatted ||
+                    socialHealthEntry?.balanceFormatted ||
+                    (socialHealthEntry?.configured ? '—' : 'Unlinked');
 
                   return (
                     <button
@@ -2826,26 +2863,30 @@ export function AdminDashboardView({
                         </div>
                         {isOwner ? (
                           <div className="mt-0.5 space-y-0.5">
-                            <div className="flex items-baseline justify-between gap-1.5 text-[11px] sm:text-[12px] leading-tight">
+                            <div className="flex items-baseline justify-between gap-1.5 text-[10.5px] sm:text-[11.5px] leading-tight">
                               <span className="font-semibold text-[#713F12]/75 truncate">SMSPool</span>
                               <span className="font-mono font-extrabold text-[#854D0E] tabular-nums shrink-0">
                                 {smsBal}
                               </span>
                             </div>
-                            <div className="flex items-baseline justify-between gap-1.5 text-[11px] sm:text-[12px] leading-tight">
+                            <div className="flex items-baseline justify-between gap-1.5 text-[10.5px] sm:text-[11.5px] leading-tight">
                               <span className="font-semibold text-[#713F12]/75 truncate">Clubkonnect</span>
                               <span className="font-mono font-extrabold text-[#854D0E] tabular-nums shrink-0">
                                 {ckBal}
                               </span>
                             </div>
-                            {(esimBal !== '—' || esimEntry?.configured) && (
-                              <div className="flex items-baseline justify-between gap-1.5 text-[11px] sm:text-[12px] leading-tight">
-                                <span className="font-semibold text-[#713F12]/75 truncate">eSIM Access</span>
-                                <span className="font-mono font-extrabold text-[#854D0E] tabular-nums shrink-0">
-                                  {esimBal}
-                                </span>
-                              </div>
-                            )}
+                            <div className="flex items-baseline justify-between gap-1.5 text-[10.5px] sm:text-[11.5px] leading-tight">
+                              <span className="font-semibold text-[#713F12]/75 truncate">eSIM Access</span>
+                              <span className="font-mono font-extrabold text-[#854D0E] tabular-nums shrink-0">
+                                {esimBal}
+                              </span>
+                            </div>
+                            <div className="flex items-baseline justify-between gap-1.5 text-[10.5px] sm:text-[11.5px] leading-tight">
+                              <span className="font-semibold text-[#713F12]/75 truncate">Social Gateway</span>
+                              <span className="font-mono font-extrabold text-[#854D0E] tabular-nums shrink-0">
+                                {socialBal}
+                              </span>
+                            </div>
                           </div>
                         ) : (
                           <div className="text-[18px] sm:text-[22px] font-extrabold text-[#854D0E] tabular-nums leading-tight mt-0.5 truncate">
@@ -2965,8 +3006,8 @@ export function AdminDashboardView({
                     </div>
                   </div>
 
-                  {/* 3 Engine Cards Grid */}
-                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                  {/* 4 Engine Cards Grid */}
+                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
                     {/* 1. SMS Engine */}
                     {(() => {
                       const item = gatewayBalances?.sms;
@@ -3105,12 +3146,66 @@ export function AdminDashboardView({
                         </div>
                       );
                     })()}
+
+                    {/* 4. Social Engine */}
+                    {(() => {
+                      const item = gatewayBalances?.social;
+                      const socialHealth = providerHealth.find((p) => p.provider === 'smm_gateway');
+                      const isConfigured = item ? item.configured !== false : Boolean(socialHealth?.configured);
+                      const status = item?.status || (socialHealth?.status === 'down' ? 'red' : socialHealth?.status === 'degraded' ? 'amber' : 'green');
+                      const currencyCode = (item?.currency || 'USD').toUpperCase();
+                      const lowHint = currencyCode === 'NGN' ? '< ₦2,000' : '< $5.00';
+                      const statusClasses = !isConfigured
+                        ? { badge: 'bg-slate-100 text-slate-600 border-slate-200', dot: 'bg-slate-400', label: 'Not Linked' }
+                        : status === 'green'
+                          ? { badge: 'bg-emerald-50 text-emerald-700 border-emerald-200', dot: 'bg-emerald-500', label: 'Sufficient Balance' }
+                          : status === 'amber'
+                            ? { badge: 'bg-amber-50 text-amber-700 border-amber-200', dot: 'bg-amber-500 animate-pulse', label: `Warning: Low (${lowHint})` }
+                            : { badge: 'bg-rose-50 text-rose-700 border-rose-200', dot: 'bg-rose-500 animate-ping', label: 'Critical: Empty / Low' };
+                      const displayBal =
+                        item?.formatted ||
+                        socialHealth?.balanceFormatted ||
+                        (isConfigured ? '$0.00' : 'Not linked');
+
+                      return (
+                        <div className="rounded-2xl border border-slate-200/90 bg-slate-50/70 p-3.5 flex flex-col justify-between gap-3">
+                          <div className="flex items-start justify-between gap-2">
+                            <div className="flex items-center gap-2">
+                              <span className="w-7 h-7 rounded-lg bg-fuchsia-100 text-fuchsia-700 flex items-center justify-center shrink-0">
+                                <TrendingUp className="w-3.5 h-3.5" />
+                              </span>
+                              <div>
+                                <div className="text-xs font-extrabold text-slate-900">Social Engine</div>
+                                <div className="text-[10px] text-slate-500 font-medium">Social Gateway SMM</div>
+                              </div>
+                            </div>
+                            <span className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[9.5px] font-bold border ${statusClasses.badge}`}>
+                              <span className={`w-1.5 h-1.5 rounded-full ${statusClasses.dot}`} />
+                              {statusClasses.label}
+                            </span>
+                          </div>
+
+                          <div className="space-y-1">
+                            <div className="text-xl sm:text-2xl font-black text-slate-900 font-mono tabular-nums tracking-tight">
+                              {displayBal}
+                            </div>
+                            <div className="flex items-center justify-between text-[11px] text-slate-500">
+                              <span>Warning: {lowHint}</span>
+                              <span className="font-semibold text-slate-600">
+                                {currencyCode === 'NGN' ? 'NGN (₦)' : `${currencyCode} ($)`}
+                              </span>
+                            </div>
+                          </div>
+                        </div>
+                      );
+                    })()}
                   </div>
 
                   {/* Low Balance Warning Banner if any configured engine is amber or red */}
                   {((gatewayBalances?.sms?.configured !== false && gatewayBalances?.sms?.status && gatewayBalances.sms.status !== 'green') ||
                     (gatewayBalances?.utility?.configured !== false && gatewayBalances?.utility?.status && gatewayBalances.utility.status !== 'green') ||
-                    (gatewayBalances?.esim?.configured !== false && gatewayBalances?.esim?.status && gatewayBalances.esim.status !== 'green')) && (
+                    (gatewayBalances?.esim?.configured !== false && gatewayBalances?.esim?.status && gatewayBalances.esim.status !== 'green') ||
+                    (gatewayBalances?.social?.configured !== false && gatewayBalances?.social?.status && gatewayBalances.social.status !== 'green')) && (
                     <div className="p-3 bg-amber-50 border border-amber-200 rounded-xl flex items-center justify-between gap-3">
                       <div className="flex items-center gap-2 text-xs font-bold text-amber-900">
                         <AlertCircle className="w-4 h-4 text-amber-600 shrink-0" />

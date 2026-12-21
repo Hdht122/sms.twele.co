@@ -32,23 +32,47 @@ interface OwnerReceiveTopUpModalProps {
   onClose: () => void;
 }
 
+type ActiveProviderId = 'smspool' | 'clubkonnect' | 'esim_access' | 'smm_gateway';
+
+const ACTIVE_PROVIDER_IDS: readonly ActiveProviderId[] = [
+  'smspool',
+  'clubkonnect',
+  'esim_access',
+  'smm_gateway',
+];
+
 const PROVIDER_META: Record<
-  'smspool' | 'clubkonnect',
+  ActiveProviderId,
   {
+    defaultLabel: string;
     serviceScope: string;
-    portalUrl: string;
+    fallbackPortalUrl: string | null;
     portalLabel: string;
   }
 > = {
   smspool: {
+    defaultLabel: 'SMSPool',
     serviceScope: 'Virtual SMS & OTP Numbers',
-    portalUrl: 'https://www.smspool.net/deposit',
+    fallbackPortalUrl: 'https://www.smspool.net/deposit',
     portalLabel: 'Top up SMSPool',
   },
   clubkonnect: {
+    defaultLabel: 'Clubkonnect',
     serviceScope: 'Airtime, Data, Cable & Electricity',
-    portalUrl: 'https://www.nellobytesystems.com',
+    fallbackPortalUrl: 'https://www.nellobytesystems.com',
     portalLabel: 'Top up Clubkonnect',
+  },
+  esim_access: {
+    defaultLabel: 'eSIM Access',
+    serviceScope: 'Travel eSIM Data Plans',
+    fallbackPortalUrl: 'https://console.esimaccess.com',
+    portalLabel: 'Top up eSIM Access',
+  },
+  smm_gateway: {
+    defaultLabel: 'Social Gateway',
+    serviceScope: 'Social Boost & Engagement',
+    fallbackPortalUrl: null,
+    portalLabel: 'Top up Social Gateway',
   },
 };
 
@@ -183,11 +207,12 @@ export function OwnerReceiveTopUpModal({
             </div>
 
             <div className="space-y-2.5">
-              {(['smspool', 'clubkonnect'] as const).map((providerId) => {
+              {ACTIVE_PROVIDER_IDS.map((providerId) => {
                 const entry = providers.find((p) => p.provider === providerId);
                 const lowAlert = lowFundsAlerts.find((a) => a.provider === providerId);
                 const meta = PROVIDER_META[providerId];
                 const isLow = Boolean(lowAlert);
+                const effectivePortalUrl = entry?.portalUrl || meta.fallbackPortalUrl;
                 const statusLabel = isLow
                   ? 'Low Funds'
                   : !entry?.configured
@@ -221,7 +246,7 @@ export function OwnerReceiveTopUpModal({
                       <div className="min-w-0">
                         <div className="flex items-center gap-2 flex-wrap">
                           <span className="text-sm font-extrabold text-slate-900">
-                            {entry?.label || (providerId === 'smspool' ? 'SMSPool' : 'Clubkonnect')}
+                            {entry?.label || meta.defaultLabel}
                           </span>
                           <span
                             className={`px-2 py-0.5 rounded-full text-[10px] font-bold border ${badgeTone}`}
@@ -247,17 +272,25 @@ export function OwnerReceiveTopUpModal({
                           ? entry.lastError
                           : entry?.configured
                             ? 'Live upstream balance connected'
-                            : 'Add API key on host to monitor live balance'}
+                            : providerId === 'smm_gateway'
+                              ? 'Add SMM_API_URL & SMM_API_KEY on host to connect'
+                              : 'Add API key on host to monitor live balance'}
                       </span>
-                      <a
-                        href={meta.portalUrl}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[#7C3AED] hover:bg-[#6D28D9] text-white text-[11px] font-bold shrink-0"
-                      >
-                        <span>{meta.portalLabel}</span>
-                        <ExternalLink className="w-3 h-3" />
-                      </a>
+                      {effectivePortalUrl ? (
+                        <a
+                          href={effectivePortalUrl}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[#7C3AED] hover:bg-[#6D28D9] text-white text-[11px] font-bold shrink-0 whitespace-nowrap"
+                        >
+                          <span>{meta.portalLabel}</span>
+                          <ExternalLink className="w-3 h-3" />
+                        </a>
+                      ) : (
+                        <span className="inline-flex items-center px-2.5 py-1 rounded-lg bg-slate-200/80 text-slate-600 text-[11px] font-bold shrink-0 whitespace-nowrap">
+                          Set SMM_API_URL
+                        </span>
+                      )}
                     </div>
                   </div>
                 );
