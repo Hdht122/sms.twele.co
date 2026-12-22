@@ -1,5 +1,4 @@
 import crypto from 'node:crypto';
-import { buildTweleEmailShell } from './threeTierAuth.ts';
 
 export interface EmailOtpConfigStatus {
   configured: boolean;
@@ -97,47 +96,34 @@ function buildVerificationEmailContent(code: string, recipientName: string): {
 
   const subject = `${code} is your Twele verification code`;
   const text = [
-    `Your Twele verification code is ${code}.`,
+    `Hi ${userName},`,
     '',
-    `Dear ${userName},`,
+    `Your Twele verification code is: ${code}`,
     '',
-    'Welcome to Twele!',
+    'Enter this 6-digit code in Twele to confirm your email address. It expires in 15 minutes.',
     '',
-    'Enter this 6-digit verification code to verify your email address (expires in 15 minutes):',
-    code,
+    'If you did not request this code, you can safely ignore this email.',
     '',
-    'If you did not create a Twele account, you can safely ignore this email.',
-    '',
-    'Thank you,',
-    'Twele Security Team',
-    '',
-    'Rent or buy virtual numbers for instant OTP verification, buy airtime and mobile data, subscribe to cable TV, recharge prepaid electricity meters, and purchase gift cards with Twele.',
+    'Twele Security',
   ].join('\n');
 
-  const html = buildTweleEmailShell({
-    preheader: `${code} is your Twele verification code. Expires in 15 minutes.`,
-    bodyHtml: `
-      <p style="font-size: 14px; line-height: 1.6; color: #1e293b; margin: 0 0 12px;">Dear ${safeName},</p>
-      <p style="font-size: 15px; line-height: 1.5; color: #0f172a; margin: 0 0 10px; font-weight: 700;">Welcome to Twele!</p>
-      <p style="font-size: 14px; line-height: 1.6; color: #334155; margin: 0 0 18px;">
-        Thank you for creating an account with us. To complete your registration and verify your email address, enter the six-digit verification code below:
+  const html = `
+    <div style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; color: #0f172a; max-width: 480px; margin: 0 auto; padding: 20px 16px; line-height: 1.6;">
+      <p style="font-size: 15px; margin: 0 0 14px;">Hi ${safeName},</p>
+      <p style="font-size: 14px; color: #334155; margin: 0 0 18px;">
+        Enter this 6-digit code in Twele to verify your email address:
       </p>
-      <div style="background-color: #f8fafc; border: 1px solid #e2e8f0; border-radius: 12px; padding: 18px 20px; text-align: center; margin: 0 0 18px;">
-        <div style="font-size: 11px; font-weight: 700; letter-spacing: 0.08em; text-transform: uppercase; color: #64748b; margin-bottom: 8px;">Your Verification Code</div>
-        <div style="font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 32px; font-weight: 800; letter-spacing: 6px; color: #7C3AED;">${safeCode}</div>
+      <div style="font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 30px; font-weight: 700; letter-spacing: 6px; color: #5b11ed; background-color: #f8fafc; border: 1px solid #e2e8f0; border-radius: 10px; padding: 14px 18px; text-align: center; margin: 0 0 18px;">
+        ${safeCode}
       </div>
-      <p style="font-size: 13px; color: #475569; line-height: 1.6; margin: 0 0 10px;">This code expires in <strong>15 minutes</strong>.</p>
-      <p style="font-size: 13px; color: #64748b; line-height: 1.6; margin: 0 0 20px;">If you did not create a Twele account, you can safely ignore this email.</p>
-      <p style="font-size: 13px; color: #1e293b; line-height: 1.6; margin: 0 0 18px;">
-        Thank you,<br />
-        <strong>Twele Security Team</strong>
+      <p style="font-size: 13px; color: #475569; margin: 0 0 12px;">
+        This code expires in 15 minutes. If you did not request it, you can ignore this message.
       </p>
-      <hr style="border: none; border-top: 1px solid #f1f5f9; margin: 18px 0;" />
-      <p style="font-size: 12px; color: #64748b; line-height: 1.6; margin: 0;">
-        Rent or buy virtual numbers for instant OTP verification, buy airtime and mobile data, subscribe to cable TV, recharge prepaid electricity meters, and purchase gift cards with Twele.
+      <p style="font-size: 13px; color: #64748b; margin: 18px 0 0;">
+        Twele Security
       </p>
-    `.trim(),
-  });
+    </div>
+  `.trim();
 
   return { subject, text, html };
 }

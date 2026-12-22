@@ -204,6 +204,7 @@ import {
 } from './server/smsProvider.ts';
 import {
   buildClubkonnectRequestId,
+  ClubkonnectApiError,
   CLUBKONNECT_BETTING_COMPANIES,
   CLUBKONNECT_CABLE_PACKAGES,
   CLUBKONNECT_DISCOS,
@@ -5924,6 +5925,7 @@ async function startServer() {
     let title = '';
     let targetLabel = '';
     let resolvedDataPlanCode: string | undefined;
+    let resolvedAltDataPlanCode: string | undefined;
     const telco = typeof req.body?.telco === 'string' ? req.body.telco.trim() : 'MTN';
     const rawBundleId = typeof req.body?.bundleId === 'string' ? req.body.bundleId.trim() : '';
     const bundleId = rawBundleId.toLowerCase();
@@ -5992,6 +5994,7 @@ async function startServer() {
         amountNgn = matchedLive.priceNgn;
         title = `${telco} Data · ${matchedLive.label}`;
         resolvedDataPlanCode = matchedLive.id;
+        resolvedAltDataPlanCode = matchedLive.altPlanCode;
       } else if (livePlans.length > 0) {
         res.status(400).json({
           error: `Please select a current ${telco} Direct data plan and try again.`,
@@ -6092,6 +6095,7 @@ async function startServer() {
         telco,
         bundleId,
         dataPlanCode: resolvedDataPlanCode,
+        altDataPlanCode: resolvedAltDataPlanCode,
         phone: normalizedPhone,
         billProviderId,
         billAccountNumber,
@@ -6165,37 +6169,59 @@ async function startServer() {
         newBalanceKobo: holdResult.newBalanceKobo,
       });
     } catch (err) {
-      const reason =
-        err instanceof Error ? err.message : 'Bill payment could not be completed.';
-      recordProviderFailure('clubkonnect', reason, Date.now() - vtuStartedAt);
-      if (isLowFundsProviderError(reason)) {
+      const rawDiagnostic =
+        err instanceof ClubkonnectApiError
+          ? err.rawDetail
+          : err instanceof Error
+            ? err.message
+            : 'Bill payment could not be completed.';
+      const customerError =
+        err instanceof ClubkonnectApiError
+          ? err.customerMessage
+          : 'Network gateway is temporarily busy. Your wallet has been refunded. Please try again in a few moments.';
+      const isCustomerInputRejection =
+        err instanceof ClubkonnectApiError && err.isCustomerInputError;
+
+      if (!isCustomerInputRejection) {
+        recordProviderFailure('clubkonnect', rawDiagnostic, Date.now() - vtuStartedAt);
+      }
+      if (isLowFundsProviderError(rawDiagnostic)) {
         recordProviderLowFundsIncident({
           provider: 'clubkonnect',
           serviceName: title || mode,
-          errorMessage: reason,
+          errorMessage: rawDiagnostic,
         });
       }
-      console.error(`[Clubkonnect] Order ${requestId} failed for user ${authUser.uid}:`, reason);
+      console.error(`[Clubkonnect] Order ${requestId} failed for user ${authUser.uid}:`, rawDiagnostic);
       let refunded = false;
       let newBalanceKobo: number | undefined;
       try {
         const refRes = await refundFailedServiceOrder({
           orderId: requestId,
           userId: authUser.uid,
-          reason,
+          reason: customerError,
         });
         refunded = refRes.refunded;
         newBalanceKobo = refRes.newBalanceKobo;
       } catch (refundErr) {
         console.error(`[Clubkonnect] CRITICAL: Auto-refund failed for ${requestId}:`, refundErr);
       }
-      res.status(502).json({
-        error:
-          'Network gateway is temporarily busy. Your wallet has been refunded. Please try again in a few moments.',
+      res.status(isCustomerInputRejection ? 400 : 502).json({
+        error: customerError,
         refunded,
         newBalanceKobo,
       });
     }
+  });
+
+  // Lightweight Clubkonnect CallBackURL receiver (acknowledges async order status callbacks cleanly)
+  app.all('/api/webhooks/clubkonnect', (req, res) => {
+    const orderId = String(req.query?.orderid || req.body?.orderid || req.query?.OrderID || '').trim();
+    const status = String(req.query?.status || req.body?.status || req.query?.Status || '').trim();
+    if (orderId || status) {
+      console.log(`[Clubkonnect Webhook] Callback received order=${orderId || 'n/a'} status=${status || 'n/a'}`);
+    }
+    res.status(200).json({ received: true });
   });
 
   app.post('/api/services/reloadly/order', async (req, res) => {

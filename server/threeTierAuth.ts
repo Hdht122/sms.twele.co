@@ -237,47 +237,34 @@ function buildUserVerificationEmail(params: {
 
   const subject = `${params.code} is your Twele verification code`;
   const text = [
-    `Your Twele verification code is ${params.code}.`,
+    `Hi ${userName},`,
     '',
-    `Dear ${userName},`,
+    `Your Twele verification code is: ${params.code}`,
     '',
-    'Welcome to Twele!',
+    'Enter this 6-digit code in Twele to confirm your account. It expires in 15 minutes.',
     '',
-    'Enter this 6-digit verification code to confirm your account (expires in 15 minutes):',
-    params.code,
+    'If you did not request this code, you can safely ignore this email.',
     '',
-    'If you did not create a Twele account, you can safely ignore this email.',
-    '',
-    'Thank you,',
-    'Twele Security Team',
-    '',
-    'Rent or buy virtual numbers for instant OTP verification, buy airtime and mobile data, subscribe to cable TV, and recharge prepaid electricity meters with Twele.',
+    'Twele Security',
   ].join('\n');
 
-  const html = buildTweleEmailShell({
-    preheader: `${params.code} is your Twele verification code. Expires in 15 minutes.`,
-    bodyHtml: `
-      <p style="font-size: 14px; line-height: 1.6; color: #1e293b; margin: 0 0 12px;">Dear ${safeName},</p>
-      <p style="font-size: 15px; line-height: 1.5; color: #0f172a; margin: 0 0 10px; font-weight: 700;">Welcome to Twele!</p>
-      <p style="font-size: 14px; line-height: 1.6; color: #334155; margin: 0 0 18px;">
-        Thank you for creating an account with us. To complete your registration and verify your email address, enter the six-digit verification code below:
+  const html = `
+    <div style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; color: #0f172a; max-width: 480px; margin: 0 auto; padding: 20px 16px; line-height: 1.6;">
+      <p style="font-size: 15px; margin: 0 0 14px;">Hi ${safeName},</p>
+      <p style="font-size: 14px; color: #334155; margin: 0 0 18px;">
+        Enter this 6-digit code in Twele to confirm your account:
       </p>
-      <div style="background-color: #f8fafc; border: 1px solid #e2e8f0; border-radius: 12px; padding: 18px 20px; text-align: center; margin: 0 0 18px;">
-        <div style="font-size: 11px; font-weight: 700; letter-spacing: 0.08em; text-transform: uppercase; color: #64748b; margin-bottom: 8px;">Your Verification Code</div>
-        <div style="font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 32px; font-weight: 800; letter-spacing: 6px; color: #7C3AED;">${safeCode}</div>
+      <div style="font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 30px; font-weight: 700; letter-spacing: 6px; color: #5b11ed; background-color: #f8fafc; border: 1px solid #e2e8f0; border-radius: 10px; padding: 14px 18px; text-align: center; margin: 0 0 18px;">
+        ${safeCode}
       </div>
-      <p style="font-size: 13px; color: #475569; line-height: 1.6; margin: 0 0 10px;">This code expires in <strong>15 minutes</strong>.</p>
-      <p style="font-size: 13px; color: #64748b; line-height: 1.6; margin: 0 0 20px;">If you did not create a Twele account, you can safely ignore this email.</p>
-      <p style="font-size: 13px; color: #1e293b; line-height: 1.6; margin: 0 0 18px;">
-        Thank you,<br />
-        <strong>Twele Security Team</strong>
+      <p style="font-size: 13px; color: #475569; margin: 0 0 12px;">
+        This code expires in 15 minutes. If you did not request it, you can ignore this message.
       </p>
-      <hr style="border: none; border-top: 1px solid #f1f5f9; margin: 18px 0;" />
-      <p style="font-size: 12px; color: #64748b; line-height: 1.6; margin: 0;">
-        Rent or buy virtual numbers for instant OTP verification, buy airtime and mobile data, subscribe to cable TV, and recharge prepaid electricity meters with Twele.
+      <p style="font-size: 13px; color: #64748b; margin: 18px 0 0;">
+        Twele Security
       </p>
-    `.trim(),
-  });
+    </div>
+  `.trim();
 
   return { subject, text, html };
 }
@@ -289,37 +276,34 @@ function buildStaffVerificationEmail(params: {
 
   const subject = `${params.code} is your Twele login code`;
   const text = [
-    `Your Twele login verification code is ${params.code}.`,
+    'Hi Administrator,',
     '',
-    'Dear Administrator,',
+    `Your Twele login code is: ${params.code}`,
     '',
-    'Enter this 5-digit code to sign in to your Twele dashboard. It expires in 15 minutes:',
-    params.code,
+    'Enter this 5-digit code to sign in to your dashboard. It expires in 15 minutes.',
     '',
     'If you did not attempt to sign in, please secure your account immediately.',
     '',
-    'Regards,',
-    'Twele Security Team',
+    'Twele Security',
   ].join('\n');
 
-  const html = buildTweleEmailShell({
-    preheader: `${params.code} is your Twele login verification code. Expires in 15 minutes.`,
-    bodyHtml: `
-      <p style="font-size: 14px; line-height: 1.6; color: #1e293b; margin: 0 0 12px;">Dear Administrator,</p>
-      <p style="font-size: 14px; line-height: 1.6; color: #334155; margin: 0 0 18px;">
-        Enter the 5-digit authorization code below to sign in to your Twele dashboard. It expires in <strong>15 minutes</strong>.
+  const html = `
+    <div style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; color: #0f172a; max-width: 480px; margin: 0 auto; padding: 20px 16px; line-height: 1.6;">
+      <p style="font-size: 15px; margin: 0 0 14px;">Hi Administrator,</p>
+      <p style="font-size: 14px; color: #334155; margin: 0 0 18px;">
+        Enter this 5-digit code to sign in to your Twele dashboard:
       </p>
-      <div style="background-color: #f8fafc; border: 1px solid #e2e8f0; border-radius: 12px; padding: 18px 20px; text-align: center; margin: 0 0 18px;">
-        <div style="font-size: 11px; font-weight: 700; letter-spacing: 0.08em; text-transform: uppercase; color: #64748b; margin-bottom: 8px;">Your Verification Code</div>
-        <div style="font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 32px; font-weight: 800; letter-spacing: 8px; color: #7C3AED;">${safeCode}</div>
+      <div style="font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 30px; font-weight: 700; letter-spacing: 8px; color: #5b11ed; background-color: #f8fafc; border: 1px solid #e2e8f0; border-radius: 10px; padding: 14px 18px; text-align: center; margin: 0 0 18px;">
+        ${safeCode}
       </div>
-      <p style="font-size: 13px; color: #64748b; line-height: 1.6; margin: 0 0 18px;">If you did not attempt to sign in, please secure your account immediately.</p>
-      <p style="font-size: 13px; color: #1e293b; line-height: 1.6; margin: 0;">
-        Regards,<br />
-        <strong>Twele Security Team</strong>
+      <p style="font-size: 13px; color: #475569; margin: 0 0 12px;">
+        This code expires in 15 minutes. If you did not attempt to sign in, secure your account immediately.
       </p>
-    `.trim(),
-  });
+      <p style="font-size: 13px; color: #64748b; margin: 18px 0 0;">
+        Twele Security
+      </p>
+    </div>
+  `.trim();
 
   return { subject, text, html };
 }
@@ -1479,42 +1463,34 @@ function buildPasswordResetEmail(params: {
 
   const subject = `${params.code} is your Twele password reset code`;
   const text = [
-    `Your Twele password reset code is ${params.code}.`,
+    `Hi ${personName},`,
     '',
-    `Hello ${personName},`,
+    `Your Twele password reset code is: ${params.code}`,
     '',
-    'We received a request to reset your Twele account password.',
+    'Enter this 6-digit code in Twele to choose a new password. It expires in 15 minutes.',
     '',
-    'Enter this 6-digit verification code inside Twele to choose a new password:',
-    params.code,
+    'If you did not ask to reset your password, you can ignore this email.',
     '',
-    'This code expires in 15 minutes.',
-    '',
-    'If you did not ask to reset your password, you can safely ignore this email and your password will remain unchanged.',
-    '',
-    'Thanks,',
-    'Twele Security Team',
+    'Twele Security',
   ].join('\n');
 
-  const html = buildTweleEmailShell({
-    preheader: `${params.code} is your Twele password reset code. Expires in 15 minutes.`,
-    bodyHtml: `
-      <p style="font-size: 14px; line-height: 1.6; color: #1e293b; margin: 0 0 12px;">Hello ${safeName},</p>
-      <p style="font-size: 14px; line-height: 1.6; color: #334155; margin: 0 0 18px;">
-        We received a request to reset your <strong>Twele</strong> account password. Enter the 6-digit code below inside the app to choose a new password:
+  const html = `
+    <div style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; color: #0f172a; max-width: 480px; margin: 0 auto; padding: 20px 16px; line-height: 1.6;">
+      <p style="font-size: 15px; margin: 0 0 14px;">Hi ${safeName},</p>
+      <p style="font-size: 14px; color: #334155; margin: 0 0 18px;">
+        Enter this 6-digit code in Twele to reset your password:
       </p>
-      <div style="background-color: #f5f3ff; border: 1px solid #ddd6fe; border-radius: 12px; padding: 18px 20px; text-align: center; margin: 0 0 18px;">
-        <div style="font-size: 11px; font-weight: 700; letter-spacing: 0.08em; text-transform: uppercase; color: #6d28d9; margin-bottom: 8px;">Your Password Reset Code</div>
-        <div style="font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 32px; font-weight: 800; letter-spacing: 6px; color: #7C3AED;">${safeCode}</div>
+      <div style="font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 30px; font-weight: 700; letter-spacing: 6px; color: #5b11ed; background-color: #f8fafc; border: 1px solid #e2e8f0; border-radius: 10px; padding: 14px 18px; text-align: center; margin: 0 0 18px;">
+        ${safeCode}
       </div>
-      <p style="font-size: 13px; color: #475569; line-height: 1.6; margin: 0 0 10px;">This code expires in <strong>15 minutes</strong>.</p>
-      <p style="font-size: 13px; color: #64748b; line-height: 1.6; margin: 0 0 20px;">If you didn't ask to reset your password, you can ignore this email and your password will stay unchanged.</p>
-      <p style="font-size: 13px; color: #1e293b; line-height: 1.6; margin: 0;">
-        Thanks,<br />
-        <strong>Twele Security Team</strong>
+      <p style="font-size: 13px; color: #475569; margin: 0 0 12px;">
+        This code expires in 15 minutes. If you did not request a password reset, you can ignore this email.
       </p>
-    `.trim(),
-  });
+      <p style="font-size: 13px; color: #64748b; margin: 18px 0 0;">
+        Twele Security
+      </p>
+    </div>
+  `.trim();
 
   return { subject, text, html };
 }

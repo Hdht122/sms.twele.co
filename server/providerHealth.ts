@@ -283,7 +283,12 @@ function maybeAlertOwnerOnStatusTransition(entry: ProviderHealthEntry): void {
     return;
   }
 
-  // Provider is DEGRADED or DOWN:
+  // Only email the Owner when a provider is fully DOWN (never spam on DEGRADED / single failures).
+  if (entry.status !== 'down') {
+    return;
+  }
+
+  // Provider is fully DOWN (3+ consecutive failures):
   // Silence subsequent alert emails for the same provider for at least 3 hours (180 minutes)
   const nowMs = Date.now();
   if (track.lastAlertSentAtMs > 0 && nowMs - track.lastAlertSentAtMs < ALERT_COOLDOWN_MS) {

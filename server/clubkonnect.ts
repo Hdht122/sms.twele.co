@@ -12,6 +12,7 @@ export interface ClubkonnectPurchaseInput {
   telco?: string;
   bundleId?: string;
   dataPlanCode?: string;
+  altDataPlanCode?: string;
   phone: string;
   billProviderId?: string;
   billAccountNumber?: string;
@@ -165,6 +166,7 @@ function getClubkonnectCredentials(): { userId: string; apiKey: string } {
 
 export interface ClubkonnectDataPlanItem {
   id: string;
+  altPlanCode?: string;
   telco: string;
   label: string;
   rawName: string;
@@ -316,6 +318,7 @@ export async function fetchClubkonnectDataPlans(
 
     for (const prod of rawProducts) {
       const rawId = String(prod.PRODUCT_ID ?? prod.product_id ?? '').trim();
+      const rawCode = String(prod.PRODUCT_CODE ?? prod.product_code ?? '').trim();
       const rawName = String(prod.PRODUCT_NAME ?? prod.product_name ?? '').trim();
       const rawAmt = Number(
         String(prod.PRODUCT_AMOUNT ?? prod.product_amount ?? '').replace(/[^0-9.]/g, '')
@@ -332,6 +335,7 @@ export async function fetchClubkonnectDataPlans(
 
       parsedAll.push({
         id: rawId,
+        altPlanCode: rawCode && rawCode !== rawId ? rawCode : undefined,
         telco: netName,
         label: cleanDataPlanLabel(rawName, netName),
         rawName,
@@ -449,6 +453,7 @@ function isClubkonnectSuccess(resOk: boolean, data: ClubkonnectRawResponse | nul
   if (
     statusStr === 'ORDER_RECEIVED' ||
     statusStr === 'ORDER_COMPLETED' ||
+    statusStr === 'ORDER_ONHOLD' ||
     statusStr === 'SUCCESS' ||
     statusStr === 'SUCCESSFUL'
   ) {
@@ -460,23 +465,98 @@ function isClubkonnectSuccess(resOk: boolean, data: ClubkonnectRawResponse | nul
   return false;
 }
 
-function formatClubkonnectFailure(data: ClubkonnectRawResponse | null, httpStatus: number): string {
+export class ClubkonnectApiError extends Error {
+  readonly customerMessage: string;
+  readonly rawDetail: string;
+  readonly isCustomerInputError: boolean;
+
+  constructor(params: {
+    customerMessage: string;
+    rawDetail: string;
+    isCustomerInputError: boolean;
+  }) {
+    super(params.customerMessage);
+    this.name = 'ClubkonnectApiError';
+    this.customerMessage = params.customerMessage;
+    this.rawDetail = params.rawDetail;
+    this.isCustomerInputError = params.isCustomerInputError;
+  }
+}
+
+function resolveClubkonnectCallbackUrl(): string {
+  const candidates = [process.env.APP_URL, process.env.PUBLIC_APP_URL, 'https://sms.twele.co'];
+  for (const raw of candidates) {
+    const trimmed = (raw || '').trim();
+    if (!trimmed) continue;
+    try {
+      const parsed = new URL(/^https?:\/\//i.test(trimmed) ? trimmed : `https://${trimmed}`);
+      return `${parsed.origin}/api/webhooks/clubkonnect`;
+    } catch {
+      // Try next candidate
+    }
+  }
+  return 'https://sms.twele.co/api/webhooks/clubkonnect';
+}
+
+function buildClubkonnectRawDetail(
+  data: ClubkonnectRawResponse | null,
+  httpStatus: number,
+  rawText: string,
+  contextTag: string
+): string {
+  const statusCode = String(data?.statuscode ?? data?.StatusCode ?? '').trim();
+  const statusStr = String(data?.status ?? data?.Status ?? '').trim();
+  const remark = String(data?.remark ?? data?.Remark ?? data?.message ?? data?.Message ?? '').trim();
+  const parts: string[] = [`HTTP ${httpStatus}`];
+  if (contextTag) parts.push(contextTag);
+  if (statusCode) parts.push(`code=${statusCode}`);
+  if (statusStr) parts.push(`status=${statusStr}`);
+  if (remark && remark.toUpperCase() !== statusStr.toUpperCase()) {
+    parts.push(`remark=${remark}`);
+  }
+  if (!statusCode && !statusStr && !remark) {
+    const snippet = rawText.replace(/\s+/g, ' ').trim().slice(0, 140);
+    parts.push(snippet ? `raw=${snippet}` : 'empty_response');
+  }
+  return parts.join(' | ').slice(0, 260);
+}
+
+function classifyClubkonnectFailure(data: ClubkonnectRawResponse | null): {
+  customerMessage: string;
+  isCustomerInputError: boolean;
+} {
   const statusStr = String(data?.status || data?.Status || '').trim();
   const remark = String(data?.remark || data?.Remark || data?.message || data?.Message || '').trim();
   const combined = `${statusStr} ${remark}`.toUpperCase();
 
   if (/INVALID_MOBILENUMBER|INVALID_PHONE/.test(combined)) {
-    return 'The phone number entered was rejected by the mobile network. Please check the number.';
+    return {
+      customerMessage:
+        'The phone number entered was rejected by the mobile network. Please check the number.',
+      isCustomerInputError: true,
+    };
   }
   if (/INVALID_AMOUNT|MINIMUM_AMOUNT|BELOW_MINIMUM/.test(combined)) {
-    return 'The entered amount is below the network minimum. Please enter at least ₦100.';
+    return {
+      customerMessage:
+        'The entered amount is below the network minimum. Please enter at least ₦100.',
+      isCustomerInputError: true,
+    };
   }
   if (/INVALID_METER|INVALID_SMARTCARD|INVALID_CUSTOMER/.test(combined)) {
-    return 'The account or meter number could not be verified. Please double-check and try again.';
+    return {
+      customerMessage:
+        'The account or meter number could not be verified. Please double-check and try again.',
+      isCustomerInputError: true,
+    };
   }
 
-  // Universal customer shielding: never leak "Service provider balance is temporarily low", internal codes, or raw remarks
-  return 'Network gateway is temporarily busy. Your wallet has been refunded. Please try again in a few moments.';
+  // Universal customer shielding: never leak upstream balances, internal codes, or raw vendor remarks
+  return {
+    customerMessage:
+      'Network gateway is temporarily busy. Your wallet has been refunded. Please try again in a few moments.',
+    isCustomerInputError: false,
+  };
 }
 
 export async function executeClubkonnectPurchase(
@@ -484,18 +564,22 @@ export async function executeClubkonnectPurchase(
 ): Promise<ClubkonnectPurchaseResult> {
   const { userId, apiKey } = getClubkonnectCredentials();
   const phone = normalizeNigerianPhone(input.phone || '08000000000');
+  const callbackUrl = resolveClubkonnectCallbackUrl();
 
   let endpointPath = '';
   const params = new URLSearchParams();
   params.set('UserID', userId);
   params.set('APIKey', apiKey);
   params.set('RequestID', input.requestId);
+  params.set('CallBackURL', callbackUrl);
 
   let fulfillmentLabel = 'Transaction Reference';
   let subtitle = 'Instant VTU delivery confirmed';
   let isElectricity = false;
   let discoName: string | null = null;
   let resolvedMeterType: '01' | '02' = input.meterType === '02' ? '02' : '01';
+  let primaryDataPlan = '';
+  let fallbackDataPlan = '';
 
   if (input.mode === 'airtime') {
     const mobileNetwork = CLUBKONNECT_NETWORK_CODES[input.telco || 'MTN'];
@@ -515,16 +599,20 @@ export async function executeClubkonnectPurchase(
     }
     const explicitCode = (input.dataPlanCode || '').trim();
     const bundleKey = (input.bundleId || '1gb').trim().toLowerCase();
-    const dataPlan =
+    primaryDataPlan =
       explicitCode ||
       DEFAULT_DATA_PLAN_CODES[mobileNetwork]?.[bundleKey] ||
       DEFAULT_DATA_PLAN_CODES['01'][bundleKey];
-    if (!dataPlan) {
+    if (!primaryDataPlan) {
       throw new Error('Selected data bundle plan is not available.');
+    }
+    const altCode = (input.altDataPlanCode || '').trim();
+    if (altCode && altCode !== primaryDataPlan) {
+      fallbackDataPlan = altCode;
     }
     endpointPath = '/APIDatabundleV1.asp';
     params.set('MobileNetwork', mobileNetwork);
-    params.set('DataPlan', dataPlan);
+    params.set('DataPlan', primaryDataPlan);
     params.set('MobileNumber', phone);
     fulfillmentLabel = 'Data Plan Reference';
     subtitle = `${input.telco || 'Mobile'} direct data plan activated`;
@@ -578,18 +666,48 @@ export async function executeClubkonnectPurchase(
     }
   }
 
-  const targetUrl = `${CLUBKONNECT_BASE_URL}${endpointPath}?${params.toString()}`;
-  const res = await fetch(targetUrl, {
-    method: 'GET',
-    headers: { Accept: 'application/json, text/plain;q=0.9' },
-    signal: AbortSignal.timeout(25000),
-  });
+  const executeAttempt = async (attemptParams: URLSearchParams) => {
+    const targetUrl = `${CLUBKONNECT_BASE_URL}${endpointPath}?${attemptParams.toString()}`;
+    const res = await fetch(targetUrl, {
+      method: 'GET',
+      headers: { Accept: 'application/json, text/plain;q=0.9' },
+      signal: AbortSignal.timeout(25000),
+    });
+    const rawText = await res.text().catch(() => '');
+    const data = parseClubkonnectBody(rawText);
+    return { res, rawText, data };
+  };
 
-  const rawText = await res.text().catch(() => '');
-  const data = parseClubkonnectBody(rawText);
+  let { res, rawText, data } = await executeAttempt(params);
+  let activePlanUsed = primaryDataPlan;
+
+  // Automatic single retry with PRODUCT_CODE when Clubkonnect rejects PRODUCT_ID with INVALID_DATAPLAN
+  if (!isClubkonnectSuccess(res.ok, data) && input.mode === 'data' && fallbackDataPlan) {
+    const errText = `${String(data?.status || data?.Status || '')} ${String(data?.remark || data?.Remark || '')}`.toUpperCase();
+    if (/INVALID_DATAPLAN|INVALID_PRODUCT|INVALID_PLAN/.test(errText)) {
+      const retryParams = new URLSearchParams(params);
+      retryParams.set('DataPlan', fallbackDataPlan);
+      retryParams.set('RequestID', `${input.requestId}b`);
+      activePlanUsed = fallbackDataPlan;
+      const retryAttempt = await executeAttempt(retryParams);
+      res = retryAttempt.res;
+      rawText = retryAttempt.rawText;
+      data = retryAttempt.data;
+    }
+  }
 
   if (!isClubkonnectSuccess(res.ok, data)) {
-    throw new Error(formatClubkonnectFailure(data, res.status));
+    const { customerMessage, isCustomerInputError } = classifyClubkonnectFailure(data);
+    const contextTag =
+      input.mode === 'data'
+        ? `${endpointPath} plan=${activePlanUsed}`
+        : endpointPath;
+    const rawDetail = buildClubkonnectRawDetail(data, res.status, rawText, contextTag);
+    throw new ClubkonnectApiError({
+      customerMessage,
+      rawDetail,
+      isCustomerInputError,
+    });
   }
 
   const providerRef = String(
@@ -616,7 +734,7 @@ export async function executeClubkonnectPurchase(
 
   const statusUpper = String(data?.status || data?.Status || '').toUpperCase();
   const status: 'delivered' | 'pending' =
-    statusUpper === 'ORDER_RECEIVED' ? 'pending' : 'delivered';
+    statusUpper === 'ORDER_RECEIVED' || statusUpper === 'ORDER_ONHOLD' ? 'pending' : 'delivered';
 
   return {
     providerRef,
@@ -805,7 +923,13 @@ export async function queryClubkonnectOrderStatus(input: {
     upper === '200'
   ) {
     status = 'completed';
-  } else if (upper.includes('RECEIVED') || upper.includes('PENDING') || upper.includes('PROCESS') || upper === '100') {
+  } else if (
+    upper.includes('RECEIVED') ||
+    upper.includes('ONHOLD') ||
+    upper.includes('PENDING') ||
+    upper.includes('PROCESS') ||
+    upper === '100'
+  ) {
     status = 'pending';
   } else if (
     upper.includes('CANCEL') ||
