@@ -39,8 +39,8 @@ export default defineConfig(() => {
                 url.pathname !== '/healthz',
               handler: 'NetworkFirst',
               options: {
-                cacheName: 'twele-html-nav-v2',
-                networkTimeoutSeconds: 3,
+                cacheName: 'twele-html-nav-v3',
+                networkTimeoutSeconds: 4,
                 expiration: {
                   maxEntries: 5,
                   maxAgeSeconds: 60 * 60 * 24 * 7,
@@ -51,25 +51,10 @@ export default defineConfig(() => {
               },
             },
             {
-              // Cache hashed JS/CSS chunks on demand (never caches 404s)
-              urlPattern: ({ url }) => url.pathname.startsWith('/assets/'),
-              handler: 'StaleWhileRevalidate',
-              options: {
-                cacheName: 'twele-assets-v2',
-                expiration: {
-                  maxEntries: 60,
-                  maxAgeSeconds: 60 * 60 * 24 * 30,
-                },
-                cacheableResponse: {
-                  statuses: [200],
-                },
-              },
-            },
-            {
               urlPattern: /\/splash\/apple-splash-.*\.png(\?.*)?$/i,
               handler: 'StaleWhileRevalidate',
               options: {
-                cacheName: 'ios-splash-cache-v2',
+                cacheName: 'ios-splash-cache-v3',
                 expiration: {
                   maxEntries: 8,
                   maxAgeSeconds: 60 * 60 * 24 * 30,
@@ -133,6 +118,26 @@ export default defineConfig(() => {
         },
       },
     ],
+    build: {
+      target: ['es2020', 'safari15'],
+      rollupOptions: {
+        output: {
+          manualChunks(id) {
+            if (id.includes('node_modules/firebase') || id.includes('node_modules/@firebase')) {
+              return 'vendor-firebase';
+            }
+            if (
+              id.includes('node_modules/react/') ||
+              id.includes('node_modules/react-dom/') ||
+              id.includes('node_modules/scheduler/')
+            ) {
+              return 'vendor-react';
+            }
+            return undefined;
+          },
+        },
+      },
+    },
     resolve: {
       alias: {
         '@': path.resolve(__dirname, '.'),
