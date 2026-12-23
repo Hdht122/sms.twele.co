@@ -66,13 +66,13 @@ export default defineConfig(() => {
               },
             },
             {
-              urlPattern: /\/splash\/apple-splash-.*\.png$/i,
-              handler: 'CacheFirst',
+              urlPattern: /\/splash\/apple-splash-.*\.png(\?.*)?$/i,
+              handler: 'StaleWhileRevalidate',
               options: {
-                cacheName: 'ios-splash-cache',
+                cacheName: 'ios-splash-cache-v2',
                 expiration: {
-                  maxEntries: 6,
-                  maxAgeSeconds: 60 * 60 * 24 * 365,
+                  maxEntries: 8,
+                  maxAgeSeconds: 60 * 60 * 24 * 30,
                 },
                 cacheableResponse: {
                   statuses: [0, 200],

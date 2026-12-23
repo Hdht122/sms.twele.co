@@ -15,8 +15,14 @@ export function LaunchSplashScreen() {
   );
 
   useEffect(() => {
-    const setThemeColor = (color: string) => {
+    const applyChromeSurface = (isSplashActive: boolean) => {
       try {
+        const color = isSplashActive ? '#5b11ed' : '#F7F6FB';
+        if (isSplashActive) {
+          document.documentElement.setAttribute('data-twele-splash', 'active');
+        } else {
+          document.documentElement.removeAttribute('data-twele-splash');
+        }
         let meta = document.querySelector('meta[name="theme-color"]');
         if (!meta) {
           meta = document.createElement('meta');
@@ -30,12 +36,12 @@ export function LaunchSplashScreen() {
     };
 
     if (splashCompletedForLoad) {
-      setThemeColor('#F7F6FB');
+      applyChromeSurface(false);
       setPhase('done');
       return;
     }
 
-    setThemeColor('#5b11ed');
+    applyChromeSurface(true);
 
     const fadeTimer = window.setTimeout(() => {
       setPhase('fading');
@@ -43,14 +49,14 @@ export function LaunchSplashScreen() {
 
     const doneTimer = window.setTimeout(() => {
       splashCompletedForLoad = true;
-      setThemeColor('#F7F6FB');
+      applyChromeSurface(false);
       setPhase('done');
     }, 1080);
 
     return () => {
       window.clearTimeout(fadeTimer);
       window.clearTimeout(doneTimer);
-      setThemeColor('#F7F6FB');
+      applyChromeSurface(false);
     };
   }, []);
 

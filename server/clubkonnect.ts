@@ -681,10 +681,10 @@ export async function executeClubkonnectPurchase(
   let { res, rawText, data } = await executeAttempt(params);
   let activePlanUsed = primaryDataPlan;
 
-  // Automatic single retry with PRODUCT_CODE when Clubkonnect rejects PRODUCT_ID with INVALID_DATAPLAN
+  // Automatic single retry with PRODUCT_CODE when Clubkonnect rejects PRODUCT_ID with a plan-code error
   if (!isClubkonnectSuccess(res.ok, data) && input.mode === 'data' && fallbackDataPlan) {
     const errText = `${String(data?.status || data?.Status || '')} ${String(data?.remark || data?.Remark || '')}`.toUpperCase();
-    if (/INVALID_DATAPLAN|INVALID_PRODUCT|INVALID_PLAN/.test(errText)) {
+    if (/INVALID_DATAPLAN|INVALID_PRODUCT|INVALID_PLAN|DATAPLAN_NOT_FOUND|PLAN_NOT_AVAILABLE/.test(errText)) {
       const retryParams = new URLSearchParams(params);
       retryParams.set('DataPlan', fallbackDataPlan);
       retryParams.set('RequestID', `${input.requestId}b`);
