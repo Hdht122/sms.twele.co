@@ -30,6 +30,15 @@
     touch-action: manipulation;
   }
 
+  @media (display-mode: standalone), (display-mode: fullscreen) {
+    html,
+    body,
+    #root {
+      min-height: 100vh;
+      min-height: 100lvh;
+    }
+  }
+
   button,
   a,
   input,

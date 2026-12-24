@@ -94,20 +94,21 @@ export function SideDrawerMenu({
   );
 
   return (
-    <div className="fixed inset-0 z-50 flex">
+    <div className="fixed inset-0 min-h-lvh z-50 flex">
       <div
-        className="fixed inset-0 bg-transparent md:bg-slate-900/20"
+        className="fixed inset-0 min-h-lvh bg-transparent md:bg-slate-900/20"
         onClick={onClose}
         aria-hidden="true"
       />
 
-      <div className="relative z-10 w-full md:max-w-xl md:mx-auto h-full flex pointer-events-none">
-        <aside
-          aria-label="Navigation menu"
-          className="pointer-events-auto relative w-72 max-w-[85vw] bg-white h-full shadow-2xl border-r border-slate-200 flex flex-col overflow-y-auto"
-        >
-          <div className="p-4 space-y-3">
-          <div className="flex items-center justify-between gap-3 pb-3 border-b border-purple-100/80">
+      <div className="relative z-10 w-full md:max-w-xl md:mx-auto h-full min-h-lvh flex pointer-events-none">
+        <div className="pointer-events-auto relative w-72 max-w-[85vw] h-full min-h-lvh bg-white shadow-2xl border-r border-slate-200 flex flex-col after:content-[''] after:absolute after:top-full after:left-0 after:right-0 after:h-[120px] after:bg-white after:border-r after:border-slate-200 after:pointer-events-none">
+          <aside
+            aria-label="Navigation menu"
+            className="w-full h-full flex flex-col overflow-y-auto overscroll-contain"
+          >
+            <div className="px-4 pt-[max(1rem,calc(env(safe-area-inset-top,0px)+10px))] pb-[max(1.5rem,env(safe-area-inset-bottom))] space-y-3">
+            <div className="flex items-center justify-between gap-3 pb-3 border-b border-purple-100/80">
             <button
               type="button"
               onClick={() => {
@@ -154,7 +155,8 @@ export function SideDrawerMenu({
             {showGetApp && onGetApp && navItem('Get App', Download, onGetApp)}
           </div>
           </div>
-        </aside>
+          </aside>
+        </div>
       </div>
     </div>
   );

@@ -2522,7 +2522,7 @@ export default function App() {
       {/* Bottom Navigation Bar (Home, Buy Numbers, History, Active Inbox) */}
       <nav
         aria-label="Bottom navigation"
-        className="fixed bottom-0 left-0 right-0 md:left-1/2 md:right-auto md:-translate-x-1/2 md:w-full md:max-w-xl z-30 bg-white/95 backdrop-blur-md border-t border-purple-100/80 md:border-x md:border-purple-200/70 shadow-lg pb-[env(safe-area-inset-bottom)]"
+        className="fixed bottom-0 left-0 right-0 md:left-1/2 md:right-auto md:-translate-x-1/2 md:w-full md:max-w-xl z-30 bg-white border-t border-purple-100/80 md:border-x md:border-purple-200/70 shadow-lg pb-[env(safe-area-inset-bottom)] after:content-[''] after:absolute after:top-full after:left-0 after:right-0 after:h-[120px] after:bg-white after:pointer-events-none"
       >
         <div className="w-full grid grid-cols-4 h-16 short:h-11">
           {(
